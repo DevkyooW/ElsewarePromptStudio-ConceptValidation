@@ -7,8 +7,10 @@ import { Textarea } from '@/components/ui/Textarea'
 import { addProjectMember, createProject, listProjects, type Project } from '@/api/projects'
 import { useAppStore } from '@/stores/appStore'
 import { FolderKanban, Plus, UserPlus } from 'lucide-react'
+import { useLanguage } from '@/i18n/LanguageProvider'
 
 export function ProjectsPage() {
+  const { t } = useLanguage()
   const { currentProject, setCurrentProject } = useAppStore()
   const [projects, setProjects] = useState<Project[]>([])
   const [name, setName] = useState('')
@@ -61,12 +63,12 @@ export function ProjectsPage() {
     <div className="space-y-8">
       <section className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight">Projects</h1>
+          <h1 className="text-3xl font-bold tracking-tight">{t('Projects')}</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Create workspaces for scripts, knowledge bases, prompts, assets, and annotations.
+            {t('Create workspaces for scripts, knowledge bases, prompts, assets, and annotations.')}
           </p>
         </div>
-        {active && <Badge variant="brand">Active: {active.name}</Badge>}
+        {active && <Badge variant="brand">{t('Active: {name}', { name: active.name })}</Badge>}
       </section>
 
       {error && <div className="rounded-2xl border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">{error}</div>}
@@ -74,12 +76,12 @@ export function ProjectsPage() {
       <div className="grid gap-6 lg:grid-cols-[1fr_380px]">
         <Card>
           <CardHeader>
-            <CardTitle>Project list</CardTitle>
+            <CardTitle>{t('Project list')}</CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
             {projects.length === 0 ? (
               <div className="rounded-2xl border border-dashed py-12 text-center text-sm text-muted-foreground">
-                No projects yet.
+                {t('No projects yet.')}
               </div>
             ) : (
               projects.map((project) => (
@@ -102,7 +104,7 @@ export function ProjectsPage() {
                       </span>
                     )}
                   </span>
-                  <Badge variant="secondary">{Object.keys(project.members).length} members</Badge>
+                  <Badge variant="secondary">{Object.keys(project.members).length} {t('members')}</Badge>
                 </button>
               ))
             )}
@@ -112,21 +114,21 @@ export function ProjectsPage() {
         <div className="space-y-6">
           <Card>
             <CardHeader>
-              <CardTitle>Create project</CardTitle>
+              <CardTitle>{t('Create project')}</CardTitle>
             </CardHeader>
             <CardContent>
               <form className="space-y-4" onSubmit={handleCreate}>
-                <Input placeholder="Project name" value={name} onChange={(e) => setName(e.target.value)} required />
+                <Input placeholder={t('Project name')} value={name} onChange={(e) => setName(e.target.value)} required />
                 <select className="h-10 w-full rounded-xl border bg-background px-3 text-sm" value={projectType} onChange={(e) => setProjectType(e.target.value)}>
-                  <option value="vertical_drama">Vertical drama</option>
-                  <option value="horizontal_drama">Horizontal drama</option>
-                  <option value="film">Film</option>
-                  <option value="short">Short</option>
+                  <option value="vertical_drama">{t('Vertical drama')}</option>
+                  <option value="horizontal_drama">{t('Horizontal drama')}</option>
+                  <option value="film">{t('Film')}</option>
+                  <option value="short">{t('Short')}</option>
                 </select>
-                <Textarea placeholder="Description" value={description} onChange={(e) => setDescription(e.target.value)} />
+                <Textarea placeholder={t('Description')} value={description} onChange={(e) => setDescription(e.target.value)} />
                 <Button className="w-full">
                   <Plus className="h-4 w-4" />
-                  Create
+                  {t('Create')}
                 </Button>
               </form>
             </CardContent>
@@ -134,18 +136,18 @@ export function ProjectsPage() {
 
           <Card>
             <CardHeader>
-              <CardTitle>Add member</CardTitle>
+              <CardTitle>{t('Add member')}</CardTitle>
             </CardHeader>
             <CardContent>
               <form className="space-y-4" onSubmit={handleAddMember}>
-                <Input placeholder="Member email" value={memberEmail} onChange={(e) => setMemberEmail(e.target.value)} disabled={!active} />
+                <Input placeholder={t('Member email')} value={memberEmail} onChange={(e) => setMemberEmail(e.target.value)} disabled={!active} />
                 <select className="h-10 w-full rounded-xl border bg-background px-3 text-sm" value={memberRole} onChange={(e) => setMemberRole(e.target.value as 'editor' | 'viewer')} disabled={!active}>
-                  <option value="editor">Editor</option>
-                  <option value="viewer">Viewer</option>
+                  <option value="editor">{t('Editor')}</option>
+                  <option value="viewer">{t('Viewer')}</option>
                 </select>
                 <Button className="w-full" disabled={!active}>
                   <UserPlus className="h-4 w-4" />
-                  Add to active project
+                  {t('Add to active project')}
                 </Button>
               </form>
             </CardContent>

@@ -4,6 +4,8 @@ import { Button } from '@/components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
 import { Input } from '@/components/ui/Input'
 import { ThemeToggle } from '@/components/theme/ThemeToggle'
+import { LanguageToggle } from '@/components/i18n/LanguageToggle'
+import { useLanguage } from '@/i18n/LanguageProvider'
 import { login, register } from '@/api/auth'
 import { useAuthStore } from '@/stores/authStore'
 import { Sparkles } from 'lucide-react'
@@ -16,6 +18,7 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
+  const { t } = useLanguage()
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
@@ -38,7 +41,7 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
   return (
     <div className="relative flex min-h-screen items-center justify-center bg-background p-6">
       <div className="absolute right-6 top-6">
-        <ThemeToggle />
+        <div className="flex gap-2"><LanguageToggle /><ThemeToggle /></div>
       </div>
       <Card className="w-full max-w-md shadow-[var(--shadow-floating)]">
         <CardHeader className="items-center text-center">
@@ -46,12 +49,12 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
             <Sparkles className="h-5 w-5 text-white" />
           </div>
           <CardTitle>
-            {mode === 'login' ? 'Sign in' : 'Create account'}
+            {mode === 'login' ? t('Sign in') : t('Create account')}
           </CardTitle>
           <p className="text-sm text-muted-foreground">
             {mode === 'login'
-              ? 'Continue to Elseware Prompt Studio.'
-              : 'Self-register to join the workspace.'}
+              ? t('Continue to Elseware Prompt Studio.')
+              : t('Self-register to join the workspace.')}
           </p>
         </CardHeader>
         <CardContent>
@@ -63,12 +66,12 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
             )}
             {mode === 'register' && (
               <div className="space-y-1.5">
-                <label className="text-sm font-medium">Name</label>
+                <label className="text-sm font-medium">{t('Name')}</label>
                 <Input value={name} onChange={(e) => setName(e.target.value)} />
               </div>
             )}
             <div className="space-y-1.5">
-              <label className="text-sm font-medium">Email</label>
+              <label className="text-sm font-medium">{t('Email')}</label>
               <Input
                 type="email"
                 value={email}
@@ -77,7 +80,7 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
               />
             </div>
             <div className="space-y-1.5">
-              <label className="text-sm font-medium">Password</label>
+              <label className="text-sm font-medium">{t('Password')}</label>
               <Input
                 type="password"
                 value={password}
@@ -87,22 +90,22 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
               />
             </div>
             <Button className="w-full" size="lg" disabled={loading}>
-              {loading ? 'Please wait...' : mode === 'login' ? 'Sign in' : 'Create account'}
+              {loading ? t('Please wait...') : mode === 'login' ? t('Sign in') : t('Create account')}
             </Button>
           </form>
           <div className="mt-5 flex items-center justify-between text-sm">
             {mode === 'login' ? (
               <>
                 <Link className="text-primary hover:underline" to="/register">
-                  Create account
+                  {t('Create account')}
                 </Link>
                 <Link className="text-muted-foreground hover:text-foreground" to="/forgot-password">
-                  Forgot password
+                  {t('Forgot password')}
                 </Link>
               </>
             ) : (
               <Link className="text-primary hover:underline" to="/login">
-                Already have an account?
+                {t('Already have an account?')}
               </Link>
             )}
           </div>

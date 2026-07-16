@@ -14,6 +14,7 @@ import {
 } from '@/api/onboard'
 import { ArrowLeft, ArrowRight, Check, Sparkles, PartyPopper } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { useLanguage } from '@/i18n/LanguageProvider'
 
 const STEPS = [
   { id: 'welcome', title: 'Welcome', icon: '👋' },
@@ -31,6 +32,7 @@ interface OnboardWizardProps {
 }
 
 export function OnboardWizard({ onComplete }: OnboardWizardProps) {
+  const { t } = useLanguage()
   const navigate = useNavigate()
   const [status, setStatus] = useState<OnboardStatus | null>(null)
   const [currentStepIndex, setCurrentStepIndex] = useState(0)
@@ -60,7 +62,7 @@ export function OnboardWizard({ onComplete }: OnboardWizardProps) {
         setCurrentStepIndex(currentIndex)
       }
     } catch (err) {
-      setError('Failed to load onboarding status')
+      setError(t('Failed to load onboarding status'))
     }
   }
 
@@ -78,7 +80,7 @@ export function OnboardWizard({ onComplete }: OnboardWizardProps) {
         setCurrentStepIndex(currentStepIndex + 1)
       }
     } catch (err) {
-      setError(`Failed to complete step: ${currentStep.title}`)
+      setError(`${t('Failed to complete step')}: ${t(currentStep.title)}`)
     } finally {
       setIsLoading(false)
     }
@@ -90,7 +92,7 @@ export function OnboardWizard({ onComplete }: OnboardWizardProps) {
     try {
       const preflight = await runPreflight()
       if (!preflight.all_passed) {
-        setError(`Preflight failed: ${preflight.errors.join(', ')}`)
+        setError(`${t('Preflight failed')}: ${preflight.errors.join(', ')}`)
         setIsLoading(false)
         return
       }
@@ -98,7 +100,7 @@ export function OnboardWizard({ onComplete }: OnboardWizardProps) {
       onComplete?.()
       navigate('/')
     } catch (err) {
-      setError('Failed to complete onboarding')
+      setError(t('Failed to complete onboarding'))
     } finally {
       setIsLoading(false)
     }
@@ -118,9 +120,9 @@ export function OnboardWizard({ onComplete }: OnboardWizardProps) {
             </span>
             <div>
               <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                Step {currentStepIndex + 1} / {STEPS.length}
+                {t('Step {current} / {total}', { current: currentStepIndex + 1, total: STEPS.length })}
               </div>
-              <div className="text-sm font-semibold">{currentStep.title}</div>
+              <div className="text-sm font-semibold">{t(currentStep.title)}</div>
             </div>
           </div>
           <span className="text-xs text-muted-foreground">{Math.round(progress)}%</span>
@@ -144,23 +146,23 @@ export function OnboardWizard({ onComplete }: OnboardWizardProps) {
             disabled={currentStepIndex === 0 || isLoading}
           >
             <ArrowLeft className="h-4 w-4" />
-            Back
+            {t('Back')}
           </Button>
 
           {currentStepIndex === STEPS.length - 1 ? (
             <Button onClick={handleFinish} disabled={isLoading} size="lg">
-              {isLoading ? 'Finishing…' : (
+              {isLoading ? t('Finishing…') : (
                 <>
                   <Check className="h-4 w-4" />
-                  Finish setup
+                  {t('Finish setup')}
                 </>
               )}
             </Button>
           ) : (
             <Button onClick={handleNext} disabled={isLoading} size="lg">
-              {isLoading ? 'Loading…' : (
+              {isLoading ? t('Loading…') : (
                 <>
-                  Next
+                  {t('Next')}
                   <ArrowRight className="h-4 w-4" />
                 </>
               )}
@@ -277,6 +279,7 @@ function FieldRow({
 }
 
 function WelcomeStep() {
+  const { t } = useLanguage()
   const items = [
     'Database connection (PostgreSQL)',
     'Redis for caching & rate limiting',
@@ -287,8 +290,8 @@ function WelcomeStep() {
   ]
   return (
     <StepLayout
-      title="Welcome aboard"
-      description="This wizard walks you through the initial setup. All required components are bundled — no extra downloads needed."
+      title={t('Welcome aboard')}
+      description={t('This wizard walks you through the initial setup. All required components are bundled — no extra downloads needed.')}
     >
       <div className="grid gap-2 sm:grid-cols-2">
         {items.map((label) => (
@@ -299,7 +302,7 @@ function WelcomeStep() {
             <span className="grid h-7 w-7 flex-shrink-0 place-items-center rounded-full bg-primary/10 text-primary">
               <Sparkles className="h-3.5 w-3.5" />
             </span>
-            <span>{label}</span>
+            <span>{t(label)}</span>
           </div>
         ))}
       </div>
@@ -308,12 +311,13 @@ function WelcomeStep() {
 }
 
 function DatabaseStep({ bind }: { bind: (key: string) => any }) {
+  const { t } = useLanguage()
   return (
     <StepLayout
-      title="Database"
-      description="Configure your PostgreSQL connection. Defaults work for local development."
+      title={t('Database')}
+      description={t('Configure your PostgreSQL connection. Defaults work for local development.')}
     >
-      <FieldRow label="Connection URL" hint="Format: postgresql+asyncpg://user:pass@host:port/db">
+      <FieldRow label={t('Connection URL')} hint={t('Format: postgresql+asyncpg://user:pass@host:port/db')}>
         <Input {...bind('databaseUrl')} />
       </FieldRow>
     </StepLayout>
@@ -321,12 +325,13 @@ function DatabaseStep({ bind }: { bind: (key: string) => any }) {
 }
 
 function RedisStep({ bind }: { bind: (key: string) => any }) {
+  const { t } = useLanguage()
   return (
     <StepLayout
-      title="Redis"
-      description="Used for caching and rate limiting."
+      title={t('Redis')}
+      description={t('Used for caching and rate limiting.')}
     >
-      <FieldRow label="Connection URL">
+      <FieldRow label={t('Connection URL')}>
         <Input {...bind('redisUrl')} />
       </FieldRow>
     </StepLayout>
@@ -334,15 +339,16 @@ function RedisStep({ bind }: { bind: (key: string) => any }) {
 }
 
 function SecurityStep({ bind }: { bind: (key: string) => any }) {
+  const { t } = useLanguage()
   return (
     <StepLayout
-      title="Security"
-      description="A JWT secret will be auto-generated. Review the CORS origins carefully."
+      title={t('Security')}
+      description={t('A JWT secret will be auto-generated. Review the CORS origins carefully.')}
     >
-      <FieldRow label="JWT Secret" hint="A secure random secret will be generated for you.">
+      <FieldRow label={t('JWT Secret')} hint={t('A secure random secret will be generated for you.')}>
         <Input defaultValue="auto-generated" disabled />
       </FieldRow>
-      <FieldRow label="CORS Origins" hint="Comma-separated list of allowed origins.">
+      <FieldRow label={t('CORS Origins')} hint={t('Comma-separated list of allowed origins.')}>
         <Input {...bind('corsOrigins')} />
       </FieldRow>
     </StepLayout>
@@ -350,18 +356,19 @@ function SecurityStep({ bind }: { bind: (key: string) => any }) {
 }
 
 function AIStep({ bind }: { bind: (key: string) => any }) {
+  const { t } = useLanguage()
   return (
     <StepLayout
-      title="AI Models"
-      description="Use 9router for unified routing, or plug in direct API keys."
+      title={t('AI Models')}
+      description={t('Use 9router for unified routing, or plug in direct API keys.')}
     >
       <label className="flex cursor-pointer items-center justify-between gap-3 rounded-2xl border bg-card px-4 py-3 transition-colors hover:bg-accent">
-        <span className="text-sm font-medium">Use 9router for model routing</span>
+        <span className="text-sm font-medium">{t('Use 9router for model routing')}</span>
         <span className="relative inline-flex h-6 w-11 items-center rounded-full bg-primary">
           <span className="absolute right-0.5 h-5 w-5 rounded-full bg-white shadow" />
         </span>
       </label>
-      <FieldRow label="9router Endpoint">
+      <FieldRow label={t('9router Endpoint')}>
         <Input {...bind('routerEndpoint')} />
       </FieldRow>
     </StepLayout>
@@ -369,12 +376,13 @@ function AIStep({ bind }: { bind: (key: string) => any }) {
 }
 
 function StorageStep({ bind }: { bind: (key: string) => any }) {
+  const { t } = useLanguage()
   return (
-    <StepLayout title="Storage" description="Configure on-disk paths for data and assets.">
-      <FieldRow label="Data Directory">
+    <StepLayout title={t('Storage')} description={t('Configure on-disk paths for data and assets.')}>
+      <FieldRow label={t('Data Directory')}>
         <Input {...bind('dataDir')} />
       </FieldRow>
-      <FieldRow label="Assets Directory">
+      <FieldRow label={t('Assets Directory')}>
         <Input {...bind('assetsDir')} />
       </FieldRow>
     </StepLayout>
@@ -382,15 +390,16 @@ function StorageStep({ bind }: { bind: (key: string) => any }) {
 }
 
 function AdminStep({ bind }: { bind: (key: string) => any }) {
+  const { t } = useLanguage()
   return (
     <StepLayout
-      title="Admin account"
-      description="Create the first administrator account."
+      title={t('Admin account')}
+      description={t('Create the first administrator account.')}
     >
-      <FieldRow label="Email">
+      <FieldRow label={t('Email')}>
         <Input type="email" placeholder="admin@example.com" {...bind('adminEmail')} />
       </FieldRow>
-      <FieldRow label="Password">
+      <FieldRow label={t('Password')}>
         <Input type="password" placeholder="At least 8 characters" {...bind('adminPassword')} />
       </FieldRow>
     </StepLayout>
@@ -398,34 +407,34 @@ function AdminStep({ bind }: { bind: (key: string) => any }) {
 }
 
 function CompleteStep() {
+  const { t } = useLanguage()
   return (
     <div className="space-y-5 text-center">
       <div className="mx-auto grid h-16 w-16 place-items-center rounded-2xl bg-[hsl(var(--success)/0.12)] text-[hsl(var(--success))]">
         <PartyPopper className="h-7 w-7" />
       </div>
       <div>
-        <h3 className="text-2xl font-bold tracking-tight">You're all set!</h3>
+        <h3 className="text-2xl font-bold tracking-tight">{t("You're all set!")}</h3>
         <p className="mt-2 text-sm text-muted-foreground">
-          Click <span className="font-medium">Finish setup</span> to complete the
-          onboarding process and run a final preflight check.
+          {t('Click Finish setup to complete the onboarding process and run a final preflight check.')}
         </p>
       </div>
       <div className="mx-auto max-w-md rounded-2xl border bg-card p-4 text-left">
         <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-          What happens next
+          {t('What happens next')}
         </p>
         <ul className="mt-2 space-y-1.5 text-sm">
           <li className="flex items-center gap-2">
             <Check className="h-4 w-4 text-[hsl(var(--success))]" />
-            Configuration files are saved to disk
+            {t('Configuration files are saved to disk')}
           </li>
           <li className="flex items-center gap-2">
             <Check className="h-4 w-4 text-[hsl(var(--success))]" />
-            Connectivity checks run against each service
+            {t('Connectivity checks run against each service')}
           </li>
           <li className="flex items-center gap-2">
             <Check className="h-4 w-4 text-[hsl(var(--success))]" />
-            You're taken to the dashboard
+            {t("You're taken to the dashboard")}
           </li>
         </ul>
       </div>

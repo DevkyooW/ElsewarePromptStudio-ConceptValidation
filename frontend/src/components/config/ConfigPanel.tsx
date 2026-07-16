@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/Input'
 import { Textarea } from '@/components/ui/Textarea'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
 import { Save, Loader2, Folder, Layers } from 'lucide-react'
+import { useLanguage } from '@/i18n/LanguageProvider'
 
 const GLOBAL_SECTIONS = [
   { id: 'global', label: 'General', icon: '⚙️' },
@@ -24,6 +25,7 @@ const MODULE_SECTIONS = [
 ]
 
 export function ConfigPanel() {
+  const { t } = useLanguage()
   const {
     activeSection,
     activeModule,
@@ -56,7 +58,7 @@ export function ConfigPanel() {
       {/* Sidebar — sections as big rounded tiles */}
       <div className="space-y-6">
         <SectionGroup
-          title="Global"
+          title={t('Global')}
           icon={<Folder className="h-3.5 w-3.5" />}
           sections={GLOBAL_SECTIONS}
           activeSection={activeSection}
@@ -64,7 +66,7 @@ export function ConfigPanel() {
           onSelect={(id) => setActiveSection(id, false)}
         />
         <SectionGroup
-          title="Modules"
+          title={t('Modules')}
           icon={<Layers className="h-3.5 w-3.5" />}
           sections={MODULE_SECTIONS}
           activeSection={activeSection}
@@ -92,7 +94,7 @@ export function ConfigPanel() {
         ) : (
           <Card>
             <CardContent className="py-16 text-center text-muted-foreground">
-              Select a configuration section
+              {t('Select a configuration section')}
             </CardContent>
           </Card>
         )}
@@ -120,6 +122,7 @@ function SectionGroup({
   onSelect,
   module,
 }: SectionGroupProps) {
+  const { t } = useLanguage()
   return (
     <div>
       <div className="mb-3 flex items-center gap-1.5 px-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">
@@ -157,7 +160,7 @@ function SectionGroup({
                   isActive ? 'text-primary-foreground' : 'text-foreground',
                 )}
               >
-                {section.label}
+                {t(section.label)}
               </span>
             </button>
           )
@@ -175,6 +178,7 @@ interface ConfigEditorProps {
 }
 
 function ConfigEditor({ section, isModule, sectionData, onSave }: ConfigEditorProps) {
+  const { t } = useLanguage()
   const { setSections } = useConfigStore()
   const [editedData, setEditedData] = useState<Record<string, unknown>>({})
   const [isSaving, setIsSaving] = useState(false)
@@ -189,10 +193,10 @@ function ConfigEditor({ section, isModule, sectionData, onSave }: ConfigEditorPr
     setMessage(null)
     try {
       await saveSection(section, editedData, isModule ? section : undefined)
-      setMessage({ type: 'success', text: 'Configuration saved successfully' })
+      setMessage({ type: 'success', text: t('Configuration saved successfully') })
       onSave()
     } catch (err) {
-      setMessage({ type: 'error', text: 'Failed to save configuration' })
+      setMessage({ type: 'error', text: t('Failed to save configuration') })
     } finally {
       setIsSaving(false)
     }
@@ -213,7 +217,7 @@ function ConfigEditor({ section, isModule, sectionData, onSave }: ConfigEditorPr
         <div>
           <div className="mb-1 flex items-center gap-2">
             <span className="rounded-full bg-primary/10 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-primary">
-              {isModule ? 'Module' : 'Global'}
+              {isModule ? t('Module') : t('Global')}
             </span>
             <span className="text-xs text-muted-foreground">
               File: <code className="rounded bg-muted px-1.5 py-0.5 font-mono">{isModule ? `modules/${section}.yaml` : `${section}.yaml`}</code>
@@ -227,7 +231,7 @@ function ConfigEditor({ section, isModule, sectionData, onSave }: ConfigEditorPr
           ) : (
             <Save className="h-4 w-4" />
           )}
-          {isSaving ? 'Saving…' : 'Save changes'}
+          {isSaving ? t('Saving…') : t('Save changes')}
         </Button>
       </div>
 
@@ -246,12 +250,12 @@ function ConfigEditor({ section, isModule, sectionData, onSave }: ConfigEditorPr
 
       <Card>
         <CardHeader>
-          <CardTitle>Settings</CardTitle>
+          <CardTitle>{t('Settings')}</CardTitle>
         </CardHeader>
         <CardContent className="space-y-5">
           {Object.entries(editedData).length === 0 ? (
             <p className="py-8 text-center text-sm text-muted-foreground">
-              No configuration values for this section.
+              {t('No configuration values for this section.')}
             </p>
           ) : (
             Object.entries(editedData).map(([key, value]) => (

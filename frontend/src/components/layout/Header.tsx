@@ -1,7 +1,9 @@
 import { useAppStore } from '@/stores/appStore'
 import { useAuthStore } from '@/stores/authStore'
 import { ThemeToggle } from '@/components/theme/ThemeToggle'
+import { LanguageToggle } from '@/components/i18n/LanguageToggle'
 import { useTheme } from '@/components/theme/ThemeProvider'
+import { useLanguage } from '@/i18n/LanguageProvider'
 import { Bell, LogOut, Sparkles } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 
@@ -9,6 +11,7 @@ export function Header() {
   const { isOnboarded } = useAppStore()
   const { user, logout } = useAuthStore()
   const { resolved } = useTheme()
+  const { t } = useLanguage()
   const navigate = useNavigate()
 
   return (
@@ -43,7 +46,7 @@ export function Header() {
             />
           </span>
           <span className="text-muted-foreground">
-            {isOnboarded ? 'System ready' : 'Setup required'}
+            {isOnboarded ? t('System ready') : t('Setup required')}
           </span>
         </div>
 
@@ -55,15 +58,16 @@ export function Header() {
         )}
 
         <button
-          aria-label="Notifications"
+          aria-label={t('Notifications')}
           className="btn-press inline-flex h-9 w-9 items-center justify-center rounded-full border bg-card/60 text-muted-foreground shadow-sm backdrop-blur transition-colors hover:bg-card hover:text-foreground"
         >
           <Bell className="h-4 w-4" />
         </button>
 
+        <LanguageToggle />
         <ThemeToggle />
         <button
-          aria-label="Sign out"
+          aria-label={t('Sign out')}
           onClick={() => {
             logout()
             navigate('/login')

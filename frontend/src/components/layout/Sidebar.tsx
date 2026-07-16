@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { useAppStore } from '@/stores/appStore'
+import { useLanguage } from '@/i18n/LanguageProvider'
 
 const navItems = [
   { to: '/', icon: LayoutDashboard, label: 'Dashboard', description: 'Overview' },
@@ -24,6 +25,7 @@ const navItems = [
 export function Sidebar() {
   const location = useLocation()
   const { sidebarOpen, toggleSidebar } = useAppStore()
+  const { t } = useLanguage()
 
   return (
     <aside
@@ -78,7 +80,7 @@ export function Sidebar() {
               {sidebarOpen && (
                 <div className="flex min-w-0 flex-col leading-tight">
                   <span className="truncate text-sm font-medium">
-                    {item.label}
+                    {t(item.label)}
                   </span>
                   <span
                     className={cn(
@@ -88,7 +90,7 @@ export function Sidebar() {
                         : 'text-muted-foreground/70',
                     )}
                   >
-                    {item.description}
+                    {t(item.description)}
                   </span>
                 </div>
               )}
@@ -111,7 +113,7 @@ export function Sidebar() {
           {sidebarOpen ? (
             <>
               <ChevronLeft className="h-4 w-4" />
-              <span className="text-xs">Collapse</span>
+              <span className="text-xs">{t('Collapse')}</span>
             </>
           ) : (
             <ChevronRight className="h-4 w-4" />

@@ -1,7 +1,9 @@
 import { ConfigPanel } from '@/components/config/ConfigPanel'
 import { Settings, FileCode2 } from 'lucide-react'
+import { useLanguage } from '@/i18n/LanguageProvider'
 
 export function ConfigPage() {
+  const { t } = useLanguage()
   return (
     <div className="space-y-8">
       {/* Hero strip */}
@@ -11,19 +13,18 @@ export function ConfigPage() {
             <div className="max-w-xl">
               <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-white/30 bg-white/15 px-3 py-1 text-xs font-medium text-white backdrop-blur">
                 <Settings className="h-3 w-3" />
-                <span>System configuration</span>
+                <span>{t('System configuration')}</span>
               </div>
               <h1 className="text-3xl font-bold tracking-tight text-white md:text-4xl">
-                Configuration
+                {t('Configuration')}
               </h1>
               <p className="mt-2 text-sm text-white/80 md:text-base">
-                Edit global settings and per-module configuration.
-                File conflicts are resolved in favor of the on-disk file.
+                {t('Edit global settings and per-module configuration. File conflicts are resolved in favor of the on-disk file.')}
               </p>
             </div>
             <div className="flex items-center gap-2 rounded-full border border-white/30 bg-white/10 px-4 py-2 text-xs font-medium text-white backdrop-blur">
               <FileCode2 className="h-3.5 w-3.5" />
-              <span>Files are auto-synced</span>
+              <span>{t('Files are auto-synced')}</span>
             </div>
           </div>
         </div>

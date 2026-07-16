@@ -2,6 +2,7 @@ import { Card, CardContent } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
 import { FileText, Settings, Database, Cpu, ArrowRight, Sparkles, BarChart3, Wand2 } from 'lucide-react'
 import { Link } from 'react-router-dom'
+import { useLanguage } from '@/i18n/LanguageProvider'
 
 const stats = [
   {
@@ -47,6 +48,7 @@ const steps = [
 ]
 
 export function Dashboard() {
+  const { t } = useLanguage()
   return (
     <div className="space-y-10">
       {/* HERO — echoes MiniMax's centered, big-title hero with a gradient banner */}
@@ -61,7 +63,7 @@ export function Dashboard() {
           <div className="relative mx-auto max-w-3xl text-center">
             <div className="surface-lift-lg mb-6 inline-flex items-center gap-2 rounded-full border border-white/30 bg-white/15 px-4 py-1.5 text-xs font-medium text-white backdrop-blur">
               <Sparkles className="h-3.5 w-3.5" />
-              <span>Prompt · Annotate · Improve · Export</span>
+              <span>{t('Prompt · Annotate · Improve · Export')}</span>
             </div>
 
             <h1 className="text-4xl font-bold tracking-tight text-white md:text-5xl lg:text-6xl">
@@ -69,8 +71,7 @@ export function Dashboard() {
             </h1>
 
             <p className="mx-auto mt-5 max-w-xl text-base text-white/85 md:text-lg">
-              Generate, annotate, and refine cinematic prompts. Track quality,
-              gather feedback, and ship training-ready data — all in one place.
+              {t('Generate, annotate, and refine cinematic prompts. Track quality, gather feedback, and ship training-ready data — all in one place.')}
             </p>
 
             <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
@@ -80,7 +81,7 @@ export function Dashboard() {
                   className="bg-white text-foreground hover:bg-white/90 hover:shadow-lg"
                 >
                   <Wand2 className="h-4 w-4" />
-                  Start with Annotations
+                  {t('Start with Annotations')}
                 </Button>
               </Link>
               <Link to="/config">
@@ -89,7 +90,7 @@ export function Dashboard() {
                   variant="glass"
                   className="border-white/30 bg-white/10 text-white hover:bg-white/20"
                 >
-                  Configure system
+                  {t('Configure system')}
                   <ArrowRight className="h-4 w-4" />
                 </Button>
               </Link>
@@ -101,9 +102,9 @@ export function Dashboard() {
       {/* STAT TILES — large, rounded, hover-lift, gradient accent */}
       <section>
         <div className="mb-4 flex items-baseline justify-between">
-          <h2 className="text-lg font-semibold tracking-tight">At a glance</h2>
+          <h2 className="text-lg font-semibold tracking-tight">{t('At a glance')}</h2>
           <span className="text-xs text-muted-foreground">
-            Hover any tile for a closer look
+            {t('Hover any tile for a closer look')}
           </span>
         </div>
         <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
@@ -123,10 +124,10 @@ export function Dashboard() {
                     </div>
                     <div className="mt-5">
                       <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                        {s.label}
+                        {t(s.label)}
                       </p>
                       <p className="mt-1 text-3xl font-bold tracking-tight">
-                        {s.value}
+                        {t(s.value)}
                       </p>
                     </div>
                   </CardContent>
@@ -146,7 +147,7 @@ export function Dashboard() {
                 <Sparkles className="h-4 w-4" />
               </span>
               <h3 className="text-lg font-semibold tracking-tight">
-                Getting started
+                {t('Getting started')}
               </h3>
             </div>
             <ol className="space-y-3">
@@ -158,7 +159,7 @@ export function Dashboard() {
                   <span className="mt-0.5 grid h-6 w-6 flex-shrink-0 place-items-center rounded-full bg-primary/10 text-xs font-semibold text-primary transition-transform group-hover:scale-110">
                     {step.n}
                   </span>
-                  <span className="text-sm leading-relaxed">{step.text}</span>
+                  <span className="text-sm leading-relaxed">{t(step.text)}</span>
                 </li>
               ))}
             </ol>
@@ -171,14 +172,14 @@ export function Dashboard() {
               <span className="grid h-9 w-9 place-items-center rounded-xl bg-primary/10 text-primary">
                 <Settings className="h-4 w-4" />
               </span>
-              <h3 className="text-lg font-semibold tracking-tight">Quick actions</h3>
+              <h3 className="text-lg font-semibold tracking-tight">{t('Quick actions')}</h3>
             </div>
             <div className="flex flex-1 flex-col gap-2">
               <Link to="/annotations">
                 <Button variant="outline" className="w-full justify-between">
                   <span className="flex items-center gap-2">
                     <FileText className="h-4 w-4" />
-                    Open Annotations
+                    {t('Open Annotations')}
                   </span>
                   <ArrowRight className="h-4 w-4" />
                 </Button>
@@ -187,17 +188,17 @@ export function Dashboard() {
                 <Button variant="outline" className="w-full justify-between">
                   <span className="flex items-center gap-2">
                     <Settings className="h-4 w-4" />
-                    System Configuration
+                    {t('System Configuration')}
                   </span>
                   <ArrowRight className="h-4 w-4" />
                 </Button>
               </Link>
               <div className="mt-auto rounded-2xl border bg-muted/40 p-4">
                 <p className="text-xs font-medium text-muted-foreground">
-                  Tip
+                  {t('Tip')}
                 </p>
                 <p className="mt-1 text-sm leading-relaxed">
-                  Toggle the theme from the header — auto follows your OS.
+                  {t('Toggle the theme from the header — auto follows your OS.')}
                 </p>
               </div>
             </div>

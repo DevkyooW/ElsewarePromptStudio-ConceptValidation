@@ -23,8 +23,10 @@ import {
   ResponsiveContainer,
 } from 'recharts'
 import { Download, FileText, CheckCircle, Clock, Sparkles, BarChart3 } from 'lucide-react'
+import { useLanguage } from '@/i18n/LanguageProvider'
 
 export function AnnotationList() {
+  const { t } = useLanguage()
   const {
     annotations,
     setAnnotations,
@@ -99,14 +101,13 @@ export function AnnotationList() {
             <div className="max-w-xl">
               <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-white/30 bg-white/15 px-3 py-1 text-xs font-medium text-white backdrop-blur">
                 <Sparkles className="h-3 w-3" />
-                <span>Annotation workspace</span>
+                <span>{t('Annotation workspace')}</span>
               </div>
               <h1 className="text-3xl font-bold tracking-tight text-white md:text-4xl">
-                Annotations
+                {t('Annotations')}
               </h1>
               <p className="mt-2 text-sm text-white/80 md:text-base">
-                Track prompt edits, run AI comparisons across 7 quality dimensions,
-                and export curated data for fine-tuning.
+                {t('Track prompt edits, run AI comparisons across 7 quality dimensions, and export curated data for fine-tuning.')}
               </p>
             </div>
             <Button
@@ -115,7 +116,7 @@ export function AnnotationList() {
               className="bg-white text-foreground hover:bg-white/90 hover:shadow-lg"
             >
               <Download className="h-4 w-4" />
-              Export data
+              {t('Export data')}
             </Button>
           </div>
         </div>
@@ -126,10 +127,10 @@ export function AnnotationList() {
         <CardContent className="p-5">
           <div className="flex flex-wrap items-center gap-4">
             <div className="flex items-center gap-2">
-              <label className="text-sm font-medium text-muted-foreground">Episode</label>
+              <label className="text-sm font-medium text-muted-foreground">{t('Episode')}</label>
               <Input
                 type="number"
-                placeholder="All"
+                placeholder={t('All')}
                 className="h-9 w-28"
                 value={filters.episode || ''}
                 onChange={(e) =>
@@ -144,7 +145,7 @@ export function AnnotationList() {
                 onChange={(e) => setFilters({ onlyWithEdits: e.target.checked })}
                 className="h-4 w-4 rounded"
               />
-              <span>With edits only</span>
+              <span>{t('With edits only')}</span>
             </label>
             <label className="flex cursor-pointer items-center gap-2 rounded-xl border bg-card px-3 py-1.5 text-sm transition-colors hover:bg-accent">
               <input
@@ -153,7 +154,7 @@ export function AnnotationList() {
                 onChange={(e) => setFilters({ onlyWithComparisons: e.target.checked })}
                 className="h-4 w-4 rounded"
               />
-              <span>With comparisons only</span>
+              <span>{t('With comparisons only')}</span>
             </label>
           </div>
         </CardContent>
@@ -168,9 +169,9 @@ export function AnnotationList() {
                 <span className="grid h-9 w-9 place-items-center rounded-xl bg-primary/10 text-primary">
                   <BarChart3 className="h-4 w-4" />
                 </span>
-                <CardTitle>Quality statistics</CardTitle>
+                <CardTitle>{t('Quality statistics')}</CardTitle>
               </div>
-              <Badge variant="success">{statistics.total_samples} samples</Badge>
+              <Badge variant="success">{statistics.total_samples} {t('samples')}</Badge>
             </div>
           </CardHeader>
           <CardContent>
@@ -184,7 +185,7 @@ export function AnnotationList() {
                     <span className="text-sm text-muted-foreground">/ 5.0</span>
                   </div>
                   <div className="mt-1 text-xs uppercase tracking-wider text-muted-foreground">
-                    Average quality score
+                    {t('Average quality score')}
                   </div>
                 </div>
                 <div className="h-56">
@@ -210,7 +211,7 @@ export function AnnotationList() {
                 </div>
               </div>
               <div>
-                <h4 className="mb-3 text-sm font-semibold">Common improvements</h4>
+                <h4 className="mb-3 text-sm font-semibold">{t('Common improvements')}</h4>
                 {statistics.common_improvements.length > 0 ? (
                   <ul className="space-y-2">
                     {statistics.common_improvements.map((imp, i) => (
@@ -225,7 +226,7 @@ export function AnnotationList() {
                   </ul>
                 ) : (
                   <p className="text-sm text-muted-foreground">
-                    No improvements recorded yet.
+                    {t('No improvements recorded yet.')}
                   </p>
                 )}
               </div>
@@ -239,7 +240,7 @@ export function AnnotationList() {
         <CardHeader>
           <div className="flex items-center justify-between">
             <CardTitle>
-              Batches{' '}
+              {t('Batches')}{' '}
               <span className="text-muted-foreground">({annotations.length})</span>
             </CardTitle>
           </div>
@@ -252,9 +253,9 @@ export function AnnotationList() {
           ) : annotations.length === 0 ? (
             <div className="rounded-2xl border border-dashed bg-muted/20 py-16 text-center">
               <FileText className="mx-auto h-10 w-10 text-muted-foreground/40" />
-              <p className="mt-3 text-sm font-medium">No annotations yet</p>
+              <p className="mt-3 text-sm font-medium">{t('No annotations yet')}</p>
               <p className="mt-1 text-xs text-muted-foreground">
-                Generate prompts to create your first annotation.
+                {t('Generate prompts to create your first annotation.')}
               </p>
             </div>
           ) : (
@@ -292,6 +293,7 @@ interface AnnotationCardProps {
 }
 
 function AnnotationCard({ annotation, onClick, isSelected }: AnnotationCardProps) {
+  const { t } = useLanguage()
   return (
     <div
       onClick={onClick}
@@ -309,15 +311,15 @@ function AnnotationCard({ annotation, onClick, isSelected }: AnnotationCardProps
           <div className="min-w-0 space-y-1">
             <div className="truncate text-sm font-semibold">{annotation.batch_id}</div>
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-              <span>Episode {annotation.episode}</span>
+              <span>{t('Episode {episode}', { episode: annotation.episode })}</span>
               <span>·</span>
-              <span>Generation #{annotation.generation_count}</span>
+              <span>{t('Generation #{count}', { count: annotation.generation_count })}</span>
             </div>
           </div>
         </div>
         <div className="flex flex-shrink-0 flex-wrap items-center justify-end gap-1.5">
           {annotation.has_manual_edit && (
-            <Badge variant="warning">Edited</Badge>
+            <Badge variant="warning">{t('Edited')}</Badge>
           )}
           {annotation.comparison_status === 'completed' &&
             annotation.quality_score !== null && (
@@ -328,13 +330,13 @@ function AnnotationCard({ annotation, onClick, isSelected }: AnnotationCardProps
           {annotation.comparison_status === 'pending' && (
             <Badge variant="secondary">
               <Clock className="h-3 w-3" />
-              Pending
+              {t('Pending')}
             </Badge>
           )}
           {annotation.comparison_status === 'comparing' && (
             <Badge variant="brand">
               <Clock className="h-3 w-3" />
-              Comparing
+              {t('Comparing')}
             </Badge>
           )}
         </div>
@@ -349,6 +351,7 @@ interface ExportModalProps {
 }
 
 function ExportModal({ onClose, onExport }: ExportModalProps) {
+  const { t } = useLanguage()
   const [format, setFormat] = useState<'json' | 'jsonl' | 'markdown'>('json')
 
   return (
@@ -359,11 +362,11 @@ function ExportModal({ onClose, onExport }: ExportModalProps) {
       <div onClick={(e) => e.stopPropagation()}>
         <Card className="w-full max-w-md shadow-[var(--shadow-floating)]">
           <CardHeader>
-            <CardTitle>Export annotations</CardTitle>
+            <CardTitle>{t('Export annotations')}</CardTitle>
           </CardHeader>
           <CardContent className="space-y-5">
             <div className="space-y-2">
-              <label className="text-sm font-medium">Format</label>
+              <label className="text-sm font-medium">{t('Format')}</label>
               <Tabs
                 value={format}
                 onValueChange={(v) => setFormat(v as typeof format)}
@@ -377,11 +380,11 @@ function ExportModal({ onClose, onExport }: ExportModalProps) {
             </div>
             <div className="flex justify-end gap-2">
               <Button variant="outline" onClick={onClose}>
-                Cancel
+                {t('Cancel')}
               </Button>
               <Button onClick={() => { onExport(format); onClose() }}>
                 <Download className="h-4 w-4" />
-                Export
+                {t('Export')}
               </Button>
             </div>
           </CardContent>

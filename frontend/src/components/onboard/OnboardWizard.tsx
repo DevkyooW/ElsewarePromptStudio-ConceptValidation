@@ -212,6 +212,7 @@ function StepContent({
   data: Record<string, string>
   setData: Dispatch<SetStateAction<Record<string, string>>>
 }) {
+  const { t } = useLanguage()
   const bind = (key: string) => ({
     value: data[key] || '',
     onChange: (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
@@ -236,7 +237,7 @@ function StepContent({
     case 'complete':
       return <CompleteStep />
     default:
-      return <p>Unknown step</p>
+      return <p>{t('Unknown step')}</p>
   }
 }
 
@@ -346,7 +347,7 @@ function SecurityStep({ bind }: { bind: (key: string) => any }) {
       description={t('A JWT secret will be auto-generated. Review the CORS origins carefully.')}
     >
       <FieldRow label={t('JWT Secret')} hint={t('A secure random secret will be generated for you.')}>
-        <Input defaultValue="auto-generated" disabled />
+        <Input defaultValue={t('Auto-generated')} disabled />
       </FieldRow>
       <FieldRow label={t('CORS Origins')} hint={t('Comma-separated list of allowed origins.')}>
         <Input {...bind('corsOrigins')} />
@@ -397,10 +398,10 @@ function AdminStep({ bind }: { bind: (key: string) => any }) {
       description={t('Create the first administrator account.')}
     >
       <FieldRow label={t('Email')}>
-        <Input type="email" placeholder="admin@example.com" {...bind('adminEmail')} />
+        <Input type="email" placeholder={t('admin@example.com')} {...bind('adminEmail')} />
       </FieldRow>
       <FieldRow label={t('Password')}>
-        <Input type="password" placeholder="At least 8 characters" {...bind('adminPassword')} />
+        <Input type="password" placeholder={t('At least 8 characters')} {...bind('adminPassword')} />
       </FieldRow>
     </StepLayout>
   )

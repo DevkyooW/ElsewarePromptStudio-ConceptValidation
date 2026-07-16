@@ -76,6 +76,13 @@ export async function saveScript(projectId: string, title: string, content: stri
   return response.data.workspace
 }
 
+export async function importScript(projectId: string, file: File): Promise<Workspace> {
+  const body = new FormData()
+  body.append('file', file)
+  const response = await api.post(`/api/projects/${projectId}/script/import`, body)
+  return response.data.workspace
+}
+
 export async function analyzeScript(projectId: string): Promise<Workspace> {
   const response = await api.post(`/api/projects/${projectId}/script/analyze`)
   return response.data.workspace
@@ -89,6 +96,45 @@ export async function uploadAsset(projectId: string, file: File): Promise<void> 
   const body = new FormData()
   body.append('file', file)
   await api.post(`/api/projects/${projectId}/assets`, body)
+}
+
+function saveDownload(data: Blob, filename: string) {
+  const url = URL.createObjectURL(data)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = filename
+  anchor.click()
+  URL.revokeObjectURL(url)
+}
+
+export async function downloadProject(projectId: string): Promise<void> {
+  const response = await api.get(`/api/projects/${projectId}/download`, { responseType: 'blob' })
+  saveDownload(response.data, 'project.zip')
+}
+
+export async function downloadScript(projectId: string): Promise<void> {
+  const response = await api.get(`/api/projects/${projectId}/script/download`, { responseType: 'blob' })
+  saveDownload(response.data, 'script.md')
+}
+
+export async function downloadKnowledge(projectId: string, ids: string[] = []): Promise<void> {
+  const response = await api.get(`/api/projects/${projectId}/knowledge/download`, { params: ids.length ? { ids: ids.join(',') } : undefined, responseType: 'blob' })
+  saveDownload(response.data, 'knowledge-base.md')
+}
+
+export async function downloadPrompts(projectId: string, ids: string[] = []): Promise<void> {
+  const response = await api.get(`/api/projects/${projectId}/prompts/download`, { params: ids.length ? { ids: ids.join(',') } : undefined, responseType: 'blob' })
+  saveDownload(response.data, 'generated-prompts.md')
+}
+
+export async function downloadAsset(projectId: string, assetId: string, filename: string): Promise<void> {
+  const response = await api.get(`/api/projects/${projectId}/assets/${assetId}/download`, { responseType: 'blob' })
+  saveDownload(response.data, filename)
+}
+
+export async function downloadAssets(projectId: string, assetIds: string[]): Promise<void> {
+  const response = await api.post(`/api/projects/${projectId}/assets/download`, { asset_ids: assetIds }, { responseType: 'blob' })
+  saveDownload(response.data, 'assets.zip')
 }
 
 export async function generatePrompt(projectId: string, sceneId: string, shotId?: string): Promise<void> {

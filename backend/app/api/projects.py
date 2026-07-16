@@ -1,7 +1,7 @@
 """Project management endpoints."""
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pathlib import Path
 import tempfile
 
@@ -16,6 +16,7 @@ from ..schemas.project import (
     KnowledgeCreateRequest,
     PromptGenerateRequest,
     AgentRunRequest,
+    AssetDownloadRequest,
 )
 from ..services.project_service import project_service
 from ..services.workspace_service import workspace_service
@@ -153,6 +154,36 @@ async def save_script(project_id: str, request: ScriptUpdateRequest, current_use
     return {"workspace": workspace_service.update_script(project_id, request.title, request.content)}
 
 
+@router.post("/{project_id}/script/import")
+async def import_script(project_id: str, file: UploadFile = File(...), current_user: CurrentUser = Depends(get_current_user)):
+    _require_capability(project_id, current_user, ProjectCapability.SCRIPT_WRITE)
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="File name is required")
+    suffix = Path(file.filename).suffix.lower()
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as temporary:
+        temporary.write(await file.read())
+        temp_path = Path(temporary.name)
+    try:
+        workspace = workspace_service.import_script(project_id, temp_path, file.filename)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    finally:
+        temp_path.unlink(missing_ok=True)
+    return {"workspace": workspace}
+
+
+@router.get("/{project_id}/script/download")
+async def download_script(project_id: str, current_user: CurrentUser = Depends(get_current_user)):
+    _require_capability(project_id, current_user, ProjectCapability.SCRIPT_READ)
+    script = workspace_service.load(project_id)["script"]
+    filename = f"{workspace_service._safe_name(script.get('title') or 'script')}.md"
+    return Response(
+        content=workspace_service.script_markdown(project_id),
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
 @router.post("/{project_id}/script/analyze")
 async def analyze_script(project_id: str, current_user: CurrentUser = Depends(get_current_user)):
     _require_capability(project_id, current_user, ProjectCapability.SCRIPT_WRITE)
@@ -166,6 +197,17 @@ async def analyze_script(project_id: str, current_user: CurrentUser = Depends(ge
 async def create_knowledge(project_id: str, request: KnowledgeCreateRequest, current_user: CurrentUser = Depends(get_current_user)):
     _require_capability(project_id, current_user, ProjectCapability.KNOWLEDGE_WRITE)
     return {"knowledge": workspace_service.add_knowledge(project_id, request.title, request.content, request.tags)}
+
+
+@router.get("/{project_id}/knowledge/download")
+async def download_knowledge(project_id: str, ids: str = "", current_user: CurrentUser = Depends(get_current_user)):
+    _require_capability(project_id, current_user, ProjectCapability.KNOWLEDGE_READ)
+    selected = {item for item in ids.split(",") if item} or None
+    return Response(
+        content=workspace_service.knowledge_markdown(project_id, selected),
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="knowledge-base.md"'},
+    )
 
 
 @router.post("/{project_id}/assets")
@@ -194,6 +236,13 @@ async def download_asset(project_id: str, asset_id: str, current_user: CurrentUs
     return FileResponse(path, media_type=asset["media_type"], filename=asset["filename"])
 
 
+@router.post("/{project_id}/assets/download")
+async def download_assets(project_id: str, request: AssetDownloadRequest, current_user: CurrentUser = Depends(get_current_user)):
+    _require_capability(project_id, current_user, ProjectCapability.ASSETS_READ)
+    archive = workspace_service.create_assets_archive(project_id, set(request.asset_ids))
+    return FileResponse(archive, media_type="application/zip", filename="assets.zip")
+
+
 @router.post("/{project_id}/prompts/generate")
 async def generate_prompt(project_id: str, request: PromptGenerateRequest, current_user: CurrentUser = Depends(get_current_user)):
     _require_capability(project_id, current_user, ProjectCapability.PROMPTS_WRITE)
@@ -213,6 +262,28 @@ async def generate_prompt(project_id: str, request: PromptGenerateRequest, curre
         return {"prompt": prompt, "annotation": annotation.to_dict()}
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error))
+
+
+@router.get("/{project_id}/prompts/download")
+async def download_prompts(project_id: str, ids: str = "", current_user: CurrentUser = Depends(get_current_user)):
+    _require_capability(project_id, current_user, ProjectCapability.PROMPTS_READ)
+    selected = {item for item in ids.split(",") if item} or None
+    return Response(
+        content=workspace_service.prompts_markdown(project_id, selected),
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="generated-prompts.md"'},
+    )
+
+
+@router.get("/{project_id}/download")
+async def download_project(project_id: str, current_user: CurrentUser = Depends(get_current_user)):
+    project = _get_visible_project(project_id, current_user)
+    capabilities = project_service.capabilities_for(project, current_user.user_id, _role(current_user))
+    required = {ProjectCapability.SCRIPT_READ, ProjectCapability.KNOWLEDGE_READ, ProjectCapability.ASSETS_READ, ProjectCapability.PROMPTS_READ}
+    if not required.issubset(capabilities):
+        raise HTTPException(status_code=403, detail="Full project download requires read permission for scripts, knowledge, assets, and prompts")
+    archive = workspace_service.create_project_archive(project_id, project.name)
+    return FileResponse(archive, media_type="application/zip", filename=f"{workspace_service._safe_name(project.name)}-project.zip")
 
 
 @router.get("/{project_id}/agents/skills")

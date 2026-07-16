@@ -319,7 +319,16 @@ const NUMBER_LIMITS: Record<string, [number, number, number]> = {
 }
 
 function labelFor(fieldKey: string) {
-  return fieldKey.replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())
+  const labels: Record<string, string> = {
+    app_name: 'App Name', log_level: 'Log Level', data_dir: 'Data Directory', assets_dir: 'Assets Directory', temp_dir: 'Temporary Directory',
+    uploads: 'Uploads', max_size_mb: 'Maximum Size (MB)', allowed_image_types: 'Allowed Image Types', allowed_video_types: 'Allowed Video Types', allowed_document_types: 'Allowed Document Types',
+    backup: 'Backup', max_backups: 'Maximum Backups', backup_dir: 'Backup Directory', url: 'Connection URL', pool_size: 'Pool Size', max_overflow: 'Maximum Overflow', pool_timeout: 'Pool Timeout', pool_recycle: 'Pool Recycle', echo_sql: 'Log SQL',
+    secret_key: 'Secret Key', access_token_expire_minutes: 'Access Token Expiry (Minutes)', refresh_token_expire_days: 'Refresh Token Expiry (Days)', origins: 'Allowed Origins', allow_credentials: 'Allow Credentials', allow_methods: 'Allowed Methods', allow_headers: 'Allowed Headers', expose_headers: 'Exposed Headers',
+    rate_limiting: 'Rate Limiting', default: 'Default Limit', auth: 'Authentication Limit', ai: 'AI Limit', burst_api: 'API Burst', burst_auth: 'Authentication Burst', burst_ai: 'AI Burst', ssl: 'SSL', certfile: 'Certificate File', keyfile: 'Key File', headers: 'Security Headers', hsts_max_age: 'HSTS Max Age', csp_policy: 'Content Security Policy', trusted_hosts: 'Trusted Hosts',
+    max_connections: 'Maximum Connections', socket_timeout: 'Socket Timeout', decode_responses: 'Decode Responses', batch: 'Batch', dialogue: 'Dialogue', camera: 'Camera', output: 'Output', validation: 'Validation', extraction: 'Extraction', chapters: 'Chapters', episode_scoping: 'Episode Scope', comparison: 'Comparison', scoring: 'Scoring', export: 'Export', storage: 'Storage', ui: 'Interface',
+    auto_trigger: 'Auto Trigger', auto_score: 'Auto Score', initial_criteria: 'Initial Criteria', include_original: 'Include Original', include_modified: 'Include Modified', include_comparison: 'Include Comparison', include_statistics: 'Include Statistics', auto_save: 'Auto Save', default_view: 'Default View', auto_extract_characters: 'Auto Extract Characters', auto_extract_relationships: 'Auto Extract Relationships', auto_extract_scenes: 'Auto Extract Scenes', auto_extract_worldview: 'Auto Extract Worldview', auto_extract_props: 'Auto Extract Props', auto_extract_abilities: 'Auto Extract Abilities',
+  }
+  return labels[fieldKey] || fieldKey.replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())
 }
 
 function ConfigField({ fieldKey, value, onChange }: ConfigFieldProps) {

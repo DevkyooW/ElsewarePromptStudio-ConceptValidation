@@ -1,6 +1,7 @@
 import { useTheme, type Theme } from './ThemeProvider'
 import { cn } from '@/lib/utils'
 import { Sun, Moon, Monitor } from 'lucide-react'
+import { useLanguage } from '@/i18n/LanguageProvider'
 
 interface ThemeToggleProps {
   className?: string
@@ -12,17 +13,18 @@ interface ThemeToggleProps {
  */
 export function ThemeToggle({ className }: ThemeToggleProps) {
   const { theme, setTheme } = useTheme()
+  const { t } = useLanguage()
 
   const options: Array<{ value: Theme; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-    { value: 'system', label: 'Auto', icon: Monitor },
-    { value: 'light', label: 'Light', icon: Sun },
-    { value: 'dark', label: 'Dark', icon: Moon },
+    { value: 'system', label: t('Auto'), icon: Monitor },
+    { value: 'light', label: t('Light'), icon: Sun },
+    { value: 'dark', label: t('Dark'), icon: Moon },
   ]
 
   return (
     <div
       role="radiogroup"
-      aria-label="Theme"
+      aria-label={t('Theme')}
       className={cn(
         'inline-flex items-center gap-0.5 rounded-full border bg-card/60 p-1 shadow-sm backdrop-blur',
         className,

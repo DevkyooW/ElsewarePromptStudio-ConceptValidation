@@ -53,7 +53,7 @@ export function Header() {
         {user && (
           <div className="hidden rounded-full border bg-card/60 px-3 py-1.5 text-xs shadow-sm backdrop-blur md:block">
             <span className="font-medium">{user.name || user.email}</span>
-            <span className="ml-2 text-muted-foreground">{user.role}</span>
+            <span className="ml-2 text-muted-foreground">{t(user.role)}</span>
           </div>
         )}
 

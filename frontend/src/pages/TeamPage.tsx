@@ -38,7 +38,7 @@ export function TeamPage() {
       setPassword('')
       await load()
     } catch (err: any) {
-      setError(err.response?.data?.detail || 'Failed to create user')
+      setError(err.response?.data?.detail || t('Failed to create user'))
     }
   }
 

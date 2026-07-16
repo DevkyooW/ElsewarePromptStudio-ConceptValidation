@@ -30,6 +30,7 @@ RUN sed -i 's|deb.debian.org/debian|mirrors.aliyun.com/debian|g' /etc/apt/source
     apt-get install -y --no-install-recommends \
     libpq5 \
     curl \
+    antiword \
     && rm -rf /var/lib/apt/lists/*
 
 # Security: create non-root user

@@ -44,7 +44,7 @@ export function ProjectsPage() {
       await load()
       navigate(`/projects/${project.project_id}`)
     } catch (err: any) {
-      setError(err.response?.data?.detail || 'Failed to create project')
+      setError(err.response?.data?.detail || t('Failed to create project'))
     }
   }
 
@@ -58,7 +58,7 @@ export function ProjectsPage() {
       setMemberCapabilities([])
       await load()
     } catch (err: any) {
-      setError(err.response?.data?.detail || 'Failed to add member')
+      setError(err.response?.data?.detail || t('Failed to add member'))
     }
   }
 

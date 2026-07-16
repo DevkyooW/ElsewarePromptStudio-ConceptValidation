@@ -32,7 +32,7 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
       setSession(result.access_token, result.user)
       navigate('/')
     } catch (err: any) {
-      setError(err.response?.data?.detail || 'Authentication failed')
+      setError(err.response?.data?.detail || t('Authentication failed'))
     } finally {
       setLoading(false)
     }

@@ -6,8 +6,12 @@ import json
 import re
 import shutil
 import uuid
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
+
+from docx import Document
+from pypdf import PdfReader
 
 from ..core.config import settings
 
@@ -78,28 +82,93 @@ class WorkspaceService:
         workspace["script"] = {
             "title": title.strip(),
             "content": content.strip(),
+            "format": "markdown",
             "updated_at": datetime.now(timezone.utc).isoformat(),
         }
+        workspace["scenes"] = self._build_scenes(content)
         return self.save(project_id, workspace)
 
-    def analyze_script(self, project_id: str) -> dict:
+    def import_script(self, project_id: str, source_path: Path, filename: str) -> dict:
+        """Convert a supported script source into Markdown and retain the original file."""
+        extension = Path(filename).suffix.lower()
+        if extension not in {".pdf", ".txt", ".doc", ".docx", ".md", ".markdown"}:
+            raise ValueError("Unsupported script format. Use PDF, TXT, DOC, DOCX, or Markdown")
+        content = self._extract_script_text(source_path, extension)
+        if not content.strip():
+            raise ValueError("No readable text was found in the script file")
+        title = Path(filename).stem
+        source_dir = self._project_dir(project_id) / "scripts"
+        source_dir.mkdir(parents=True, exist_ok=True)
+        stored_name = f"{uuid.uuid4()}{extension}"
+        shutil.copyfile(source_path, source_dir / stored_name)
         workspace = self.load(project_id)
-        content = workspace["script"].get("content", "").strip()
-        if not content:
-            raise ValueError("Save a script before running a breakdown")
+        workspace["script"] = {
+            "title": title,
+            "content": self._to_markdown(content),
+            "format": "markdown",
+            "source_filename": filename,
+            "source_path": stored_name,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+        workspace["scenes"] = self._build_scenes(workspace["script"]["content"])
+        return self.save(project_id, workspace)
 
-        blocks = [block.strip() for block in re.split(r"\n\s*\n", content) if block.strip()]
-        if not blocks:
-            blocks = [content]
-        scenes = []
-        for index, block in enumerate(blocks, start=1):
-            first_line = block.splitlines()[0].strip()
+    def _extract_script_text(self, path: Path, extension: str) -> str:
+        if extension in {".txt", ".md", ".markdown"}:
+            for encoding in ("utf-8", "utf-8-sig", "gb18030"):
+                try:
+                    return path.read_text(encoding=encoding)
+                except UnicodeDecodeError:
+                    continue
+            raise ValueError("Script text encoding is not supported")
+        if extension == ".pdf":
+            return "\n\n".join(page.extract_text() or "" for page in PdfReader(str(path)).pages)
+        if extension == ".docx":
+            document = Document(str(path))
+            return "\n".join(paragraph.text for paragraph in document.paragraphs)
+        # antiword is installed in the runtime image for legacy .doc files.
+        from subprocess import run
+        result = run(["antiword", str(path)], capture_output=True, text=True, check=False)
+        if result.returncode != 0:
+            raise ValueError("Unable to convert this DOC file")
+        return result.stdout
+
+    @staticmethod
+    def _to_markdown(content: str) -> str:
+        lines = [line.rstrip() for line in content.replace("\r\n", "\n").split("\n")]
+        return "\n".join(lines).strip() + "\n"
+
+    @staticmethod
+    def _dialogue_lines(block: str) -> list[str]:
+        lines = []
+        for line in block.splitlines():
+            match = re.match(r"^\s*(?:[（(].+?[）)]\s*)?([^：:]{1,32})[：:]\s*(.+)$", line)
+            if match:
+                lines.append(f"{match.group(1).strip()}：{match.group(2).strip()}")
+        return lines
+
+    def _build_scenes(self, content: str) -> list[dict]:
+        episode = 1
+        scene_number = 0
+        scenes: list[dict] = []
+        current: list[str] = []
+
+        def flush() -> None:
+            nonlocal scene_number, current
+            block = "\n".join(current).strip()
+            if not block:
+                return
+            scene_number += 1
+            first_line = next((line.strip("# ").strip() for line in block.splitlines() if line.strip()), "")
+            dialogue = self._dialogue_lines(block)
             scenes.append({
                 "scene_id": str(uuid.uuid4()),
-                "episode": 1,
-                "scene_number": index,
-                "title": first_line[:80] or f"Scene {index}",
+                "episode": episode,
+                "scene_number": scene_number,
+                "title": first_line[:80] or f"Scene {scene_number}",
                 "summary": block[:500],
+                "source_text": block,
+                "dialogue_lines": dialogue,
                 "shots": [{
                     "shot_id": str(uuid.uuid4()),
                     "order": 1,
@@ -108,7 +177,33 @@ class WorkspaceService:
                     "duration_seconds": 5,
                 }],
             })
-        workspace["scenes"] = scenes
+            current = []
+
+        episode_pattern = re.compile(r"^\s*(?:#\s*)?(?:第\s*\d+\s*集|EP(?:ISODE)?\s*\d+)\b", re.IGNORECASE)
+        scene_pattern = re.compile(r"^\s*(?:#{1,6}\s*)?(?:(?:场景|第\s*\d+\s*场|INT\.?|EXT\.?|内景|外景)|\d+[.、])", re.IGNORECASE)
+        for line in content.replace("\r\n", "\n").split("\n"):
+            if episode_pattern.match(line):
+                flush()
+                number = re.search(r"\d+", line)
+                episode = int(number.group()) if number else episode + 1
+                scene_number = 0
+                continue
+            if scene_pattern.match(line) and current:
+                flush()
+            current.append(line)
+        flush()
+        if not scenes and content.strip():
+            current = [content]
+            flush()
+        return scenes
+
+    def analyze_script(self, project_id: str) -> dict:
+        workspace = self.load(project_id)
+        content = workspace["script"].get("content", "").strip()
+        if not content:
+            raise ValueError("Save a script before running a breakdown")
+
+        workspace["scenes"] = self._build_scenes(content)
         return self.save(project_id, workspace)
 
     def add_knowledge(self, project_id: str, title: str, content: str, tags: list[str]) -> dict:
@@ -167,10 +262,11 @@ class WorkspaceService:
             f"Cinematic shot for {workspace['script'].get('title') or 'the project'}.",
             f"Scene: {scene['title']}. {scene['summary']}",
             f"Shot: {shot['description']}",
+            "Dialogue (copy exactly; do not add, remove, or rewrite dialogue):\n" + "\n".join(scene.get("dialogue_lines", [])) if scene.get("dialogue_lines") else "",
             f"Camera: {shot.get('camera', 'medium shot')}; target duration: {shot.get('duration_seconds', 5)} seconds.",
             f"Reference knowledge:\n{knowledge}" if knowledge else "",
             f"Available reference assets: {asset_names}." if asset_names else "",
-            "Describe subject, action, environment, lighting, composition, camera movement, and cinematic mood with clear visual continuity.",
+            "Describe subject, action, environment, lighting, composition, camera movement, and cinematic mood with clear visual continuity. Any dialogue must be copied verbatim from the Dialogue section; never invent, paraphrase, or extend dialogue.",
         ] if part)
         item = {
             "prompt_id": str(uuid.uuid4()),
@@ -195,6 +291,83 @@ class WorkspaceService:
                 prompt["annotation_id"] = annotation_id
                 break
         self.save(project_id, workspace)
+
+    def _markdown(self, title: str, sections: list[tuple[str, str]]) -> str:
+        body = [f"# {title}", ""]
+        for heading, content in sections:
+            body.extend([f"## {heading}", "", content.strip(), ""])
+        return "\n".join(body).strip() + "\n"
+
+    def script_markdown(self, project_id: str) -> str:
+        script = self.load(project_id)["script"]
+        return self._markdown(script.get("title") or "Script", [("Script", script.get("content") or "")])
+
+    def knowledge_markdown(self, project_id: str, ids: set[str] | None = None) -> str:
+        entries = self.load(project_id)["knowledge"]
+        selected = [item for item in entries if ids is None or item["knowledge_id"] in ids]
+        sections = [(item["title"], f"{item['content']}\n\nTags: {', '.join(item['tags'])}") for item in selected]
+        return self._markdown("Knowledge Base", sections or [("Knowledge Base", "No entries.")])
+
+    def prompts_markdown(self, project_id: str, ids: set[str] | None = None) -> str:
+        prompts = self.load(project_id)["generated_prompts"]
+        selected = [item for item in prompts if ids is None or item["prompt_id"] in ids]
+        sections = [(f"Episode {item['episode']} / Shot {item['batch_index']}", item["content"]) for item in selected]
+        return self._markdown("Generated Prompts", sections or [("Generated Prompts", "No prompts.")])
+
+    @staticmethod
+    def asset_category(media_type: str) -> str:
+        if media_type.startswith("image/"):
+            return "images"
+        if media_type.startswith("audio/"):
+            return "audio"
+        if media_type.startswith("video/"):
+            return "video"
+        if media_type.startswith(("application/", "text/")):
+            return "documents"
+        return "other"
+
+    def create_project_archive(self, project_id: str, project_name: str) -> Path:
+        workspace = self.load(project_id)
+        exports = self._project_dir(project_id) / "exports"
+        exports.mkdir(parents=True, exist_ok=True)
+        archive = exports / f"{self._safe_name(project_name)}-project.zip"
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as package:
+            package.writestr("README.md", self._markdown(project_name, [
+                ("Contents", "This archive is organized for handoff and review."),
+                ("Project", f"Type: {project_name}\nExported: {datetime.now(timezone.utc).isoformat()}"),
+            ]))
+            package.writestr("scripts/script.md", self.script_markdown(project_id))
+            package.writestr("knowledge-base/knowledge-base.md", self.knowledge_markdown(project_id))
+            package.writestr("prompts/prompts.md", self.prompts_markdown(project_id))
+            for prompt in workspace["generated_prompts"]:
+                package.writestr(f"prompts/prompt-{prompt['prompt_id']}.md", self._markdown("Generated Prompt", [("Prompt", prompt["content"])]))
+            source_name = workspace["script"].get("source_path")
+            if source_name:
+                source = self._project_dir(project_id) / "scripts" / source_name
+                if source.exists():
+                    package.write(source, f"scripts/original/{Path(workspace['script'].get('source_filename', source.name)).name}")
+            for asset in workspace["assets"]:
+                result = self.get_asset_path(project_id, asset["asset_id"])
+                if result:
+                    _, path = result
+                    package.write(path, f"assets/{self.asset_category(asset['media_type'])}/{Path(asset['filename']).name}")
+        return archive
+
+    def create_assets_archive(self, project_id: str, asset_ids: set[str]) -> Path:
+        exports = self._project_dir(project_id) / "exports"
+        exports.mkdir(parents=True, exist_ok=True)
+        archive = exports / f"assets-{uuid.uuid4().hex[:8]}.zip"
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as package:
+            for asset_id in asset_ids:
+                result = self.get_asset_path(project_id, asset_id)
+                if result:
+                    asset, path = result
+                    package.write(path, f"{self.asset_category(asset['media_type'])}/{Path(asset['filename']).name}")
+        return archive
+
+    @staticmethod
+    def _safe_name(value: str) -> str:
+        return re.sub(r"[^A-Za-z0-9._-]+", "-", value).strip("-") or "project"
 
 
 workspace_service = WorkspaceService()

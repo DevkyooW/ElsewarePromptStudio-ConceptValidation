@@ -1,0 +1,35 @@
+# Secrets and machine-local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Node / Vite
+frontend/node_modules/
+frontend/dist/
+frontend/tsconfig.tsbuildinfo
+
+# Runtime state and generated assets
+data/
+.sessions/
+logs/
+*.log
+*.bak
+*.bak.*
+
+# Deployment artifacts and local tool state
+_deploy/
+certbot/
+.DS_Store
+Thumbs.db

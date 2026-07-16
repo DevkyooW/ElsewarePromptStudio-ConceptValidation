@@ -1,0 +1,231 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ==========================================================================
+   Theme tokens — system-driven light/dark
+   Default: light. .dark class flips to dark. Initial detection handled in main.tsx
+   ========================================================================== */
+
+@layer base {
+  :root {
+    /* Brand — Elseware crimson (echoing MiniMax red, but distinct) */
+    --brand-50: 0 100% 97%;
+    --brand-100: 0 100% 94%;
+    --brand-200: 0 95% 88%;
+    --brand-300: 0 90% 78%;
+    --brand-400: 5 88% 64%;
+    --brand-500: 8 82% 52%;
+    --brand-600: 8 78% 44%;
+    --brand-700: 8 70% 36%;
+    --brand-800: 8 65% 28%;
+    --brand-900: 8 60% 20%;
+
+    /* Light theme surface — clean white with cool grey accents */
+    --background: 0 0% 100%;
+    --foreground: 220 25% 8%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 220 25% 8%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 220 25% 8%;
+
+    --primary: 8 82% 52%;
+    --primary-foreground: 0 0% 100%;
+
+    --secondary: 220 14% 96%;
+    --secondary-foreground: 220 25% 12%;
+
+    --muted: 220 14% 96%;
+    --muted-foreground: 220 9% 46%;
+
+    --accent: 8 100% 97%;
+    --accent-foreground: 8 82% 32%;
+
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 0 0% 100%;
+
+    --success: 142 71% 45%;
+    --success-foreground: 0 0% 100%;
+
+    --warning: 38 92% 50%;
+    --warning-foreground: 0 0% 100%;
+
+    --border: 220 13% 91%;
+    --input: 220 13% 91%;
+    --ring: 8 82% 52%;
+
+    --radius: 1rem;
+
+    --shadow-card: 0 1px 3px 0 rgb(0 0 0 / 0.04), 0 1px 2px -1px rgb(0 0 0 / 0.04);
+    --shadow-elevated: 0 4px 12px -2px rgb(0 0 0 / 0.06), 0 2px 6px -2px rgb(0 0 0 / 0.04);
+    --shadow-floating: 0 12px 32px -8px rgb(0 0 0 / 0.12), 0 4px 12px -4px rgb(0 0 0 / 0.08);
+
+    color-scheme: light;
+  }
+
+  .dark {
+    --background: 220 25% 6%;
+    --foreground: 0 0% 98%;
+
+    --card: 220 22% 9%;
+    --card-foreground: 0 0% 98%;
+
+    --popover: 220 22% 9%;
+    --popover-foreground: 0 0% 98%;
+
+    --primary: 8 88% 62%;
+    --primary-foreground: 220 25% 8%;
+
+    --secondary: 220 18% 14%;
+    --secondary-foreground: 0 0% 98%;
+
+    --muted: 220 18% 14%;
+    --muted-foreground: 220 10% 65%;
+
+    --accent: 8 50% 18%;
+    --accent-foreground: 8 88% 78%;
+
+    --destructive: 0 70% 50%;
+    --destructive-foreground: 0 0% 100%;
+
+    --success: 142 60% 50%;
+    --success-foreground: 0 0% 100%;
+
+    --warning: 38 88% 58%;
+    --warning-foreground: 220 25% 8%;
+
+    --border: 220 18% 18%;
+    --input: 220 18% 18%;
+    --ring: 8 88% 62%;
+
+    --shadow-card: 0 1px 3px 0 rgb(0 0 0 / 0.3), 0 1px 2px -1px rgb(0 0 0 / 0.3);
+    --shadow-elevated: 0 4px 12px -2px rgb(0 0 0 / 0.4), 0 2px 6px -2px rgb(0 0 0 / 0.3);
+    --shadow-floating: 0 12px 32px -8px rgb(0 0 0 / 0.5), 0 4px 12px -4px rgb(0 0 0 / 0.4);
+
+    color-scheme: dark;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  html, body, #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-feature-settings: "cv11", "ss01", "ss03";
+    transition: background-color 300ms ease, color 300ms ease;
+  }
+  ::selection {
+    background: hsl(var(--primary) / 0.2);
+  }
+}
+
+/* ==========================================================================
+   Component-level motion — lift on hover, subtle scale for big surfaces
+   ========================================================================== */
+
+@layer components {
+  /* Apply to large interactive surfaces (cards, tiles, hero blocks) */
+  .surface-lift {
+    transition: transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
+                box-shadow 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
+                border-color 220ms ease;
+    will-change: transform;
+  }
+  .surface-lift:hover {
+    transform: translateY(-2px) scale(1.012);
+    box-shadow: var(--shadow-elevated);
+  }
+  .surface-lift:active {
+    transform: translateY(0) scale(1);
+    transition-duration: 100ms;
+  }
+
+  /* Slightly stronger effect for primary hero tiles */
+  .surface-lift-lg {
+    transition: transform 280ms cubic-bezier(0.2, 0.8, 0.2, 1),
+                box-shadow 280ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .surface-lift-lg:hover {
+    transform: translateY(-4px) scale(1.025);
+    box-shadow: var(--shadow-floating);
+  }
+
+  /* Press / focus pulse for buttons */
+  .btn-press {
+    transition: transform 120ms ease;
+  }
+  .btn-press:active {
+    transform: scale(0.97);
+  }
+
+  /* Gradient brand surface (used for hero banner) */
+  .bg-brand-gradient {
+    background:
+      radial-gradient(ellipse at top left, hsl(var(--brand-400) / 0.15), transparent 60%),
+      radial-gradient(ellipse at bottom right, hsl(var(--brand-300) / 0.18), transparent 55%),
+      linear-gradient(135deg, hsl(var(--brand-600)) 0%, hsl(var(--brand-800)) 100%);
+  }
+  .dark .bg-brand-gradient {
+    background:
+      radial-gradient(ellipse at top left, hsl(var(--brand-500) / 0.35), transparent 60%),
+      radial-gradient(ellipse at bottom right, hsl(var(--brand-700) / 0.3), transparent 55%),
+      linear-gradient(135deg, hsl(var(--brand-700)) 0%, hsl(var(--brand-900)) 100%);
+  }
+
+  /* Soft glassmorphism for elevated tiles in dark mode */
+  .glass-surface {
+    background: hsl(var(--card) / 0.7);
+    backdrop-filter: saturate(160%) blur(8px);
+    -webkit-backdrop-filter: saturate(160%) blur(8px);
+  }
+
+  /* Animated underline for nav */
+  .nav-underline {
+    position: relative;
+  }
+  .nav-underline::after {
+    content: '';
+    position: absolute;
+    left: 12px; right: 12px; bottom: 6px;
+    height: 2px;
+    background: hsl(var(--primary));
+    border-radius: 2px;
+    transform: scaleX(0);
+    transform-origin: left;
+    transition: transform 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .nav-underline:hover::after,
+  .nav-active.nav-underline::after {
+    transform: scaleX(1);
+  }
+
+  /* Scrollbar polish */
+  ::-webkit-scrollbar {
+    width: 10px; height: 10px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: hsl(var(--border));
+    border-radius: 999px;
+    border: 2px solid hsl(var(--background));
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: hsl(var(--muted-foreground) / 0.5);
+  }
+}
+
+/* Respect reduced motion preference */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

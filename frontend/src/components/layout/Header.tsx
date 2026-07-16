@@ -1,0 +1,78 @@
+import { useAppStore } from '@/stores/appStore'
+import { useAuthStore } from '@/stores/authStore'
+import { ThemeToggle } from '@/components/theme/ThemeToggle'
+import { useTheme } from '@/components/theme/ThemeProvider'
+import { Bell, LogOut, Sparkles } from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
+
+export function Header() {
+  const { isOnboarded } = useAppStore()
+  const { user, logout } = useAuthStore()
+  const { resolved } = useTheme()
+  const navigate = useNavigate()
+
+  return (
+    <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-border/60 bg-background/70 px-6 backdrop-blur-md transition-colors">
+      <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5">
+          <div className="bg-brand-gradient grid h-8 w-8 place-items-center rounded-xl shadow-sm">
+            <Sparkles className="h-4 w-4 text-white" />
+          </div>
+          <div className="flex flex-col leading-tight">
+            <span className="text-sm font-semibold tracking-tight">
+              Elseware Prompt Studio
+            </span>
+            <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+              v0.1.0
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <div className="flex items-center gap-2">
+        <div className="hidden items-center gap-2 rounded-full border bg-card/60 px-3 py-1.5 text-xs shadow-sm backdrop-blur sm:flex">
+          <span
+            className={`relative inline-flex h-2 w-2 rounded-full ${
+              isOnboarded ? 'bg-[hsl(var(--success))]' : 'bg-[hsl(var(--warning))]'
+            }`}
+          >
+            <span
+              className={`absolute inset-0 animate-ping rounded-full ${
+                isOnboarded ? 'bg-[hsl(var(--success))]' : 'bg-[hsl(var(--warning))]'
+              } opacity-75`}
+            />
+          </span>
+          <span className="text-muted-foreground">
+            {isOnboarded ? 'System ready' : 'Setup required'}
+          </span>
+        </div>
+
+        {user && (
+          <div className="hidden rounded-full border bg-card/60 px-3 py-1.5 text-xs shadow-sm backdrop-blur md:block">
+            <span className="font-medium">{user.name || user.email}</span>
+            <span className="ml-2 text-muted-foreground">{user.role}</span>
+          </div>
+        )}
+
+        <button
+          aria-label="Notifications"
+          className="btn-press inline-flex h-9 w-9 items-center justify-center rounded-full border bg-card/60 text-muted-foreground shadow-sm backdrop-blur transition-colors hover:bg-card hover:text-foreground"
+        >
+          <Bell className="h-4 w-4" />
+        </button>
+
+        <ThemeToggle />
+        <button
+          aria-label="Sign out"
+          onClick={() => {
+            logout()
+            navigate('/login')
+          }}
+          className="btn-press inline-flex h-9 w-9 items-center justify-center rounded-full border bg-card/60 text-muted-foreground shadow-sm backdrop-blur transition-colors hover:bg-card hover:text-foreground"
+        >
+          <LogOut className="h-4 w-4" />
+        </button>
+      </div>
+    </header>
+  )
+}

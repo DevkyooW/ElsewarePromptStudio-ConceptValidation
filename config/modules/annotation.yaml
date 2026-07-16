@@ -1,0 +1,34 @@
+# Elseware Prompt Studio - Annotation Module Config
+# Settings for post-generation prompt annotation and comparison
+
+comparison:
+  auto_trigger: true           # Auto-compare when manual edit uploaded
+  model_tier: "tier_2"         # Which model tier for comparison
+  max_concurrent: 3            # Max concurrent comparisons
+  timeout_seconds: 120         # Timeout for each comparison
+
+scoring:
+  auto_score: true             # Auto-score after comparison
+  score_model_tier: "tier_2"   # Model tier for scoring
+  min_samples_for_criteria: 10 # Samples needed before dynamic criteria evolution
+  initial_criteria: "Initial scoring based on prompt completeness, structure, and alignment with 7 core rules."
+
+export:
+  include_original: true
+  include_modified: true
+  include_comparison: true
+  include_statistics: true
+  default_format: "json"       # json / jsonl / markdown
+  auto_save: false             # Auto-save exports to file
+
+storage:
+  base_dir: "./data"
+  projects_subdir: "projects"
+  prompts_subdir: "prompts"
+  statistics_subdir: "statistics"
+
+ui:
+  show_dimension_details: true
+  show_improvement_suggestions: true
+  allow_manual_score_override: true
+  default_view: "by_batch"     # by_batch / by_episode / by_project

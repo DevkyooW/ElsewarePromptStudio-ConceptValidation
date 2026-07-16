@@ -1,0 +1,29 @@
+# Elseware Prompt Studio - Prompt Generation Module Config
+# Rules and limits for Seedance2 prompt generation
+
+batch:
+  max_duration_seconds: 15
+  min_shot_duration_seconds: 2
+  max_shots_per_batch: 8
+  include_breathing_room: true
+
+dialogue:
+  english_words_per_second: 2.5
+  chinese_chars_per_second: 5
+  min_shot_for_dialogue_seconds: 2
+
+camera:
+  default_movement_level: 2  # 1=fixed, 2=micro, 3=standard, 4=rhythmic, 5=complex
+  require_movement_justification_above_level: 3
+
+output:
+  format: "markdown"
+  include_metadata: true
+  include_self_check: true
+  auto_filename: true
+
+validation:
+  enforce_5_modules: true
+  enforce_batch_limit: true
+  enforce_shot_duration: true
+  warn_on_static_dialogue: true

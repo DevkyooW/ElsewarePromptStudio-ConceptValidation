@@ -1,0 +1,125 @@
+# Elseware Prompt Studio - Docker Compose
+# Test/staging configuration with HTTPS termination in nginx
+#
+# Usage:
+#   docker-compose up -d                    # Start all services
+#   docker-compose up -d --build            # Rebuild and start
+#   docker-compose logs -f backend          # View backend logs
+#   docker-compose down                     # Stop all services
+
+version: "3.9"
+
+services:
+  # ==================== Nginx Reverse Proxy ====================
+  nginx:
+    image: ${DOCKER_IMAGE_PREFIX:-}nginx:1.27-alpine
+    container_name: elseware-nginx
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/conf.d:/etc/nginx/conf.d:ro
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+      - ./certbot/www:/var/www/certbot:ro
+      - ./frontend/dist:/usr/share/nginx/html:ro  # Static frontend (future)
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - elseware-net
+
+  # ==================== FastAPI Backend ====================
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      args:
+        PYTHON_IMAGE: ${PYTHON_IMAGE:-${DOCKER_IMAGE_PREFIX:-}python:3.12-slim}
+    container_name: elseware-backend
+    env_file:
+      - .env
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/elseware
+      - REDIS_URL=redis://:${REDIS_PASSWORD:-redis}@redis:6379/0
+      - ROUTER_ENDPOINT=http://9router:20128/v1
+      - DEBUG=false
+      - SSL_ENABLED=true
+      - CORS_ORIGINS=["https://eps.organicfilm.cn"]
+      - TRUSTED_HOSTS=["eps.organicfilm.cn","116.62.57.108","localhost","127.0.0.1"]
+    volumes:
+      - ./config:/app/config
+      - ./data:/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      9router:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+    networks:
+      - elseware-net
+
+  # ==================== PostgreSQL ====================
+  postgres:
+    image: ${POSTGRES_IMAGE:-${DOCKER_IMAGE_PREFIX:-}postgres:16-alpine}
+    container_name: elseware-postgres
+    environment:
+      POSTGRES_DB: elseware
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - elseware-net
+
+  # ==================== Redis ====================
+  redis:
+    image: ${DOCKER_IMAGE_PREFIX:-}redis:7-alpine
+    container_name: elseware-redis
+    command: redis-server --requirepass ${REDIS_PASSWORD:-redis}
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-redis}", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - elseware-net
+
+  # ==================== 9router (AI Model Router) ====================
+  9router:
+    image: ${DOCKER_IMAGE_PREFIX:-}decolua/9router:latest
+    container_name: elseware-9router
+    ports:
+      - "20128:20128"
+    volumes:
+      - 9router-data:/app/data
+    restart: unless-stopped
+    networks:
+      - elseware-net
+
+volumes:
+  postgres-data:
+  redis-data:
+  9router-data:
+
+networks:
+  elseware-net:
+    driver: bridge

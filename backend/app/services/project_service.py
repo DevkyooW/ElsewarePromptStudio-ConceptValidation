@@ -1,0 +1,159 @@
+"""File-backed project service with team membership checks."""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Optional
+
+from ..core.config import settings
+from ..models.project import Project, ProjectMember, ProjectMemberRole
+from ..models.user import UserRole
+from .user_service import user_service
+
+
+class ProjectService:
+    def __init__(self, data_dir: str | None = None):
+        self.data_dir = Path(data_dir or settings.DATA_DIR)
+        self.projects_dir = self.data_dir / "projects"
+        self.index_file = self.projects_dir / "_index" / "projects.json"
+
+    def _load_projects(self) -> dict[str, Project]:
+        if not self.index_file.exists():
+            return {}
+        with self.index_file.open("r", encoding="utf-8") as f:
+            raw = json.load(f)
+        return {
+            project_id: Project.from_dict(data)
+            for project_id, data in raw.items()
+        }
+
+    def _save_projects(self, projects: dict[str, Project]) -> None:
+        self.index_file.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            project_id: project.to_dict()
+            for project_id, project in projects.items()
+        }
+        with self.index_file.open("w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+
+    def list_for_user(self, user_id: str, user_role: UserRole) -> list[Project]:
+        projects = self._load_projects()
+        if user_role == UserRole.ADMIN:
+            return sorted(projects.values(), key=lambda p: p.created_at)
+        return sorted(
+            [p for p in projects.values() if user_id in p.members],
+            key=lambda p: p.created_at,
+        )
+
+    def get_project(self, project_id: str) -> Optional[Project]:
+        return self._load_projects().get(project_id)
+
+    def can_view(self, project: Project, user_id: str, user_role: UserRole) -> bool:
+        return user_role == UserRole.ADMIN or user_id in project.members
+
+    def can_edit(self, project: Project, user_id: str, user_role: UserRole) -> bool:
+        if user_role == UserRole.ADMIN:
+            return True
+        member = project.members.get(user_id)
+        return bool(member and member.role in {
+            ProjectMemberRole.OWNER,
+            ProjectMemberRole.EDITOR,
+        })
+
+    def create_project(
+        self,
+        *,
+        name: str,
+        project_type: str,
+        description: str,
+        owner_id: str,
+        config: dict | None = None,
+    ) -> Project:
+        if not name.strip():
+            raise ValueError("project name is required")
+        projects = self._load_projects()
+        now = datetime.now(timezone.utc)
+        project = Project(
+            name=name.strip(),
+            project_type=project_type,
+            description=description.strip(),
+            owner_id=owner_id,
+            config=config or {},
+            created_at=now,
+            updated_at=now,
+        )
+        project.members[owner_id] = ProjectMember(
+            user_id=owner_id,
+            role=ProjectMemberRole.OWNER,
+        )
+        projects[project.project_id] = project
+        self._save_projects(projects)
+
+        (self.projects_dir / project.project_id / "prompts").mkdir(
+            parents=True,
+            exist_ok=True,
+        )
+        (self.projects_dir / project.project_id / "assets").mkdir(
+            parents=True,
+            exist_ok=True,
+        )
+        return project
+
+    def add_member(
+        self,
+        project_id: str,
+        *,
+        email: str,
+        role: ProjectMemberRole,
+    ) -> Optional[Project]:
+        projects = self._load_projects()
+        project = projects.get(project_id)
+        target = user_service.get_by_email(email)
+        if not project or not target:
+            return None
+
+        project.members[target.user_id] = ProjectMember(
+            user_id=target.user_id,
+            role=role,
+        )
+        project.updated_at = datetime.now(timezone.utc)
+        projects[project_id] = project
+        self._save_projects(projects)
+        return project
+
+    def update_member(
+        self,
+        project_id: str,
+        *,
+        user_id: str,
+        role: ProjectMemberRole,
+    ) -> Optional[Project]:
+        projects = self._load_projects()
+        project = projects.get(project_id)
+        if not project or user_id not in project.members:
+            return None
+        if user_id == project.owner_id:
+            role = ProjectMemberRole.OWNER
+        project.members[user_id].role = role
+        project.updated_at = datetime.now(timezone.utc)
+        projects[project_id] = project
+        self._save_projects(projects)
+        return project
+
+    def remove_member(self, project_id: str, user_id: str) -> Optional[Project]:
+        projects = self._load_projects()
+        project = projects.get(project_id)
+        if not project or user_id not in project.members:
+            return None
+        if user_id == project.owner_id:
+            raise ValueError("owner cannot be removed")
+        del project.members[user_id]
+        project.updated_at = datetime.now(timezone.utc)
+        projects[project_id] = project
+        self._save_projects(projects)
+        return project
+
+
+project_service = ProjectService()

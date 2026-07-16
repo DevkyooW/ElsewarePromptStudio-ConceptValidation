@@ -1,0 +1,57 @@
+# Elseware Prompt Studio - AI Configuration
+# Model routing, 9router, direct API, agent tools
+
+router:
+  enabled: true
+  endpoint: "http://localhost:20128/v1"
+  api_key: ""  # Optional: 9router API key
+
+direct_api:
+  anthropic:
+    api_key: ""  # Set in .env or here
+    base_url: "https://api.anthropic.com"
+  openai:
+    api_key: ""  # Set in .env or here
+    base_url: "https://api.openai.com/v1"
+
+model_tiers:
+  tier_1:
+    model: "claude-haiku-4-5-20251001"
+    max_tokens: 4096
+    description: "Cheap/fast - format check, metadata, simple translation"
+  tier_2:
+    model: "claude-sonnet-4-5-20250514"
+    max_tokens: 8192
+    description: "Balanced - prompt generation, knowledge extract, style review"
+  tier_3:
+    model: "claude-opus-4-5-20250514"
+    max_tokens: 16384
+    description: "Premium - complex reasoning, multimodal, long context"
+
+agent:
+  tool: "claude-code"  # claude-code / mimo-code / hermes-code
+  timeout: 300
+
+# Claude Agent SDK settings.
+# Each `query()` spawns one Claude Code CLI subprocess. The settings here
+# control how the FastAPI host schedules and isolates concurrent sessions.
+agent_sdk:
+  enabled: true
+  max_concurrent_sessions: 4      # asyncio.Semaphore; caps in-flight CLI processes
+  default_model: "claude-sonnet-4-6"
+  max_turns: 20                   # Hard cap on agentic turns per session
+  per_session_timeout_seconds: 600
+  cwd_root: "./data/agent_sessions"   # Per-session cwd created at runtime
+  isolated: true                  # If true: setting_sources=[], auto-memory off, tenant cwd
+  allowed_tools:
+    - "Read"
+    - "Edit"
+    - "Write"
+    - "Glob"
+    - "Grep"
+    - "Bash"
+  permission_mode: "acceptEdits"  # acceptEdits | default | dontAsk | bypassPermissions
+  hooks:
+    PostToolUse:
+      - matcher: "Edit|Write"
+        action: "log_to_audit"    # backend-managed: append to data/agent_audit.log

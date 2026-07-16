@@ -1,0 +1,33 @@
+# Elseware Prompt Studio - Knowledge Base Module Config
+# Settings for knowledge base construction from scripts
+
+extraction:
+  auto_extract_characters: true
+  auto_extract_relationships: true
+  auto_extract_scenes: true
+  auto_extract_worldview: true
+  auto_extract_props: true
+  auto_extract_abilities: true
+
+chapters:
+  - "basic_info"
+  - "worldview"
+  - "characters"
+  - "relationships"
+  - "plot_timeline"
+  - "key_events"
+  - "abilities"
+  - "props"
+  - "scenes"
+  - "dialogues"
+  - "visual_settings"
+  - "prompt_index"
+
+episode_scoping:
+  enabled: true
+  prevent_cross_stage_conflicts: true
+
+output:
+  generate_markdown: true
+  generate_database_entries: true
+  auto_update_on_script_change: true

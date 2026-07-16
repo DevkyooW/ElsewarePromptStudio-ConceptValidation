@@ -1,0 +1,68 @@
+"""User and membership data models for file-backed MVP storage."""
+
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from enum import Enum
+import uuid
+
+
+class UserRole(str, Enum):
+    ADMIN = "admin"
+    MEMBER = "member"
+    VIEWER = "viewer"
+
+
+class UserStatus(str, Enum):
+    ACTIVE = "active"
+    INVITED = "invited"
+    DISABLED = "disabled"
+
+
+@dataclass
+class UserAccount:
+    user_id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    email: str = ""
+    name: str = ""
+    password_hash: str = ""
+    role: UserRole = UserRole.MEMBER
+    status: UserStatus = UserStatus.ACTIVE
+    created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    last_login_at: datetime | None = None
+
+    def to_dict(self, include_private: bool = False) -> dict:
+        data = {
+            "user_id": self.user_id,
+            "email": self.email,
+            "name": self.name,
+            "role": self.role.value,
+            "status": self.status.value,
+            "created_at": self.created_at.isoformat(),
+            "updated_at": self.updated_at.isoformat(),
+            "last_login_at": self.last_login_at.isoformat()
+            if self.last_login_at
+            else None,
+        }
+        if include_private:
+            data["password_hash"] = self.password_hash
+        return data
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "UserAccount":
+        return cls(
+            user_id=data.get("user_id") or str(uuid.uuid4()),
+            email=data.get("email", "").lower(),
+            name=data.get("name", ""),
+            password_hash=data.get("password_hash", ""),
+            role=UserRole(data.get("role", UserRole.MEMBER.value)),
+            status=UserStatus(data.get("status", UserStatus.ACTIVE.value)),
+            created_at=datetime.fromisoformat(data["created_at"])
+            if data.get("created_at")
+            else datetime.now(timezone.utc),
+            updated_at=datetime.fromisoformat(data["updated_at"])
+            if data.get("updated_at")
+            else datetime.now(timezone.utc),
+            last_login_at=datetime.fromisoformat(data["last_login_at"])
+            if data.get("last_login_at")
+            else None,
+        )

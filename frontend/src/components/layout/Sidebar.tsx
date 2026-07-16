@@ -1,0 +1,123 @@
+import { Link, useLocation } from 'react-router-dom'
+import { cn } from '@/lib/utils'
+import {
+  LayoutDashboard,
+  Settings,
+  FileText,
+  FolderKanban,
+  Users,
+  ChevronLeft,
+  ChevronRight,
+  Sparkles,
+} from 'lucide-react'
+import { Button } from '@/components/ui/Button'
+import { useAppStore } from '@/stores/appStore'
+
+const navItems = [
+  { to: '/', icon: LayoutDashboard, label: 'Dashboard', description: 'Overview' },
+  { to: '/projects', icon: FolderKanban, label: 'Projects', description: 'Workspaces' },
+  { to: '/config', icon: Settings, label: 'Configuration', description: 'System settings' },
+  { to: '/annotations', icon: FileText, label: 'Annotations', description: 'Quality tracking' },
+  { to: '/team', icon: Users, label: 'Team', description: 'Accounts' },
+]
+
+export function Sidebar() {
+  const location = useLocation()
+  const { sidebarOpen, toggleSidebar } = useAppStore()
+
+  return (
+    <aside
+      className={cn(
+        'flex flex-col border-r border-border/60 bg-background transition-[width] duration-300 ease-out',
+        sidebarOpen ? 'w-72' : 'w-[72px]',
+      )}
+    >
+      {/* Brand */}
+      <div className="flex h-16 items-center gap-2.5 border-b border-border/60 px-5">
+        <div className="bg-brand-gradient grid h-9 w-9 flex-shrink-0 place-items-center rounded-xl shadow-sm">
+          <Sparkles className="h-4 w-4 text-white" />
+        </div>
+        {sidebarOpen && (
+          <div className="flex flex-col leading-tight">
+            <span className="text-sm font-semibold tracking-tight">Elseware</span>
+            <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+              Prompt Studio
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* Nav */}
+      <nav className="flex-1 space-y-1.5 p-3">
+        {navItems.map((item) => {
+          const isActive =
+            location.pathname === item.to ||
+            (item.to !== '/' && location.pathname.startsWith(item.to))
+          const Icon = item.icon
+          return (
+            <Link
+              key={item.to}
+              to={item.to}
+              className={cn(
+                'group flex items-center gap-3 rounded-2xl px-3 py-2.5 transition-all',
+                isActive
+                  ? 'bg-primary text-primary-foreground shadow-md shadow-primary/20'
+                  : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground',
+              )}
+            >
+              <span
+                className={cn(
+                  'grid h-9 w-9 flex-shrink-0 place-items-center rounded-xl transition-colors',
+                  isActive
+                    ? 'bg-white/20'
+                    : 'bg-muted group-hover:bg-background',
+                )}
+              >
+                <Icon className="h-4 w-4" />
+              </span>
+              {sidebarOpen && (
+                <div className="flex min-w-0 flex-col leading-tight">
+                  <span className="truncate text-sm font-medium">
+                    {item.label}
+                  </span>
+                  <span
+                    className={cn(
+                      'truncate text-[11px]',
+                      isActive
+                        ? 'text-primary-foreground/70'
+                        : 'text-muted-foreground/70',
+                    )}
+                  >
+                    {item.description}
+                  </span>
+                </div>
+              )}
+              {sidebarOpen && isActive && (
+                <span className="ml-auto h-1.5 w-1.5 rounded-full bg-white/80" />
+              )}
+            </Link>
+          )
+        })}
+      </nav>
+
+      {/* Collapse */}
+      <div className="border-t border-border/60 p-3">
+        <Button
+          variant="ghost"
+          size="sm"
+          className={cn('w-full', !sidebarOpen && 'px-0')}
+          onClick={toggleSidebar}
+        >
+          {sidebarOpen ? (
+            <>
+              <ChevronLeft className="h-4 w-4" />
+              <span className="text-xs">Collapse</span>
+            </>
+          ) : (
+            <ChevronRight className="h-4 w-4" />
+          )}
+        </Button>
+      </div>
+    </aside>
+  )
+}

@@ -1,0 +1,51 @@
+# Elseware Prompt Studio - Python Dependencies
+# Last updated: 2026-06-27
+
+# ==================== Web Framework ====================
+fastapi>=0.115.0
+uvicorn[standard]>=0.34.0
+python-multipart>=0.0.18        # File upload support
+
+# ==================== Database ====================
+sqlalchemy>=2.0.0
+asyncpg>=0.30.0
+alembic>=1.14.0
+
+# ==================== AI SDKs ====================
+anthropic>=0.42.0
+openai>=1.58.0
+httpx>=0.28.0
+
+# ==================== Agent Runtime ====================
+# Claude Agent SDK is optional. The app starts without it and returns 503 from
+# /api/agent/* until the package/runtime is installed in the target environment.
+# claude-agent-sdk>=0.2.111
+
+# ==================== Task Queue ====================
+celery[redis]>=5.4.0
+redis>=5.2.0
+
+# ==================== Authentication & Security ====================
+python-jose[cryptography]>=3.3.0   # JWT token creation/verification
+passlib[bcrypt]>=1.7.4              # Password hashing (bcrypt)
+bcrypt<5                            # Pin to 4.x for passlib compatibility
+cryptography>=43.0.0                # Core crypto primitives
+slowapi>=0.1.9                      # Rate limiting for FastAPI
+python-dotenv>=1.0.1                # Environment variable loading
+
+# ==================== Markdown ====================
+markdown>=3.7
+pygments>=2.18.0
+
+# ==================== Utilities ====================
+pydantic>=2.10.0
+pydantic-settings>=2.6.0
+aiofiles>=24.1.0
+python-magic>=0.4.27                # MIME type detection
+pyyaml>=6.0.2                       # YAML config file parsing
+
+# ==================== Development ====================
+pytest>=8.3.0
+pytest-asyncio>=0.24.0
+black>=24.10.0
+ruff>=0.8.0

@@ -1,0 +1,9 @@
+# Elseware Prompt Studio - Database Configuration
+# PostgreSQL connection settings
+
+url: "postgresql+asyncpg://postgres:postgres@localhost:5432/elseware"
+pool_size: 10
+max_overflow: 20
+pool_timeout: 30
+pool_recycle: 1800
+echo_sql: false

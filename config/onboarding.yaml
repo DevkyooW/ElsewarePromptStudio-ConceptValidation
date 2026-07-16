@@ -1,0 +1,7 @@
+# Elseware Prompt Studio - Onboarding State
+# Tracks whether initial setup has been completed
+
+completed: false
+completed_at: null
+completed_steps: []
+current_step: null

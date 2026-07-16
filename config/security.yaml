@@ -1,0 +1,47 @@
+# Elseware Prompt Studio - Security Configuration
+# JWT, CORS, rate limiting, TLS, headers
+
+jwt:
+  secret_key: ""  # REQUIRED: Generate with: python -c "import secrets; print(secrets.token_urlsafe(64))"
+  algorithm: "HS256"
+  access_token_expire_minutes: 10080  # 7 days
+  refresh_token_expire_days: 30
+
+cors:
+  origins:
+    - "http://localhost:3000"
+    - "http://localhost:5173"
+  allow_credentials: true
+  allow_methods:
+    - "GET"
+    - "POST"
+    - "PUT"
+    - "DELETE"
+    - "PATCH"
+    - "OPTIONS"
+  allow_headers:
+    - "*"
+  expose_headers:
+    - "X-Request-ID"
+
+rate_limiting:
+  default: "60/minute"
+  auth: "10/minute"
+  ai: "10/minute"
+  burst_api: 20
+  burst_auth: 5
+  burst_ai: 5
+
+ssl:
+  enabled: false
+  certfile: ""
+  keyfile: ""
+
+headers:
+  hsts_max_age: 31536000
+  csp_policy: "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'"
+
+trusted_hosts:
+  - "localhost"
+  - "127.0.0.1"
+  - "*.elseware.studio"

@@ -1,19 +1,20 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { Routes, Route, Navigate, useNavigate } from 'react-router-dom'
 import { AppLayout } from '@/components/layout/AppLayout'
-import { Dashboard } from '@/pages/Dashboard'
-import { OnboardingPage } from '@/pages/OnboardingPage'
-import { ConfigPage } from '@/pages/ConfigPage'
-import { AnnotationsPage } from '@/pages/AnnotationsPage'
-import { AuthPage } from '@/pages/AuthPage'
-import { ForgotPasswordPage } from '@/pages/ForgotPasswordPage'
-import { ProjectsPage } from '@/pages/ProjectsPage'
-import { TeamPage } from '@/pages/TeamPage'
-import { ProjectWorkspacePage } from '@/pages/ProjectWorkspacePage'
 import { useAppStore } from '@/stores/appStore'
 import { useAuthStore } from '@/stores/authStore'
 import { checkOnboardNeeded } from '@/api/onboard'
 import { getMe } from '@/api/auth'
+
+const Dashboard = lazy(() => import('@/pages/Dashboard').then(({ Dashboard }) => ({ default: Dashboard })))
+const OnboardingPage = lazy(() => import('@/pages/OnboardingPage').then(({ OnboardingPage }) => ({ default: OnboardingPage })))
+const ConfigPage = lazy(() => import('@/pages/ConfigPage').then(({ ConfigPage }) => ({ default: ConfigPage })))
+const AnnotationsPage = lazy(() => import('@/pages/AnnotationsPage').then(({ AnnotationsPage }) => ({ default: AnnotationsPage })))
+const AuthPage = lazy(() => import('@/pages/AuthPage').then(({ AuthPage }) => ({ default: AuthPage })))
+const ForgotPasswordPage = lazy(() => import('@/pages/ForgotPasswordPage').then(({ ForgotPasswordPage }) => ({ default: ForgotPasswordPage })))
+const ProjectsPage = lazy(() => import('@/pages/ProjectsPage').then(({ ProjectsPage }) => ({ default: ProjectsPage })))
+const TeamPage = lazy(() => import('@/pages/TeamPage').then(({ TeamPage }) => ({ default: TeamPage })))
+const ProjectWorkspacePage = lazy(() => import('@/pages/ProjectWorkspacePage').then(({ ProjectWorkspacePage }) => ({ default: ProjectWorkspacePage })))
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { isOnboarded } = useAppStore()
@@ -74,7 +75,8 @@ function AppRoutes() {
   }
 
   return (
-    <Routes>
+    <Suspense fallback={<PageLoading />}>
+      <Routes>
       <Route path="/onboard" element={<OnboardingPage />} />
       <Route path="/login" element={<AuthPage mode="login" />} />
       <Route path="/register" element={<AuthPage mode="register" />} />
@@ -94,7 +96,16 @@ function AppRoutes() {
         <Route path="annotations" element={<AnnotationsPage />} />
         <Route path="team" element={<TeamPage />} />
       </Route>
-    </Routes>
+      </Routes>
+    </Suspense>
+  )
+}
+
+function PageLoading() {
+  return (
+    <div className="flex h-screen items-center justify-center">
+      <div className="h-8 w-8 animate-spin rounded-full border-4 border-primary border-t-transparent" />
+    </div>
   )
 }
 

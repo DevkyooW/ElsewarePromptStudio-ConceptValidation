@@ -3,8 +3,14 @@ import { api } from './client'
 export interface ProjectMember {
   user_id: string
   role: 'owner' | 'editor' | 'viewer'
+  capabilities: ProjectCapability[]
   added_at: string
 }
+
+export type ProjectCapability =
+  | 'script:read' | 'script:write' | 'knowledge:read' | 'knowledge:write'
+  | 'assets:read' | 'assets:write' | 'prompts:read' | 'prompts:write'
+  | 'annotations:read' | 'annotations:write' | 'agent:run'
 
 export interface Project {
   project_id: string
@@ -36,8 +42,9 @@ export async function addProjectMember(
   projectId: string,
   email: string,
   role: 'editor' | 'viewer',
+  capabilities: ProjectCapability[],
 ): Promise<Project> {
-  const response = await api.post(`/api/projects/${projectId}/members`, { email, role })
+  const response = await api.post(`/api/projects/${projectId}/members`, { email, role, capabilities })
   return response.data.project
 }
 
@@ -54,11 +61,14 @@ export interface Workspace {
   knowledge: Array<{ knowledge_id: string; title: string; content: string; tags: string[] }>
   assets: Array<{ asset_id: string; filename: string; media_type: string; size_bytes: number }>
   generated_prompts: Array<{ prompt_id: string; scene_id: string; shot_id: string; content: string; generated_at: string; annotation_id?: string | null }>
+  agent_runs: Array<{ run_id: string; skill_id: string; provider_id: string; model: string; status: string; created_at: string }>
 }
 
-export async function getWorkspace(projectId: string): Promise<Workspace> {
+export interface WorkspaceResponse { workspace: Workspace; capabilities: ProjectCapability[] }
+
+export async function getWorkspace(projectId: string): Promise<WorkspaceResponse> {
   const response = await api.get(`/api/projects/${projectId}/workspace`)
-  return response.data.workspace
+  return response.data
 }
 
 export async function saveScript(projectId: string, title: string, content: string): Promise<Workspace> {
@@ -83,4 +93,8 @@ export async function uploadAsset(projectId: string, file: File): Promise<void> 
 
 export async function generatePrompt(projectId: string, sceneId: string, shotId?: string): Promise<void> {
   await api.post(`/api/projects/${projectId}/prompts/generate`, { scene_id: sceneId, shot_id: shotId })
+}
+
+export async function runScriptAnalysisAgent(projectId: string, providerId?: string): Promise<void> {
+  await api.post(`/api/projects/${projectId}/agents/script-analysis`, { provider_id: providerId || null })
 }

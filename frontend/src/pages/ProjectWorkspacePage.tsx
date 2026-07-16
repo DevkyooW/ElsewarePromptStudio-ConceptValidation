@@ -1,6 +1,6 @@
 import { ChangeEvent, FormEvent, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { ArrowLeft, BookOpen, FileText, FolderOpen, ImagePlus, Sparkles, WandSparkles } from 'lucide-react'
+import { ArrowLeft, Bot, BookOpen, FileText, FolderOpen, ImagePlus, Sparkles, WandSparkles } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
 import { Input } from '@/components/ui/Input'
@@ -10,9 +10,11 @@ import {
   analyzeScript,
   generatePrompt,
   getWorkspace,
+  runScriptAnalysisAgent,
   saveScript,
   uploadAsset,
   type Workspace,
+  type ProjectCapability,
 } from '@/api/projects'
 import { useAppStore } from '@/stores/appStore'
 
@@ -30,6 +32,7 @@ export function ProjectWorkspacePage() {
   const { projectId } = useParams()
   const { setCurrentProject } = useAppStore()
   const [workspace, setWorkspace] = useState<Workspace | null>(null)
+  const [capabilities, setCapabilities] = useState<ProjectCapability[]>([])
   const [tab, setTab] = useState<Tab>('script')
   const [title, setTitle] = useState('')
   const [script, setScript] = useState('')
@@ -42,8 +45,10 @@ export function ProjectWorkspacePage() {
   async function load() {
     if (!projectId) return
     try {
-      const next = await getWorkspace(projectId)
+      const response = await getWorkspace(projectId)
+      const next = response.workspace
       setWorkspace(next)
+      setCapabilities(response.capabilities)
       setTitle(next.script.title)
       setScript(next.script.content)
       setCurrentProject(projectId)
@@ -102,6 +107,16 @@ export function ProjectWorkspacePage() {
     finally { setBusy(false) }
   }
 
+  async function runAgentAnalysis() {
+    if (!projectId) return
+    setBusy(true); setError(null)
+    try { await runScriptAnalysisAgent(projectId); await load() }
+    catch (err: any) { setError(err.response?.data?.detail || 'Unable to run script analysis agent') }
+    finally { setBusy(false) }
+  }
+
+  const can = (capability: ProjectCapability) => capabilities.includes(capability)
+
   if (!workspace) return <div className="py-16 text-center text-sm text-muted-foreground">Loading project workspace...</div>
 
   return (
@@ -119,12 +134,12 @@ export function ProjectWorkspacePage() {
       </div>
 
       {tab === 'script' && <Card><CardHeader><CardTitle>Script source</CardTitle></CardHeader><CardContent className="space-y-4">
-        <Input placeholder="Script title" value={title} onChange={(e) => setTitle(e.target.value)} />
-        <Textarea className="min-h-[360px]" placeholder="Paste or write the script. Separate scenes with blank lines." value={script} onChange={(e) => setScript(e.target.value)} />
-        <div className="flex flex-wrap gap-3"><Button onClick={saveCurrentScript} disabled={busy || !script.trim()}>Save script</Button><Button variant="outline" onClick={runBreakdown} disabled={busy || !script.trim()}><WandSparkles />Analyze and break down</Button></div>
+        <Input placeholder="Script title" value={title} onChange={(e) => setTitle(e.target.value)} disabled={!can('script:write')} />
+        <Textarea className="min-h-[360px]" placeholder="Paste or write the script. Separate scenes with blank lines." value={script} onChange={(e) => setScript(e.target.value)} disabled={!can('script:write')} />
+        <div className="flex flex-wrap gap-3">{can('script:write') && <Button onClick={saveCurrentScript} disabled={busy || !script.trim()}>Save script</Button>}{can('script:write') && <Button variant="outline" onClick={runBreakdown} disabled={busy || !script.trim()}><WandSparkles />Analyze and break down</Button>}{can('agent:run') && <Button variant="secondary" onClick={runAgentAnalysis} disabled={busy || !script.trim()}><Bot />AI script analysis</Button>}</div>
       </CardContent></Card>}
 
-      {tab === 'breakdown' && <div className="space-y-4">{workspace.scenes.length === 0 ? <Card><CardContent className="py-16 text-center text-sm text-muted-foreground">Save a script and run analysis to create scene and shot breakdowns.</CardContent></Card> : workspace.scenes.map((scene) => <Card key={scene.scene_id}><CardHeader><CardTitle>Scene {scene.scene_number}: {scene.title}</CardTitle><p className="text-sm text-muted-foreground">{scene.summary}</p></CardHeader><CardContent className="space-y-3">{scene.shots.map((shot) => <div key={shot.shot_id} className="flex flex-col gap-3 border-t pt-3 md:flex-row md:items-center"><div className="min-w-0 flex-1"><p className="font-medium">Shot {shot.order} · {shot.camera}</p><p className="text-sm text-muted-foreground">{shot.description}</p></div><Button size="sm" onClick={() => createPrompt(scene.scene_id, shot.shot_id)} disabled={busy}><Sparkles />Generate prompt</Button></div>)}</CardContent></Card>)}</div>}
+      {tab === 'breakdown' && <div className="space-y-4">{workspace.scenes.length === 0 ? <Card><CardContent className="py-16 text-center text-sm text-muted-foreground">Save a script and run analysis to create scene and shot breakdowns.</CardContent></Card> : workspace.scenes.map((scene) => <Card key={scene.scene_id}><CardHeader><CardTitle>Scene {scene.scene_number}: {scene.title}</CardTitle><p className="text-sm text-muted-foreground">{scene.summary}</p></CardHeader><CardContent className="space-y-3">{scene.shots.map((shot) => <div key={shot.shot_id} className="flex flex-col gap-3 border-t pt-3 md:flex-row md:items-center"><div className="min-w-0 flex-1"><p className="font-medium">Shot {shot.order} · {shot.camera}</p><p className="text-sm text-muted-foreground">{shot.description}</p></div>{can('prompts:write') && <Button size="sm" onClick={() => createPrompt(scene.scene_id, shot.shot_id)} disabled={busy}><Sparkles />Generate prompt</Button>}</div>)}</CardContent></Card>)}</div>}
 
       {tab === 'knowledge' && <div className="grid gap-6 lg:grid-cols-[360px_1fr]"><Card><CardHeader><CardTitle>New knowledge entry</CardTitle></CardHeader><CardContent><form className="space-y-3" onSubmit={createKnowledge}><Input required placeholder="Title" value={knowledgeTitle} onChange={(e) => setKnowledgeTitle(e.target.value)} /><Textarea required placeholder="Characters, world setting, visual style, rules..." value={knowledgeContent} onChange={(e) => setKnowledgeContent(e.target.value)} /><Input placeholder="Tags, separated by commas" value={knowledgeTags} onChange={(e) => setKnowledgeTags(e.target.value)} /><Button className="w-full" disabled={busy}>Add entry</Button></form></CardContent></Card><div className="space-y-3">{workspace.knowledge.length === 0 ? <Card><CardContent className="py-12 text-center text-sm text-muted-foreground">No knowledge entries yet.</CardContent></Card> : workspace.knowledge.map((item) => <Card key={item.knowledge_id}><CardContent className="p-5"><p className="font-semibold">{item.title}</p><p className="mt-2 whitespace-pre-wrap text-sm text-muted-foreground">{item.content}</p><p className="mt-3 text-xs text-muted-foreground">{item.tags.join(' · ')}</p></CardContent></Card>)}</div></div>}
 

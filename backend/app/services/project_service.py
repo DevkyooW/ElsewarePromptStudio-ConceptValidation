@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Optional
 
 from ..core.config import settings
-from ..models.project import Project, ProjectMember, ProjectMemberRole
+from ..models.project import Project, ProjectCapability, ProjectMember, ProjectMemberRole
 from ..models.user import UserRole
 from .user_service import user_service
 
@@ -62,6 +62,18 @@ class ProjectService:
             ProjectMemberRole.EDITOR,
         })
 
+    def capabilities_for(self, project: Project, user_id: str, user_role: UserRole) -> set[str]:
+        if user_role == UserRole.ADMIN:
+            return {capability.value for capability in ProjectCapability}
+        member = project.members.get(user_id)
+        return member.effective_capabilities() if member else set()
+
+    def has_capability(self, project: Project, user_id: str, user_role: UserRole, capability: ProjectCapability) -> bool:
+        return capability.value in self.capabilities_for(project, user_id, user_role)
+
+    def can_manage_members(self, project: Project, user_id: str, user_role: UserRole) -> bool:
+        return user_role == UserRole.ADMIN or project.owner_id == user_id
+
     def create_project(
         self,
         *,
@@ -111,6 +123,7 @@ class ProjectService:
         *,
         email: str,
         role: ProjectMemberRole,
+        capabilities: list[ProjectCapability] | None = None,
     ) -> Optional[Project]:
         projects = self._load_projects()
         project = projects.get(project_id)
@@ -121,6 +134,7 @@ class ProjectService:
         project.members[target.user_id] = ProjectMember(
             user_id=target.user_id,
             role=role,
+            capabilities={capability.value for capability in capabilities or []},
         )
         project.updated_at = datetime.now(timezone.utc)
         projects[project_id] = project
@@ -133,6 +147,7 @@ class ProjectService:
         *,
         user_id: str,
         role: ProjectMemberRole,
+        capabilities: list[ProjectCapability] | None = None,
     ) -> Optional[Project]:
         projects = self._load_projects()
         project = projects.get(project_id)
@@ -141,6 +156,7 @@ class ProjectService:
         if user_id == project.owner_id:
             role = ProjectMemberRole.OWNER
         project.members[user_id].role = role
+        project.members[user_id].capabilities = {capability.value for capability in capabilities or []}
         project.updated_at = datetime.now(timezone.utc)
         projects[project_id] = project
         self._save_projects(projects)

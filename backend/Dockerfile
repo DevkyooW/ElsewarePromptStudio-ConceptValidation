@@ -43,6 +43,7 @@ COPY --from=builder /install /usr/local
 # Copy application code from repository root build context
 COPY backend ./backend
 COPY config ./config
+COPY skills ./skills
 
 # Create data directories
 RUN mkdir -p /app/data/assets && \

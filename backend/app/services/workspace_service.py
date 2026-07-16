@@ -32,6 +32,7 @@ class WorkspaceService:
             "knowledge": [],
             "assets": [],
             "generated_prompts": [],
+            "agent_runs": [],
             "updated_at": now,
         }
 
@@ -55,6 +56,22 @@ class WorkspaceService:
             json.dump(workspace, file, ensure_ascii=False, indent=2)
         temporary.replace(path)
         return workspace
+
+    def filtered_for_capabilities(self, workspace: dict, capabilities: set[str]) -> dict:
+        """Return only resources the current project member is allowed to read."""
+        result = json.loads(json.dumps(workspace))
+        if "script:read" not in capabilities:
+            result["script"] = {"title": "", "content": "", "updated_at": ""}
+            result["scenes"] = []
+        if "knowledge:read" not in capabilities:
+            result["knowledge"] = []
+        if "assets:read" not in capabilities:
+            result["assets"] = []
+        if "prompts:read" not in capabilities:
+            result["generated_prompts"] = []
+        if "agent:run" not in capabilities:
+            result["agent_runs"] = []
+        return result
 
     def update_script(self, project_id: str, title: str, content: str) -> dict:
         workspace = self.load(project_id)

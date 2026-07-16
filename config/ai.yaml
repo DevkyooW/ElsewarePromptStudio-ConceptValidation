@@ -32,11 +32,22 @@ agent:
   tool: "claude-code"  # claude-code / mimo-code / hermes-code
   timeout: 300
 
+# Project agents use only OpenAI-compatible model endpoints. The built-in
+# "router" provider uses 9router; additional third-party providers can be
+# configured below and keep secrets in environment variables.
+agent_runtime:
+  enabled: true
+  default_provider: "router"
+  max_tokens: 4096
+  providers: []
+
 # Claude Agent SDK settings.
 # Each `query()` spawns one Claude Code CLI subprocess. The settings here
 # control how the FastAPI host schedules and isolates concurrent sessions.
 agent_sdk:
-  enabled: true
+  # Legacy Claude Code subprocess integration. Keep disabled by default: it
+  # cannot inherit Elseware project capabilities or route through 9router.
+  enabled: false
   max_concurrent_sessions: 4      # asyncio.Semaphore; caps in-flight CLI processes
   default_model: "claude-sonnet-4-6"
   max_turns: 20                   # Hard cap on agentic turns per session

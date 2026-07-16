@@ -159,6 +159,23 @@ class AgentConfig(BaseModel):
     timeout: int = Field(default=300, ge=30, le=3600)
 
 
+class AgentProviderConfig(BaseModel):
+    """An OpenAI-compatible model endpoint available to project agents."""
+
+    id: str = Field(min_length=1, max_length=80)
+    base_url: str = ""
+    model: str = ""
+    api_key_env: str = ""
+    enabled: bool = True
+
+
+class AgentRuntimeConfig(BaseModel):
+    enabled: bool = True
+    default_provider: str = "router"
+    max_tokens: int = Field(default=4096, ge=256, le=32768)
+    providers: list[AgentProviderConfig] = Field(default_factory=list)
+
+
 class AIConfig(BaseModel):
     """Combined AI settings."""
 
@@ -166,6 +183,7 @@ class AIConfig(BaseModel):
     direct_api: DirectAPIConfig = DirectAPIConfig()
     model_tiers: ModelTiersConfig = ModelTiersConfig()
     agent: AgentConfig = AgentConfig()
+    agent_runtime: AgentRuntimeConfig = AgentRuntimeConfig()
 
 
 class UploadsConfig(BaseModel):

@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 
 from ..core.auth import CurrentUser, get_current_user
-from ..models.project import ProjectMemberRole
+from ..models.project import ProjectCapability, ProjectMemberRole
 from ..models.user import UserRole
 from ..schemas.project import (
     ProjectCreateRequest,
@@ -15,10 +15,12 @@ from ..schemas.project import (
     ScriptUpdateRequest,
     KnowledgeCreateRequest,
     PromptGenerateRequest,
+    AgentRunRequest,
 )
 from ..services.project_service import project_service
 from ..services.workspace_service import workspace_service
 from ..services.annotation_service import annotation_service
+from ..services.project_agent_service import AgentProviderError, project_agent_service
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
 
@@ -40,6 +42,13 @@ def _require_project_editor(project_id: str, user: CurrentUser):
     project = _get_visible_project(project_id, user)
     if not project_service.can_edit(project, user.user_id, _role(user)):
         raise HTTPException(status_code=403, detail="Editor access required")
+    return project
+
+
+def _require_capability(project_id: str, user: CurrentUser, capability: ProjectCapability):
+    project = _get_visible_project(project_id, user)
+    if not project_service.has_capability(project, user.user_id, _role(user), capability):
+        raise HTTPException(status_code=403, detail=f"Missing project permission: {capability.value}")
     return project
 
 
@@ -82,15 +91,14 @@ async def add_member(
     request: ProjectMemberAddRequest,
     current_user: CurrentUser = Depends(get_current_user),
 ):
-    project = project_service.get_project(project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
-    if not project_service.can_edit(project, current_user.user_id, _role(current_user)):
-        raise HTTPException(status_code=403, detail="Forbidden")
+    project = _get_visible_project(project_id, current_user)
+    if not project_service.can_manage_members(project, current_user.user_id, _role(current_user)):
+        raise HTTPException(status_code=403, detail="Only project owners can manage members")
     updated = project_service.add_member(
         project_id,
         email=request.email,
         role=request.role,
+        capabilities=request.capabilities,
     )
     if not updated:
         raise HTTPException(status_code=404, detail="Target user not found")
@@ -104,12 +112,10 @@ async def update_member(
     request: ProjectMemberUpdateRequest,
     current_user: CurrentUser = Depends(get_current_user),
 ):
-    project = project_service.get_project(project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
-    if not project_service.can_edit(project, current_user.user_id, _role(current_user)):
-        raise HTTPException(status_code=403, detail="Forbidden")
-    updated = project_service.update_member(project_id, user_id=user_id, role=request.role)
+    project = _get_visible_project(project_id, current_user)
+    if not project_service.can_manage_members(project, current_user.user_id, _role(current_user)):
+        raise HTTPException(status_code=403, detail="Only project owners can manage members")
+    updated = project_service.update_member(project_id, user_id=user_id, role=request.role, capabilities=request.capabilities)
     if not updated:
         raise HTTPException(status_code=404, detail="Member not found")
     return {"status": "member_updated", "project": updated.to_dict()}
@@ -121,11 +127,9 @@ async def remove_member(
     user_id: str,
     current_user: CurrentUser = Depends(get_current_user),
 ):
-    project = project_service.get_project(project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
-    if not project_service.can_edit(project, current_user.user_id, _role(current_user)):
-        raise HTTPException(status_code=403, detail="Forbidden")
+    project = _get_visible_project(project_id, current_user)
+    if not project_service.can_manage_members(project, current_user.user_id, _role(current_user)):
+        raise HTTPException(status_code=403, detail="Only project owners can manage members")
     try:
         updated = project_service.remove_member(project_id, user_id)
     except ValueError as e:
@@ -137,19 +141,21 @@ async def remove_member(
 
 @router.get("/{project_id}/workspace")
 async def get_workspace(project_id: str, current_user: CurrentUser = Depends(get_current_user)):
-    _get_visible_project(project_id, current_user)
-    return {"workspace": workspace_service.load(project_id)}
+    project = _get_visible_project(project_id, current_user)
+    capabilities = project_service.capabilities_for(project, current_user.user_id, _role(current_user))
+    workspace = workspace_service.filtered_for_capabilities(workspace_service.load(project_id), capabilities)
+    return {"workspace": workspace, "capabilities": sorted(capabilities)}
 
 
 @router.put("/{project_id}/script")
 async def save_script(project_id: str, request: ScriptUpdateRequest, current_user: CurrentUser = Depends(get_current_user)):
-    _require_project_editor(project_id, current_user)
+    _require_capability(project_id, current_user, ProjectCapability.SCRIPT_WRITE)
     return {"workspace": workspace_service.update_script(project_id, request.title, request.content)}
 
 
 @router.post("/{project_id}/script/analyze")
 async def analyze_script(project_id: str, current_user: CurrentUser = Depends(get_current_user)):
-    _require_project_editor(project_id, current_user)
+    _require_capability(project_id, current_user, ProjectCapability.SCRIPT_WRITE)
     try:
         return {"workspace": workspace_service.analyze_script(project_id)}
     except ValueError as error:
@@ -158,13 +164,13 @@ async def analyze_script(project_id: str, current_user: CurrentUser = Depends(ge
 
 @router.post("/{project_id}/knowledge")
 async def create_knowledge(project_id: str, request: KnowledgeCreateRequest, current_user: CurrentUser = Depends(get_current_user)):
-    _require_project_editor(project_id, current_user)
+    _require_capability(project_id, current_user, ProjectCapability.KNOWLEDGE_WRITE)
     return {"knowledge": workspace_service.add_knowledge(project_id, request.title, request.content, request.tags)}
 
 
 @router.post("/{project_id}/assets")
 async def upload_asset(project_id: str, file: UploadFile = File(...), current_user: CurrentUser = Depends(get_current_user)):
-    _require_project_editor(project_id, current_user)
+    _require_capability(project_id, current_user, ProjectCapability.ASSETS_WRITE)
     if not file.filename:
         raise HTTPException(status_code=400, detail="File name is required")
     suffix = Path(file.filename).suffix
@@ -180,7 +186,7 @@ async def upload_asset(project_id: str, file: UploadFile = File(...), current_us
 
 @router.get("/{project_id}/assets/{asset_id}/download")
 async def download_asset(project_id: str, asset_id: str, current_user: CurrentUser = Depends(get_current_user)):
-    _get_visible_project(project_id, current_user)
+    _require_capability(project_id, current_user, ProjectCapability.ASSETS_READ)
     result = workspace_service.get_asset_path(project_id, asset_id)
     if not result:
         raise HTTPException(status_code=404, detail="Asset not found")
@@ -190,7 +196,7 @@ async def download_asset(project_id: str, asset_id: str, current_user: CurrentUs
 
 @router.post("/{project_id}/prompts/generate")
 async def generate_prompt(project_id: str, request: PromptGenerateRequest, current_user: CurrentUser = Depends(get_current_user)):
-    _require_project_editor(project_id, current_user)
+    _require_capability(project_id, current_user, ProjectCapability.PROMPTS_WRITE)
     try:
         prompt = workspace_service.generate_prompt(project_id, request.scene_id, request.shot_id)
         annotation = annotation_service.create_annotation(
@@ -207,3 +213,22 @@ async def generate_prompt(project_id: str, request: PromptGenerateRequest, curre
         return {"prompt": prompt, "annotation": annotation.to_dict()}
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error))
+
+
+@router.get("/{project_id}/agents/skills")
+async def list_agent_skills(project_id: str, current_user: CurrentUser = Depends(get_current_user)):
+    _require_capability(project_id, current_user, ProjectCapability.AGENT_RUN)
+    return {"skills": project_agent_service.list_skills()}
+
+
+@router.post("/{project_id}/agents/script-analysis")
+async def run_script_analysis_agent(project_id: str, request: AgentRunRequest, current_user: CurrentUser = Depends(get_current_user)):
+    _require_capability(project_id, current_user, ProjectCapability.AGENT_RUN)
+    _require_capability(project_id, current_user, ProjectCapability.SCRIPT_READ)
+    try:
+        run = await project_agent_service.run_script_analysis(project_id, request.provider_id)
+        return {"run": run}
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    except AgentProviderError as error:
+        raise HTTPException(status_code=503, detail=str(error))

@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
 import { Input } from '@/components/ui/Input'
 import { Textarea } from '@/components/ui/Textarea'
-import { addProjectMember, createProject, listProjects, type Project } from '@/api/projects'
+import { addProjectMember, createProject, listProjects, type Project, type ProjectCapability } from '@/api/projects'
 import { useAppStore } from '@/stores/appStore'
 import { FolderKanban, Plus, UserPlus } from 'lucide-react'
 import { useLanguage } from '@/i18n/LanguageProvider'
@@ -20,6 +20,7 @@ export function ProjectsPage() {
   const [description, setDescription] = useState('')
   const [memberEmail, setMemberEmail] = useState('')
   const [memberRole, setMemberRole] = useState<'editor' | 'viewer'>('editor')
+  const [memberCapabilities, setMemberCapabilities] = useState<ProjectCapability[]>([])
   const [error, setError] = useState<string | null>(null)
 
   async function load() {
@@ -52,8 +53,9 @@ export function ProjectsPage() {
     if (!currentProject) return
     setError(null)
     try {
-      await addProjectMember(currentProject, memberEmail, memberRole)
+      await addProjectMember(currentProject, memberEmail, memberRole, memberCapabilities)
       setMemberEmail('')
+      setMemberCapabilities([])
       await load()
     } catch (err: any) {
       setError(err.response?.data?.detail || 'Failed to add member')
@@ -151,6 +153,13 @@ export function ProjectsPage() {
                   <option value="editor">{t('Editor')}</option>
                   <option value="viewer">{t('Viewer')}</option>
                 </select>
+                <fieldset className="grid grid-cols-2 gap-2 text-xs" disabled={!active}>
+                  {([
+                    ['script:write', 'Script'], ['knowledge:write', 'Knowledge'], ['assets:write', 'Assets'], ['prompts:write', 'Prompts'], ['annotations:write', 'Annotations'], ['agent:run', 'Agents'],
+                  ] as Array<[ProjectCapability, string]>).map(([capability, label]) => (
+                    <label key={capability} className="flex items-center gap-1.5 text-muted-foreground"><input type="checkbox" checked={memberCapabilities.includes(capability)} onChange={(event) => setMemberCapabilities((current) => event.target.checked ? [...current, capability] : current.filter((item) => item !== capability))} />{t(label)}</label>
+                  ))}
+                </fieldset>
                 <Button className="w-full" disabled={!active}>
                   <UserPlus className="h-4 w-4" />
                   {t('Add to active project')}

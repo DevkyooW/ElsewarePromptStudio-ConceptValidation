@@ -2,7 +2,7 @@
 
 from pydantic import BaseModel, Field
 
-from ..models.project import ProjectMemberRole
+from ..models.project import ProjectCapability, ProjectMemberRole
 
 
 class ProjectCreateRequest(BaseModel):
@@ -15,10 +15,12 @@ class ProjectCreateRequest(BaseModel):
 class ProjectMemberAddRequest(BaseModel):
     email: str
     role: ProjectMemberRole = ProjectMemberRole.EDITOR
+    capabilities: list[ProjectCapability] = Field(default_factory=list)
 
 
 class ProjectMemberUpdateRequest(BaseModel):
     role: ProjectMemberRole
+    capabilities: list[ProjectCapability] = Field(default_factory=list)
 
 
 class ScriptUpdateRequest(BaseModel):
@@ -35,3 +37,7 @@ class KnowledgeCreateRequest(BaseModel):
 class PromptGenerateRequest(BaseModel):
     scene_id: str
     shot_id: str | None = None
+
+
+class AgentRunRequest(BaseModel):
+    provider_id: str | None = Field(default=None, max_length=80)

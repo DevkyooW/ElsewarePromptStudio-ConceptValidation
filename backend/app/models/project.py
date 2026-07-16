@@ -12,16 +12,42 @@ class ProjectMemberRole(str, Enum):
     VIEWER = "viewer"
 
 
+class ProjectCapability(str, Enum):
+    SCRIPT_READ = "script:read"
+    SCRIPT_WRITE = "script:write"
+    KNOWLEDGE_READ = "knowledge:read"
+    KNOWLEDGE_WRITE = "knowledge:write"
+    ASSETS_READ = "assets:read"
+    ASSETS_WRITE = "assets:write"
+    PROMPTS_READ = "prompts:read"
+    PROMPTS_WRITE = "prompts:write"
+    ANNOTATIONS_READ = "annotations:read"
+    ANNOTATIONS_WRITE = "annotations:write"
+    AGENT_RUN = "agent:run"
+
+
+ALL_CAPABILITIES = {capability.value for capability in ProjectCapability}
+VIEW_CAPABILITIES = {
+    ProjectCapability.SCRIPT_READ.value,
+    ProjectCapability.KNOWLEDGE_READ.value,
+    ProjectCapability.ASSETS_READ.value,
+    ProjectCapability.PROMPTS_READ.value,
+    ProjectCapability.ANNOTATIONS_READ.value,
+}
+
+
 @dataclass
 class ProjectMember:
     user_id: str
     role: ProjectMemberRole = ProjectMemberRole.VIEWER
+    capabilities: set[str] = field(default_factory=set)
     added_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
     def to_dict(self) -> dict:
         return {
             "user_id": self.user_id,
             "role": self.role.value,
+            "capabilities": sorted(self.capabilities),
             "added_at": self.added_at.isoformat(),
         }
 
@@ -30,10 +56,21 @@ class ProjectMember:
         return cls(
             user_id=data.get("user_id", ""),
             role=ProjectMemberRole(data.get("role", ProjectMemberRole.VIEWER.value)),
+            capabilities=set(data.get("capabilities", [])),
             added_at=datetime.fromisoformat(data["added_at"])
             if data.get("added_at")
             else datetime.now(timezone.utc),
         )
+
+    def effective_capabilities(self) -> set[str]:
+        """Keep existing projects compatible while allowing explicit grants."""
+        if self.role == ProjectMemberRole.OWNER:
+            return set(ALL_CAPABILITIES)
+        if self.capabilities:
+            return set(self.capabilities)
+        if self.role == ProjectMemberRole.EDITOR:
+            return set(ALL_CAPABILITIES)
+        return set(VIEW_CAPABILITIES)
 
 
 @dataclass

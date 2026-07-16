@@ -99,6 +99,10 @@ class ProjectService:
             parents=True,
             exist_ok=True,
         )
+        (self.projects_dir / project.project_id / "knowledge").mkdir(
+            parents=True,
+            exist_ok=True,
+        )
         return project
 
     def add_member(

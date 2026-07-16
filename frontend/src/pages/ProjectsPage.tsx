@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
@@ -10,6 +11,7 @@ import { FolderKanban, Plus, UserPlus } from 'lucide-react'
 import { useLanguage } from '@/i18n/LanguageProvider'
 
 export function ProjectsPage() {
+  const navigate = useNavigate()
   const { t } = useLanguage()
   const { currentProject, setCurrentProject } = useAppStore()
   const [projects, setProjects] = useState<Project[]>([])
@@ -39,6 +41,7 @@ export function ProjectsPage() {
       setDescription('')
       setCurrentProject(project.project_id)
       await load()
+      navigate(`/projects/${project.project_id}`)
     } catch (err: any) {
       setError(err.response?.data?.detail || 'Failed to create project')
     }
@@ -87,7 +90,10 @@ export function ProjectsPage() {
               projects.map((project) => (
                 <button
                   key={project.project_id}
-                  onClick={() => setCurrentProject(project.project_id)}
+                  onClick={() => {
+                    setCurrentProject(project.project_id)
+                    navigate(`/projects/${project.project_id}`)
+                  }}
                   className={`flex w-full items-start gap-3 rounded-2xl border p-4 text-left transition-colors ${
                     currentProject === project.project_id ? 'border-primary bg-accent' : 'hover:bg-accent'
                   }`}

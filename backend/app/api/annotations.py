@@ -36,21 +36,11 @@ router = APIRouter(
 
 @router.post("/")
 async def create_annotation(request: AnnotationCreateRequest):
-    """Create a new annotation for a batch."""
-    try:
-        annotation = annotation_service.create_annotation(
-            project_id=request.project_id,
-            episode=request.episode,
-            batch_id=request.batch_id,
-            batch_index=request.batch_index,
-            original_prompt=request.original_prompt,
-            generation_count=request.generation_count,
-            model_used=request.model_used,
-            annotation_notes=request.annotation_notes,
-        )
-        return {"status": "created", "annotation": annotation.to_dict()}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    """Annotations are created only from a project prompt generation record."""
+    raise HTTPException(
+        status_code=410,
+        detail="Create prompts from a project workspace. Generated prompts automatically create annotations.",
+    )
 
 
 @router.get("/{project_id}/{batch_id}")

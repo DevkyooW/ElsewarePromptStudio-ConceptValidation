@@ -19,3 +19,19 @@ class ProjectMemberAddRequest(BaseModel):
 
 class ProjectMemberUpdateRequest(BaseModel):
     role: ProjectMemberRole
+
+
+class ScriptUpdateRequest(BaseModel):
+    title: str = Field(default="", max_length=180)
+    content: str = Field(min_length=1, max_length=200000)
+
+
+class KnowledgeCreateRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=180)
+    content: str = Field(min_length=1, max_length=20000)
+    tags: list[str] = Field(default_factory=list)
+
+
+class PromptGenerateRequest(BaseModel):
+    scene_id: str
+    shot_id: str | None = None

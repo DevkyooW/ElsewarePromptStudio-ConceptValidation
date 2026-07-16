@@ -9,6 +9,7 @@ import { AuthPage } from '@/pages/AuthPage'
 import { ForgotPasswordPage } from '@/pages/ForgotPasswordPage'
 import { ProjectsPage } from '@/pages/ProjectsPage'
 import { TeamPage } from '@/pages/TeamPage'
+import { ProjectWorkspacePage } from '@/pages/ProjectWorkspacePage'
 import { useAppStore } from '@/stores/appStore'
 import { useAuthStore } from '@/stores/authStore'
 import { checkOnboardNeeded } from '@/api/onboard'
@@ -88,6 +89,7 @@ function AppRoutes() {
       >
         <Route index element={<Dashboard />} />
         <Route path="projects" element={<ProjectsPage />} />
+        <Route path="projects/:projectId" element={<ProjectWorkspacePage />} />
         <Route path="config" element={<ConfigPage />} />
         <Route path="annotations" element={<AnnotationsPage />} />
         <Route path="team" element={<TeamPage />} />

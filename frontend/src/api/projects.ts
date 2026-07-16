@@ -40,3 +40,47 @@ export async function addProjectMember(
   const response = await api.post(`/api/projects/${projectId}/members`, { email, role })
   return response.data.project
 }
+
+export interface Workspace {
+  script: { title: string; content: string; updated_at: string }
+  scenes: Array<{
+    scene_id: string
+    episode: number
+    scene_number: number
+    title: string
+    summary: string
+    shots: Array<{ shot_id: string; order: number; description: string; camera: string; duration_seconds: number }>
+  }>
+  knowledge: Array<{ knowledge_id: string; title: string; content: string; tags: string[] }>
+  assets: Array<{ asset_id: string; filename: string; media_type: string; size_bytes: number }>
+  generated_prompts: Array<{ prompt_id: string; scene_id: string; shot_id: string; content: string; generated_at: string; annotation_id?: string | null }>
+}
+
+export async function getWorkspace(projectId: string): Promise<Workspace> {
+  const response = await api.get(`/api/projects/${projectId}/workspace`)
+  return response.data.workspace
+}
+
+export async function saveScript(projectId: string, title: string, content: string): Promise<Workspace> {
+  const response = await api.put(`/api/projects/${projectId}/script`, { title, content })
+  return response.data.workspace
+}
+
+export async function analyzeScript(projectId: string): Promise<Workspace> {
+  const response = await api.post(`/api/projects/${projectId}/script/analyze`)
+  return response.data.workspace
+}
+
+export async function addKnowledge(projectId: string, title: string, content: string, tags: string[]): Promise<void> {
+  await api.post(`/api/projects/${projectId}/knowledge`, { title, content, tags })
+}
+
+export async function uploadAsset(projectId: string, file: File): Promise<void> {
+  const body = new FormData()
+  body.append('file', file)
+  await api.post(`/api/projects/${projectId}/assets`, body)
+}
+
+export async function generatePrompt(projectId: string, sceneId: string, shotId?: string): Promise<void> {
+  await api.post(`/api/projects/${projectId}/prompts/generate`, { scene_id: sceneId, shot_id: shotId })
+}

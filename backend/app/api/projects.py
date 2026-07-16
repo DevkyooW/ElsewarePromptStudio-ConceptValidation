@@ -1,6 +1,9 @@
 """Project management endpoints."""
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from pathlib import Path
+import tempfile
 
 from ..core.auth import CurrentUser, get_current_user
 from ..models.project import ProjectMemberRole
@@ -9,14 +12,35 @@ from ..schemas.project import (
     ProjectCreateRequest,
     ProjectMemberAddRequest,
     ProjectMemberUpdateRequest,
+    ScriptUpdateRequest,
+    KnowledgeCreateRequest,
+    PromptGenerateRequest,
 )
 from ..services.project_service import project_service
+from ..services.workspace_service import workspace_service
+from ..services.annotation_service import annotation_service
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
 
 
 def _role(user: CurrentUser) -> UserRole:
     return UserRole(user.role.value)
+
+
+def _get_visible_project(project_id: str, user: CurrentUser):
+    project = project_service.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    if not project_service.can_view(project, user.user_id, _role(user)):
+        raise HTTPException(status_code=403, detail="Forbidden")
+    return project
+
+
+def _require_project_editor(project_id: str, user: CurrentUser):
+    project = _get_visible_project(project_id, user)
+    if not project_service.can_edit(project, user.user_id, _role(user)):
+        raise HTTPException(status_code=403, detail="Editor access required")
+    return project
 
 
 @router.get("/")
@@ -48,11 +72,7 @@ async def get_project(
     project_id: str,
     current_user: CurrentUser = Depends(get_current_user),
 ):
-    project = project_service.get_project(project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
-    if not project_service.can_view(project, current_user.user_id, _role(current_user)):
-        raise HTTPException(status_code=403, detail="Forbidden")
+    project = _get_visible_project(project_id, current_user)
     return {"project": project.to_dict()}
 
 
@@ -113,3 +133,77 @@ async def remove_member(
     if not updated:
         raise HTTPException(status_code=404, detail="Member not found")
     return {"status": "member_removed", "project": updated.to_dict()}
+
+
+@router.get("/{project_id}/workspace")
+async def get_workspace(project_id: str, current_user: CurrentUser = Depends(get_current_user)):
+    _get_visible_project(project_id, current_user)
+    return {"workspace": workspace_service.load(project_id)}
+
+
+@router.put("/{project_id}/script")
+async def save_script(project_id: str, request: ScriptUpdateRequest, current_user: CurrentUser = Depends(get_current_user)):
+    _require_project_editor(project_id, current_user)
+    return {"workspace": workspace_service.update_script(project_id, request.title, request.content)}
+
+
+@router.post("/{project_id}/script/analyze")
+async def analyze_script(project_id: str, current_user: CurrentUser = Depends(get_current_user)):
+    _require_project_editor(project_id, current_user)
+    try:
+        return {"workspace": workspace_service.analyze_script(project_id)}
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+
+
+@router.post("/{project_id}/knowledge")
+async def create_knowledge(project_id: str, request: KnowledgeCreateRequest, current_user: CurrentUser = Depends(get_current_user)):
+    _require_project_editor(project_id, current_user)
+    return {"knowledge": workspace_service.add_knowledge(project_id, request.title, request.content, request.tags)}
+
+
+@router.post("/{project_id}/assets")
+async def upload_asset(project_id: str, file: UploadFile = File(...), current_user: CurrentUser = Depends(get_current_user)):
+    _require_project_editor(project_id, current_user)
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="File name is required")
+    suffix = Path(file.filename).suffix
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as temporary:
+        temporary.write(await file.read())
+        temp_path = Path(temporary.name)
+    try:
+        asset = workspace_service.add_asset(project_id, temp_path, file.filename, file.content_type or "application/octet-stream")
+    finally:
+        temp_path.unlink(missing_ok=True)
+    return {"asset": asset}
+
+
+@router.get("/{project_id}/assets/{asset_id}/download")
+async def download_asset(project_id: str, asset_id: str, current_user: CurrentUser = Depends(get_current_user)):
+    _get_visible_project(project_id, current_user)
+    result = workspace_service.get_asset_path(project_id, asset_id)
+    if not result:
+        raise HTTPException(status_code=404, detail="Asset not found")
+    asset, path = result
+    return FileResponse(path, media_type=asset["media_type"], filename=asset["filename"])
+
+
+@router.post("/{project_id}/prompts/generate")
+async def generate_prompt(project_id: str, request: PromptGenerateRequest, current_user: CurrentUser = Depends(get_current_user)):
+    _require_project_editor(project_id, current_user)
+    try:
+        prompt = workspace_service.generate_prompt(project_id, request.scene_id, request.shot_id)
+        annotation = annotation_service.create_annotation(
+            project_id=project_id,
+            episode=prompt["episode"],
+            batch_id=f"prompt-{prompt['prompt_id']}",
+            batch_index=prompt["batch_index"],
+            original_prompt=prompt["content"],
+            generation_count=prompt["generation_count"],
+            model_used=prompt["model_used"],
+        )
+        workspace_service.attach_annotation(project_id, prompt["prompt_id"], annotation.annotation_id)
+        prompt["annotation_id"] = annotation.annotation_id
+        return {"prompt": prompt, "annotation": annotation.to_dict()}
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))

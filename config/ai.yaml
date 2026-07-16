@@ -1,21 +1,12 @@
 # Elseware Prompt Studio - AI Configuration
-# Model routing, 9router, direct API, agent tools
-
-router:
-  enabled: true
-  # Default system model connection. 9router is OpenAI-compatible; change to
-  # "anthropic" when pointing this connection to an Anthropic-compatible API.
+# One shared model connection for every Agent engine.
+# Choose exactly one mode: 9router or custom. Agent configuration belongs in
+# agents.yaml and must not contain any model endpoint or credential.
+model_connection:
+  mode: "9router"
   protocol: "openai"
   endpoint: "http://localhost:20128/v1"
-  api_key: ""  # Optional: 9router API key
-
-direct_api:
-  anthropic:
-    api_key: ""  # Set in .env or here
-    base_url: "https://api.anthropic.com"
-  openai:
-    api_key: ""  # Set in .env or here
-    base_url: "https://api.openai.com/v1"
+  api_key: ""  # 9router key, or the custom endpoint key
 
 model_tiers:
   tier_1:
@@ -30,53 +21,3 @@ model_tiers:
     model: "claude-opus-4-5-20250514"
     max_tokens: 16384
     description: "Premium - complex reasoning, multimodal, long context"
-
-agent:
-  tool: "claude-code"  # claude-code / mimo-code / hermes-code
-  timeout: 300
-
-# Project agents use only OpenAI-compatible model endpoints. The built-in
-# "router" provider uses 9router; additional third-party providers can be
-# configured below and keep secrets in environment variables.
-agent_runtime:
-  enabled: true
-  default_provider: "router"
-  max_tokens: 4096
-  # native calls the system model connection directly. OpenCode is optional
-  # and must point to one isolated OpenCode Server per project.
-  engines: ["native"]
-  opencode_server_url_template: ""
-  # Optional connections use the same system-owned credentials. Example:
-  # providers:
-  #   - id: "studio-anthropic"
-  #     protocol: "anthropic"
-  #     base_url: "https://api.anthropic.com"
-  #     model: "claude-sonnet-4-6"
-  #     api_key_env: "STUDIO_ANTHROPIC_API_KEY"
-  providers: []
-
-# Claude Agent SDK settings.
-# Each `query()` spawns one Claude Code CLI subprocess. The settings here
-# control how the FastAPI host schedules and isolates concurrent sessions.
-agent_sdk:
-  # Legacy Claude Code subprocess integration. Keep disabled by default: it
-  # cannot inherit Elseware project capabilities or route through 9router.
-  enabled: false
-  max_concurrent_sessions: 4      # asyncio.Semaphore; caps in-flight CLI processes
-  default_model: "claude-sonnet-4-6"
-  max_turns: 20                   # Hard cap on agentic turns per session
-  per_session_timeout_seconds: 600
-  cwd_root: "./data/agent_sessions"   # Per-session cwd created at runtime
-  isolated: true                  # If true: setting_sources=[], auto-memory off, tenant cwd
-  allowed_tools:
-    - "Read"
-    - "Edit"
-    - "Write"
-    - "Glob"
-    - "Grep"
-    - "Bash"
-  permission_mode: "acceptEdits"  # acceptEdits | default | dontAsk | bypassPermissions
-  hooks:
-    PostToolUse:
-      - matcher: "Edit|Write"
-        action: "log_to_audit"    # backend-managed: append to data/agent_audit.log

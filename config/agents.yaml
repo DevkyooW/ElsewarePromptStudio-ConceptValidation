@@ -1,0 +1,22 @@
+# Agent engines execute Skills using the one model connection in ai.yaml.
+# Do not add provider endpoints or API keys to this file.
+native:
+  enabled: true
+  max_tokens: 4096
+
+opencode:
+  enabled: false
+  # Must contain {project_id}; every project gets an isolated OpenCode server.
+  opencode_server_url_template: ""
+
+claude_code:
+  # Enable only after Claude Code is installed and verified against the shared
+  # Anthropic-compatible model connection. It must not use Claude Code login.
+  enabled: false
+  max_concurrent_sessions: 4
+  max_turns: 20
+  per_session_timeout_seconds: 600
+  cwd_root: "./data/agent_sessions"
+  isolated: true
+  allowed_tools: ["Read", "Edit", "Write", "Glob", "Grep"]
+  permission_mode: "acceptEdits"

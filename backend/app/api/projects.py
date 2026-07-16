@@ -221,12 +221,18 @@ async def list_agent_skills(project_id: str, current_user: CurrentUser = Depends
     return {"skills": project_agent_service.list_skills()}
 
 
+@router.get("/{project_id}/agents/engines")
+async def list_agent_engines(project_id: str, current_user: CurrentUser = Depends(get_current_user)):
+    _require_capability(project_id, current_user, ProjectCapability.AGENT_RUN)
+    return {"engines": project_agent_service.available_engines()}
+
+
 @router.post("/{project_id}/agents/script-analysis")
 async def run_script_analysis_agent(project_id: str, request: AgentRunRequest, current_user: CurrentUser = Depends(get_current_user)):
     _require_capability(project_id, current_user, ProjectCapability.AGENT_RUN)
     _require_capability(project_id, current_user, ProjectCapability.SCRIPT_READ)
     try:
-        run = await project_agent_service.run_script_analysis(project_id, request.provider_id, request.engine)
+        run = await project_agent_service.run_script_analysis(project_id, engine=request.engine)
         return {"run": run}
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error))

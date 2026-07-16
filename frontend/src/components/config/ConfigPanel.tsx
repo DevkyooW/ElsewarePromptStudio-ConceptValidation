@@ -15,6 +15,7 @@ const GLOBAL_SECTIONS = [
   { id: 'redis', label: 'Redis', icon: '⚡' },
   { id: 'security', label: 'Security', icon: '🔒' },
   { id: 'ai', label: 'AI Models', icon: '🤖' },
+  { id: 'agents', label: 'Agent Engines', icon: '🧩' },
   { id: 'storage', label: 'Storage', icon: '💾' },
 ]
 
@@ -226,7 +227,7 @@ function ConfigEditor({ section, isModule, sectionData, onSave }: ConfigEditorPr
           <h2 className="text-2xl font-bold tracking-tight">{sectionTitle}</h2>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {section === 'ai' && !isModule && (
+          {section === 'ai' && !isModule && (editedData.model_connection as Record<string, unknown> | undefined)?.mode === '9router' && (
             <a
               href={import.meta.env.DEV ? 'http://localhost:20128' : `${window.location.origin}/router/`}
               target="_blank"
@@ -300,6 +301,8 @@ const ENUM_OPTIONS: Record<string, string[]> = {
   permission_mode: ['acceptEdits', 'default', 'dontAsk', 'bypassPermissions'],
   model_tier: ['tier_1', 'tier_2', 'tier_3'],
   score_model_tier: ['tier_1', 'tier_2', 'tier_3'],
+  mode: ['9router', 'custom'],
+  protocol: ['openai', 'anthropic'],
 }
 
 const NUMBER_LIMITS: Record<string, [number, number, number]> = {

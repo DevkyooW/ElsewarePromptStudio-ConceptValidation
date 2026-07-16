@@ -74,6 +74,7 @@ const zhCN: Record<string, string> = {
   'CORS Origins': 'CORS 来源',
   'Comma-separated list of allowed origins.': '用英文逗号分隔允许访问的来源。',
   'AI Models': 'AI 模型',
+  'Agent Engines': 'Agent 引擎',
   'Use 9router for unified routing, or plug in direct API keys.': '使用 9router 统一路由，或配置直连 API 密钥。',
   'Use 9router for model routing': '使用 9router 进行模型路由',
   '9router Endpoint': '9router 地址',

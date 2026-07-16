@@ -40,5 +40,4 @@ class PromptGenerateRequest(BaseModel):
 
 
 class AgentRunRequest(BaseModel):
-    provider_id: str | None = Field(default=None, max_length=80)
-    engine: str = Field(default="native", pattern="^(native|opencode)$")
+    engine: str = Field(default="native", pattern="^(native|opencode|claude-code)$")

@@ -190,29 +190,15 @@ def load_settings_from_yaml() -> Settings:
 
             overrides["TRUSTED_HOSTS"] = s.get("trusted_hosts", ["localhost", "127.0.0.1"])
 
-        # AI
+        # AI model connection. Agent engines are loaded separately below.
         if "ai" in all_config:
             a = all_config["ai"]
 
-            if "router" in a:
-                r = a["router"]
-                overrides["ROUTER_ENABLED"] = r.get("enabled", True)
-                overrides["ROUTER_PROTOCOL"] = r.get("protocol", "openai")
-                overrides["ROUTER_ENDPOINT"] = r.get("endpoint", "http://localhost:20128/v1")
-                overrides["ROUTER_API_KEY"] = r.get("api_key") or None
-
-            if "direct_api" in a:
-                da = a["direct_api"]
-                if "anthropic" in da:
-                    overrides["ANTHROPIC_API_KEY"] = da["anthropic"].get("api_key") or None
-                    overrides["ANTHROPIC_BASE_URL"] = da["anthropic"].get(
-                        "base_url", "https://api.anthropic.com"
-                    )
-                if "openai" in da:
-                    overrides["OPENAI_API_KEY"] = da["openai"].get("api_key") or None
-                    overrides["OPENAI_BASE_URL"] = da["openai"].get(
-                        "base_url", "https://api.openai.com/v1"
-                    )
+            connection = a.get("model_connection") or a.get("router", {})
+            overrides["ROUTER_ENABLED"] = True
+            overrides["ROUTER_PROTOCOL"] = connection.get("protocol", "openai")
+            overrides["ROUTER_ENDPOINT"] = connection.get("endpoint", "http://localhost:20128/v1")
+            overrides["ROUTER_API_KEY"] = connection.get("api_key") or None
 
             if "model_tiers" in a:
                 mt = a["model_tiers"]
@@ -223,35 +209,42 @@ def load_settings_from_yaml() -> Settings:
                         overrides[f"TIER_{tier_num}_MODEL"] = tier.get("model", "")
                         overrides[f"TIER_{tier_num}_MAX_TOKENS"] = tier.get("max_tokens", 4096)
 
-            if "agent" in a:
-                ag = a["agent"]
-                overrides["AGENT_TOOL"] = ag.get("tool", "claude-code")
-                overrides["AGENT_TIMEOUT"] = ag.get("timeout", 300)
-
+            # Legacy ai.yaml agent_sdk remains readable for older deployments.
             if "agent_sdk" in a:
                 asd = a["agent_sdk"]
                 overrides["AGENT_SDK_ENABLED"] = asd.get("enabled", True)
-                overrides["AGENT_SDK_MAX_CONCURRENT"] = asd.get(
+                overrides["AGENT_SDK_MAX_CONCURRENT"] = asd.get("max_concurrent_sessions", 4)
+                overrides["AGENT_SDK_DEFAULT_MODEL"] = asd.get("default_model", "claude-sonnet-4-6")
+                overrides["AGENT_SDK_MAX_TURNS"] = asd.get("max_turns", 20)
+                overrides["AGENT_SDK_PER_SESSION_TIMEOUT"] = asd.get("per_session_timeout_seconds", 600)
+                overrides["AGENT_SDK_CWD_ROOT"] = asd.get("cwd_root", "./data/agent_sessions")
+                overrides["AGENT_SDK_ISOLATED"] = asd.get("isolated", True)
+                overrides["AGENT_SDK_PERMISSION_MODE"] = asd.get("permission_mode", "acceptEdits")
+                overrides["AGENT_SDK_ALLOWED_TOOLS"] = asd.get("allowed_tools", ["Read", "Edit", "Write", "Glob", "Grep", "Bash"])
+
+        if "agents" in all_config:
+            agents = all_config["agents"]
+            claude_code = agents.get("claude_code", {})
+            if claude_code:
+                overrides["AGENT_SDK_ENABLED"] = claude_code.get("enabled", False)
+                overrides["AGENT_SDK_MAX_CONCURRENT"] = claude_code.get(
                     "max_concurrent_sessions", 4
                 )
-                overrides["AGENT_SDK_DEFAULT_MODEL"] = asd.get(
-                    "default_model", "claude-sonnet-4-6"
-                )
-                overrides["AGENT_SDK_MAX_TURNS"] = asd.get("max_turns", 20)
-                overrides["AGENT_SDK_PER_SESSION_TIMEOUT"] = asd.get(
+                overrides["AGENT_SDK_MAX_TURNS"] = claude_code.get("max_turns", 20)
+                overrides["AGENT_SDK_PER_SESSION_TIMEOUT"] = claude_code.get(
                     "per_session_timeout_seconds", 600
                 )
-                overrides["AGENT_SDK_CWD_ROOT"] = asd.get(
+                overrides["AGENT_SDK_CWD_ROOT"] = claude_code.get(
                     "cwd_root", "./data/agent_sessions"
                 )
-                overrides["AGENT_SDK_ISOLATED"] = asd.get("isolated", True)
-                overrides["AGENT_SDK_PERMISSION_MODE"] = asd.get(
+                overrides["AGENT_SDK_ISOLATED"] = claude_code.get("isolated", True)
+                overrides["AGENT_SDK_PERMISSION_MODE"] = claude_code.get(
                     "permission_mode", "acceptEdits"
                 )
-                overrides["AGENT_SDK_ALLOWED_TOOLS"] = asd.get(
-                    "allowed_tools",
-                    ["Read", "Edit", "Write", "Glob", "Grep", "Bash"],
+                overrides["AGENT_SDK_ALLOWED_TOOLS"] = claude_code.get(
+                    "allowed_tools", ["Read", "Edit", "Write", "Glob", "Grep"]
                 )
+
 
         # Storage
         if "storage" in all_config:

@@ -95,6 +95,13 @@ export async function generatePrompt(projectId: string, sceneId: string, shotId?
   await api.post(`/api/projects/${projectId}/prompts/generate`, { scene_id: sceneId, shot_id: shotId })
 }
 
-export async function runScriptAnalysisAgent(projectId: string, providerId?: string, engine = 'native'): Promise<void> {
-  await api.post(`/api/projects/${projectId}/agents/script-analysis`, { provider_id: providerId || null, engine })
+export interface AgentEngine { id: 'native' | 'opencode' | 'claude-code'; label: string }
+
+export async function listAgentEngines(projectId: string): Promise<AgentEngine[]> {
+  const response = await api.get(`/api/projects/${projectId}/agents/engines`)
+  return response.data.engines
+}
+
+export async function runScriptAnalysisAgent(projectId: string, engine = 'native'): Promise<void> {
+  await api.post(`/api/projects/${projectId}/agents/script-analysis`, { engine })
 }

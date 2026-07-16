@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -39,46 +38,40 @@ class ProjectAgentService:
             skills.append({"id": path.parent.name, "title": title, "path": str(path)})
         return skills
 
-    def _provider(self, provider_id: str | None) -> dict[str, str]:
+    def _model_connection(self) -> dict[str, str]:
+        """Return the only model connection Agent engines are allowed to use."""
         ai = config_manager.load_section("ai")
-        runtime = ai.get("agent_runtime", {})
-        selected = provider_id or runtime.get("default_provider", "router")
-        if selected == "router":
-            return {
-                "id": "router",
-                "protocol": settings.ROUTER_PROTOCOL,
-                "base_url": settings.ROUTER_ENDPOINT.rstrip("/"),
-                "api_key": settings.ROUTER_API_KEY or "",
-                "model": runtime.get("router_model") or settings.TIER_2_MODEL,
-            }
-        if selected == "openai":
-            return {
-                "id": "openai",
-                "protocol": "openai",
-                "base_url": settings.OPENAI_BASE_URL.rstrip("/"),
-                "api_key": settings.OPENAI_API_KEY or "",
-                "model": runtime.get("openai_model") or settings.TIER_2_MODEL,
-            }
-        for provider in runtime.get("providers", []):
-            if provider.get("id") == selected and provider.get("enabled", True):
-                key_env = provider.get("api_key_env", "")
-                return {
-                    "id": selected,
-                    "protocol": str(provider.get("protocol", "openai")),
-                    "base_url": str(provider.get("base_url", "")).rstrip("/"),
-                    "api_key": os.getenv(key_env, "") if key_env else "",
-                    "model": str(provider.get("model", "")),
-                }
-        raise AgentProviderError(f"Unknown or disabled agent provider: {selected}")
+        connection = ai.get("model_connection") or ai.get("router", {})
+        return {
+            "id": str(connection.get("mode", "9router")),
+            "protocol": str(connection.get("protocol", settings.ROUTER_PROTOCOL)),
+            "base_url": str(connection.get("endpoint", settings.ROUTER_ENDPOINT)).rstrip("/"),
+            "api_key": str(connection.get("api_key") or settings.ROUTER_API_KEY or ""),
+            "model": str(ai.get("model_tiers", {}).get("tier_2", {}).get("model") or settings.TIER_2_MODEL),
+        }
 
-    async def run_script_analysis(self, project_id: str, provider_id: str | None = None, engine: str = "native") -> dict[str, Any]:
+    def available_engines(self) -> list[dict[str, str]]:
+        agents = config_manager.load_section("agents")
+        engines = []
+        for engine_id, label, key in [
+            ("native", "Elseware native", "native"),
+            ("opencode", "OpenCode", "opencode"),
+            ("claude-code", "Claude Code", "claude_code"),
+        ]:
+            if agents.get(key, {}).get("enabled", False):
+                engines.append({"id": engine_id, "label": label})
+        return engines
+
+    async def run_script_analysis(self, project_id: str, engine: str = "native") -> dict[str, Any]:
         workspace = workspace_service.load(project_id)
         script = workspace["script"].get("content", "").strip()
         if not script:
             raise ValueError("Save a script before starting the Script Analysis skill")
-        provider = self._provider(provider_id)
+        provider = self._model_connection()
         if not provider["base_url"] or not provider["model"]:
-            raise AgentProviderError("The selected provider requires a base URL and model")
+            raise AgentProviderError("Configure the system model connection and tier 2 model first")
+        if engine not in {item["id"] for item in self.available_engines()}:
+            raise AgentProviderError(f"{engine} engine is disabled in Agent Engines settings")
 
         skill_path = self.skills_dir / "script-analysis" / "SKILL.md"
         skill = skill_path.read_text(encoding="utf-8") if skill_path.exists() else ""
@@ -100,6 +93,10 @@ class ProjectAgentService:
         try:
             if engine == "opencode":
                 result = await self._run_opencode(project_id, provider, system, script)
+            elif engine == "claude-code":
+                raise AgentProviderError(
+                    "Claude Code engine requires its isolated runner integration before it can execute project Skills"
+                )
             else:
                 content = await self._complete(provider, system, script, payload)
                 result = self._parse_json(content)
@@ -122,11 +119,11 @@ class ProjectAgentService:
 
     async def _run_opencode(self, project_id: str, provider: dict[str, str], system: str, script: str) -> dict[str, Any]:
         """Call a pre-isolated OpenCode Server and inject only system-owned model config."""
-        ai = config_manager.load_section("ai")
-        runtime = ai.get("agent_runtime", {})
-        if "opencode" not in runtime.get("engines", []):
+        agents = config_manager.load_section("agents")
+        opencode = agents.get("opencode", {})
+        if not opencode.get("enabled", False):
             raise AgentProviderError("OpenCode engine is disabled in system settings")
-        template = runtime.get("opencode_server_url_template", "")
+        template = opencode.get("opencode_server_url_template", "")
         if "{project_id}" not in template:
             raise AgentProviderError("OpenCode requires a per-project server URL template containing {project_id}")
         base = template.format(project_id=project_id).rstrip("/")

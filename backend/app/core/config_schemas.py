@@ -98,31 +98,13 @@ class SecurityConfig(BaseModel):
     trusted_hosts: list[str] = ["localhost", "127.0.0.1", "*.elseware.studio"]
 
 
-class AIRouterConfig(BaseModel):
-    """Default system model connection; 9router uses OpenAI compatibility."""
+class ModelConnectionConfig(BaseModel):
+    """The sole model connection shared by every agent engine."""
 
-    enabled: bool = True
+    mode: Literal["9router", "custom"] = "9router"
     protocol: Literal["openai", "anthropic"] = "openai"
     endpoint: str = "http://localhost:20128/v1"
     api_key: str = ""
-
-
-class DirectAPIProviderConfig(BaseModel):
-    """Direct API provider settings."""
-
-    api_key: str = ""
-    base_url: str = ""
-
-
-class DirectAPIConfig(BaseModel):
-    """Direct API fallback settings."""
-
-    anthropic: DirectAPIProviderConfig = DirectAPIProviderConfig(
-        base_url="https://api.anthropic.com"
-    )
-    openai: DirectAPIProviderConfig = DirectAPIProviderConfig(
-        base_url="https://api.openai.com/v1"
-    )
 
 
 class ModelTierConfig(BaseModel):
@@ -153,41 +135,40 @@ class ModelTiersConfig(BaseModel):
     )
 
 
-class AgentConfig(BaseModel):
-    """Agent tool settings."""
-
-    tool: str = Field(default="claude-code", pattern="^(claude-code|mimo-code|hermes-code)$")
-    timeout: int = Field(default=300, ge=30, le=3600)
-
-
-class AgentProviderConfig(BaseModel):
-    """An OpenAI-compatible model endpoint available to project agents."""
-
-    id: str = Field(min_length=1, max_length=80)
-    protocol: Literal["openai", "anthropic"] = "openai"
-    base_url: str = ""
-    model: str = ""
-    api_key_env: str = ""
+class NativeAgentEngineConfig(BaseModel):
     enabled: bool = True
-
-
-class AgentRuntimeConfig(BaseModel):
-    enabled: bool = True
-    default_provider: str = "router"
     max_tokens: int = Field(default=4096, ge=256, le=32768)
-    engines: list[str] = Field(default_factory=lambda: ["native"])
+
+
+class OpenCodeAgentEngineConfig(BaseModel):
+    enabled: bool = False
     opencode_server_url_template: str = ""
-    providers: list[AgentProviderConfig] = Field(default_factory=list)
+
+
+class ClaudeCodeAgentEngineConfig(BaseModel):
+    enabled: bool = False
+    max_concurrent_sessions: int = Field(default=4, ge=1, le=20)
+    max_turns: int = Field(default=20, ge=1, le=100)
+    per_session_timeout_seconds: int = Field(default=600, ge=30, le=3600)
+    cwd_root: str = "./data/agent_sessions"
+    isolated: bool = True
+    allowed_tools: list[str] = ["Read", "Edit", "Write", "Glob", "Grep"]
+    permission_mode: str = Field(default="acceptEdits", pattern="^(acceptEdits|default|dontAsk|bypassPermissions)$")
+
+
+class AgentsConfig(BaseModel):
+    """Agent execution engines. They never own model credentials."""
+
+    native: NativeAgentEngineConfig = NativeAgentEngineConfig()
+    opencode: OpenCodeAgentEngineConfig = OpenCodeAgentEngineConfig()
+    claude_code: ClaudeCodeAgentEngineConfig = ClaudeCodeAgentEngineConfig()
 
 
 class AIConfig(BaseModel):
-    """Combined AI settings."""
+    """Model connection and model selection only; no agent engine settings."""
 
-    router: AIRouterConfig = AIRouterConfig()
-    direct_api: DirectAPIConfig = DirectAPIConfig()
+    model_connection: ModelConnectionConfig = ModelConnectionConfig()
     model_tiers: ModelTiersConfig = ModelTiersConfig()
-    agent: AgentConfig = AgentConfig()
-    agent_runtime: AgentRuntimeConfig = AgentRuntimeConfig()
 
 
 class UploadsConfig(BaseModel):
@@ -388,6 +369,7 @@ SCHEMA_REGISTRY: dict[str, type[BaseModel]] = {
     "redis": RedisConfig,
     "security": SecurityConfig,
     "ai": AIConfig,
+    "agents": AgentsConfig,
     "storage": StorageConfig,
     "onboarding": OnboardingState,
 }

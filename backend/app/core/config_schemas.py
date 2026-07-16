@@ -12,11 +12,12 @@ class GlobalConfig(BaseModel):
     """Global application settings."""
 
     app_name: str = "Elseware Prompt Studio"
-    version: str = "0.1.4"
+    version: str = "0.1.5"
     debug: bool = False
     log_level: str = Field(default="INFO", pattern="^(DEBUG|INFO|WARNING|ERROR|CRITICAL)$")
     # UI guardrail only. ProjectService deliberately has no matching limit.
     frontend_max_projects: int = Field(default=10, ge=1, le=1000)
+    allow_self_registration: bool = True
 
 
 class DatabaseConfig(BaseModel):

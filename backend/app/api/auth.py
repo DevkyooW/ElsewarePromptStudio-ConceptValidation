@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 
 from ..core.auth import CurrentUser, get_current_user
 from ..core.config import settings
+from ..core.config_manager import config_manager
 from ..core.security import create_access_token
 from ..models.user import UserRole
 from ..schemas.auth import (
@@ -36,6 +37,11 @@ def _token_for(user) -> str:
 @router.post("/register", response_model=AuthResponse)
 async def register(request: RegisterRequest):
     """Self-register a member account. The first user becomes admin."""
+    allow_self_registration = bool(config_manager.load_section("global").get("allow_self_registration", True))
+    if user_service.get_by_email(request.email):
+        raise HTTPException(status_code=400, detail="email already exists")
+    if not allow_self_registration and not user_service.consume_registration_token(request.registration_token):
+        raise HTTPException(status_code=403, detail="A valid registration token is required")
     try:
         user = user_service.create_user(
             email=request.email,

@@ -16,6 +16,7 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
   const [email, setEmail] = useState('')
   const [name, setName] = useState('')
   const [password, setPassword] = useState('')
+  const [registrationToken, setRegistrationToken] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const { t } = useLanguage()
@@ -28,7 +29,7 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
       const result =
         mode === 'login'
           ? await login(email, password)
-          : await register(email, password, name)
+          : await register(email, password, name, registrationToken)
       setSession(result.access_token, result.user)
       navigate('/')
     } catch (err: any) {
@@ -70,6 +71,7 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
                 <Input value={name} onChange={(e) => setName(e.target.value)} />
               </div>
             )}
+            {mode === 'register' && <div className="space-y-1.5"><label className="text-sm font-medium">{t('Registration token (required when self-registration is disabled)')}</label><Input value={registrationToken} onChange={(e) => setRegistrationToken(e.target.value)} /></div>}
             <div className="space-y-1.5">
               <label className="text-sm font-medium">{t('Email')}</label>
               <Input

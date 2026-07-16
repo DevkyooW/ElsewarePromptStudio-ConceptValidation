@@ -33,6 +33,7 @@ class UserAccount:
     group: str = ""
     managed_user_ids: list[str] = field(default_factory=list)
     managed_groups: list[str] = field(default_factory=list)
+    registration_token_quota: int = 0
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     last_login_at: datetime | None = None
@@ -50,6 +51,7 @@ class UserAccount:
             "group": self.group,
             "managed_user_ids": self.managed_user_ids,
             "managed_groups": self.managed_groups,
+            "registration_token_quota": self.registration_token_quota,
             "created_at": self.created_at.isoformat(),
             "updated_at": self.updated_at.isoformat(),
             "last_login_at": self.last_login_at.isoformat()
@@ -75,6 +77,7 @@ class UserAccount:
             group=data.get("group", ""),
             managed_user_ids=list(data.get("managed_user_ids", [])),
             managed_groups=list(data.get("managed_groups", [])),
+            registration_token_quota=max(0, int(data.get("registration_token_quota", 0))),
             created_at=datetime.fromisoformat(data["created_at"])
             if data.get("created_at")
             else datetime.now(timezone.utc),

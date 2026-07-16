@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from ..core.auth import CurrentUser, require_admin
 from ..models.user import UserRole
-from ..schemas.auth import UserCreateRequest, UserUpdateRequest
+from ..schemas.auth import TokenIssueRequest, UserCreateRequest, UserUpdateRequest
 from ..services.user_service import user_service
 
 router = APIRouter(prefix="/api/users", tags=["users"])
@@ -83,6 +83,7 @@ async def update_user(user_id: str, request: UserUpdateRequest, current: Current
             group=request.group if manager.is_system_admin else None,
             managed_user_ids=request.managed_user_ids if manager.is_system_admin else None,
             managed_groups=request.managed_groups if manager.is_system_admin else None,
+            registration_token_quota=request.registration_token_quota if manager.is_system_admin else None,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -101,30 +102,40 @@ async def delete_user(user_id: str, current: CurrentUser = Depends(require_admin
     return {"status": "deleted"}
 
 
-@router.get("/password-reset-tokens")
-async def list_password_reset_tokens(current: CurrentUser = Depends(require_admin)):
-    return {"tokens": user_service.list_password_reset_tokens(_manager(current))}
+@router.get("/tokens")
+async def list_tokens(current: CurrentUser = Depends(require_admin)):
+    return {"tokens": user_service.list_tokens(_manager(current))}
 
 
 @router.post("/{user_id}/password-reset-tokens")
-async def issue_password_reset_token(user_id: str, current: CurrentUser = Depends(require_admin)):
+async def issue_password_reset_token(user_id: str, request: TokenIssueRequest, current: CurrentUser = Depends(require_admin)):
     manager = _manager(current)
     target = _target_or_404(user_id)
     _require_target_access(manager, target)
     if target.is_system_admin:
         raise HTTPException(status_code=403, detail="System administrator password cannot be reset this way")
-    result = user_service.issue_password_reset_token(user_id, manager.user_id)
+    result = user_service.issue_password_reset_token(user_id, manager.user_id, request.expires_at)
     if not result:
         raise HTTPException(status_code=400, detail="A reset token can only be issued for an active account")
     return {"status": "issued", "token": result}
 
 
-@router.post("/password-reset-tokens/{token_id}/revoke")
-async def revoke_password_reset_token(token_id: str, current: CurrentUser = Depends(require_admin)):
+@router.post("/registration-tokens")
+async def issue_registration_token(request: TokenIssueRequest, current: CurrentUser = Depends(require_admin)):
     manager = _manager(current)
-    matching = next((token for token in user_service.list_password_reset_tokens(manager) if token.get("token_id") == token_id), None)
+    try:
+        token = user_service.issue_registration_token(manager, request.expires_at)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    return {"status": "issued", "token": token}
+
+
+@router.post("/tokens/{token_id}/revoke")
+async def revoke_token(token_id: str, current: CurrentUser = Depends(require_admin)):
+    manager = _manager(current)
+    matching = next((token for token in user_service.list_tokens(manager) if token.get("token_id") == token_id), None)
     if not matching:
         raise HTTPException(status_code=404, detail="Reset token not found")
-    if not user_service.revoke_password_reset_token(token_id):
+    if not user_service.revoke_token(token_id, manager):
         raise HTTPException(status_code=400, detail="Reset token cannot be revoked")
     return {"status": "revoked"}

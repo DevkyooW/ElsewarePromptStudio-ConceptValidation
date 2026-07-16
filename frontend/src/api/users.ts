@@ -20,7 +20,7 @@ export async function createUser(data: {
 
 export async function updateUser(
   userId: string,
-  data: Partial<Pick<User, 'name' | 'nickname' | 'role' | 'status' | 'group' | 'managed_user_ids' | 'managed_groups'>> & { password?: string },
+  data: Partial<Pick<User, 'name' | 'nickname' | 'role' | 'status' | 'group' | 'managed_user_ids' | 'managed_groups' | 'registration_token_quota'>> & { password?: string },
 ): Promise<User> {
   const response = await api.put(`/api/users/${userId}`, data)
   return response.data.user
@@ -35,20 +35,26 @@ export interface PasswordResetToken {
   used_at: string | null
   revoked_at: string | null
   token?: string
+  token_type: 'password_reset' | 'registration'
 }
 
-export async function issuePasswordResetToken(userId: string): Promise<PasswordResetToken> {
-  const response = await api.post(`/api/users/${userId}/password-reset-tokens`)
+export async function issuePasswordResetToken(userId: string, expiresAt?: string): Promise<PasswordResetToken> {
+  const response = await api.post(`/api/users/${userId}/password-reset-tokens`, { expires_at: expiresAt || null })
   return response.data.token
 }
 
 export async function listPasswordResetTokens(): Promise<PasswordResetToken[]> {
-  const response = await api.get('/api/users/password-reset-tokens')
+  const response = await api.get('/api/users/tokens')
   return response.data.tokens
 }
 
 export async function revokePasswordResetToken(tokenId: string) {
-  await api.post(`/api/users/password-reset-tokens/${tokenId}/revoke`)
+  await api.post(`/api/users/tokens/${tokenId}/revoke`)
+}
+
+export async function issueRegistrationToken(expiresAt?: string): Promise<PasswordResetToken> {
+  const response = await api.post('/api/users/registration-tokens', { expires_at: expiresAt || null })
+  return response.data.token
 }
 
 export async function deleteUser(userId: string) {

@@ -1,5 +1,7 @@
 """Request/response schemas for accounts and sessions."""
 
+from datetime import datetime
+
 from pydantic import BaseModel, Field
 
 from ..models.user import UserRole, UserStatus
@@ -9,6 +11,7 @@ class RegisterRequest(BaseModel):
     email: str = Field(min_length=3, max_length=254)
     password: str = Field(min_length=8, max_length=256)
     name: str = Field(default="", max_length=120)
+    registration_token: str = Field(default="", max_length=32)
 
 
 class LoginRequest(BaseModel):
@@ -55,6 +58,11 @@ class UserUpdateRequest(BaseModel):
     group: str | None = Field(default=None, max_length=120)
     managed_user_ids: list[str] | None = None
     managed_groups: list[str] | None = None
+    registration_token_quota: int | None = Field(default=None, ge=0, le=10000)
+
+
+class TokenIssueRequest(BaseModel):
+    expires_at: datetime | None = None
 
 
 class NicknameUpdateRequest(BaseModel):

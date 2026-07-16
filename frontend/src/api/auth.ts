@@ -12,6 +12,7 @@ export interface User {
   group: string
   managed_user_ids: string[]
   managed_groups: string[]
+  registration_token_quota: number
   created_at: string
   updated_at: string
   last_login_at: string | null
@@ -22,8 +23,8 @@ export async function login(email: string, password: string) {
   return response.data as { access_token: string; user: User }
 }
 
-export async function register(email: string, password: string, name: string) {
-  const response = await api.post('/api/auth/register', { email, password, name })
+export async function register(email: string, password: string, name: string, registrationToken = '') {
+  const response = await api.post('/api/auth/register', { email, password, name, registration_token: registrationToken })
   return response.data as { access_token: string; user: User }
 }
 

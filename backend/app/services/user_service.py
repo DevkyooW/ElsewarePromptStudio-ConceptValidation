@@ -154,6 +154,7 @@ class UserService:
         group: str | None = None,
         managed_user_ids: list[str] | None = None,
         managed_groups: list[str] | None = None,
+        registration_token_quota: int | None = None,
     ) -> Optional[UserAccount]:
         users = self._load_users()
         user = users.get(user_id)
@@ -177,6 +178,8 @@ class UserService:
             user.managed_user_ids = sorted(set(managed_user_ids))
         if managed_groups is not None:
             user.managed_groups = sorted(set(item.strip() for item in managed_groups if item.strip()))
+        if registration_token_quota is not None:
+            user.registration_token_quota = max(0, registration_token_quota)
         user.updated_at = datetime.now(timezone.utc)
         users[user_id] = user
         self._save_users(users)
@@ -201,50 +204,119 @@ class UserService:
             return False
         return target.user_id in manager.managed_user_ids or (target.group and target.group in manager.managed_groups)
 
-    def issue_password_reset_token(self, user_id: str, issued_by: str, expires_hours: int = 24) -> Optional[dict]:
+    def _token_expiry(self, expires_at: datetime | None) -> datetime:
+        expiry = expires_at or (datetime.now(timezone.utc) + timedelta(days=1))
+        if expiry.tzinfo is None:
+            expiry = expiry.replace(tzinfo=timezone.utc)
+        if expiry <= datetime.now(timezone.utc):
+            raise ValueError("token expiry must be in the future")
+        return expiry
+
+    def _new_token(self) -> str:
+        alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+        return "".join(secrets.choice(alphabet) for _ in range(12))
+
+    def issue_password_reset_token(self, user_id: str, issued_by: str, expires_at: datetime | None = None) -> Optional[dict]:
         user = self.get_by_id(user_id)
         if not user or user.status != UserStatus.ACTIVE:
             return None
-        # No ambiguous characters: easy to transcribe, case-insensitive, and
-        # backed by secrets rather than a predictable counter.
-        alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
-        token = "".join(secrets.choice(alphabet) for _ in range(12))
+        token = self._new_token()
         token_id = str(uuid.uuid4())
         resets = self._load_resets()
         resets[token_id] = {
             "token_id": token_id,
             "user_id": user.user_id,
             "issued_by": issued_by,
+            "token_type": "password_reset",
             "token_hash": hashlib.sha256(token.encode()).hexdigest(),
             "created_at": datetime.now(timezone.utc).isoformat(),
-            "expires_at": (datetime.now(timezone.utc) + timedelta(hours=expires_hours)).isoformat(),
+            "expires_at": self._token_expiry(expires_at).isoformat(),
             "used_at": None,
             "revoked_at": None,
         }
         self._save_resets(resets)
         return {**self._public_reset_record(resets[token_id]), "token": token}
 
+    def issue_registration_token(self, issuer: UserAccount, expires_at: datetime | None = None) -> dict:
+        if issuer.role != UserRole.ADMIN:
+            raise ValueError("administrator access required")
+        if not issuer.is_system_admin and issuer.registration_token_quota <= 0:
+            raise ValueError("registration token quota exhausted")
+        token = self._new_token()
+        token_id = str(uuid.uuid4())
+        resets = self._load_resets()
+        resets[token_id] = {
+            "token_id": token_id,
+            "token_type": "registration",
+            "user_id": None,
+            "issued_by": issuer.user_id,
+            "token_hash": hashlib.sha256(token.encode()).hexdigest(),
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "expires_at": self._token_expiry(expires_at).isoformat(),
+            "used_at": None,
+            "revoked_at": None,
+        }
+        self._save_resets(resets)
+        if not issuer.is_system_admin:
+            self.update_user(issuer.user_id, registration_token_quota=issuer.registration_token_quota - 1)
+        return {**self._public_reset_record(resets[token_id]), "token": token}
+
     def _public_reset_record(self, record: dict) -> dict:
         return {key: value for key, value in record.items() if key != "token_hash"}
 
-    def list_password_reset_tokens(self, manager: UserAccount) -> list[dict]:
+    def list_tokens(self, manager: UserAccount) -> list[dict]:
         users = self._load_users()
         records = []
         for record in self._load_resets().values():
+            token_type = record.get("token_type", "password_reset")
             target = users.get(record.get("user_id"))
-            if target and self.can_manage(manager, target):
-                records.append(self._public_reset_record(record))
+            visible = manager.is_system_admin or record.get("issued_by") == manager.user_id
+            if token_type == "password_reset" and target:
+                visible = visible or self.can_manage(manager, target)
+            if visible:
+                public = self._public_reset_record(record)
+                public.setdefault("token_type", token_type)
+                records.append(public)
         return sorted(records, key=lambda item: item.get("created_at", ""), reverse=True)
 
-    def revoke_password_reset_token(self, token_id: str) -> bool:
+    def list_password_reset_tokens(self, manager: UserAccount) -> list[dict]:
+        return self.list_tokens(manager)
+
+    def revoke_token(self, token_id: str, manager: UserAccount) -> bool:
         resets = self._load_resets()
         record = resets.get(token_id)
         if not record or record.get("used_at") or record.get("revoked_at"):
             return False
+        target = self.get_by_id(record.get("user_id", "")) if record.get("user_id") else None
+        if not (manager.is_system_admin or record.get("issued_by") == manager.user_id or (target and self.can_manage(manager, target))):
+            return False
         record["revoked_at"] = datetime.now(timezone.utc).isoformat()
         resets[token_id] = record
         self._save_resets(resets)
+        if record.get("token_type") == "registration":
+            issuer = self.get_by_id(record.get("issued_by", ""))
+            if issuer and not issuer.is_system_admin:
+                self.update_user(issuer.user_id, registration_token_quota=issuer.registration_token_quota + 1)
         return True
+
+    def revoke_password_reset_token(self, token_id: str) -> bool:
+        record = self._load_resets().get(token_id)
+        issuer = self.get_by_id(record.get("issued_by", "")) if record else None
+        return bool(issuer and self.revoke_token(token_id, issuer))
+
+    def consume_registration_token(self, token: str) -> bool:
+        expected_hash = hashlib.sha256(self._normalize_reset_token(token).encode()).hexdigest()
+        resets = self._load_resets()
+        for token_id, record in resets.items():
+            if record.get("token_type") != "registration" or record.get("token_hash") != expected_hash:
+                continue
+            if record.get("used_at") or record.get("revoked_at") or datetime.fromisoformat(record["expires_at"]) < datetime.now(timezone.utc):
+                return False
+            record["used_at"] = datetime.now(timezone.utc).isoformat()
+            resets[token_id] = record
+            self._save_resets(resets)
+            return True
+        return False
 
     def reset_password(self, email: str, token: str, new_password: str) -> bool:
         user = self.get_by_email(email)
@@ -253,7 +325,7 @@ class UserService:
         expected_hash = hashlib.sha256(self._normalize_reset_token(token).encode()).hexdigest()
         resets = self._load_resets()
         for token_id, record in resets.items():
-            if record.get("user_id") != user.user_id or record.get("token_hash") != expected_hash:
+            if record.get("token_type", "password_reset") != "password_reset" or record.get("user_id") != user.user_id or record.get("token_hash") != expected_hash:
                 continue
             if record.get("used_at") or record.get("revoked_at"):
                 return False

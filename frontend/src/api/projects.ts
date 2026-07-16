@@ -126,8 +126,8 @@ export async function importScript(projectId: string, file: File): Promise<Works
   return response.data.workspace
 }
 
-export async function analyzeScript(projectId: string): Promise<Workspace> {
-  const response = await api.post(`/api/projects/${projectId}/script/analyze`)
+export async function analyzeScript(projectId: string, useAi = true): Promise<Workspace> {
+  const response = await api.post(`/api/projects/${projectId}/script/analyze`, { use_ai: useAi })
   return response.data.workspace
 }
 
@@ -219,8 +219,8 @@ export async function downloadAssets(projectId: string, assetIds: string[]): Pro
   saveDownload(response.data, 'assets.zip')
 }
 
-export async function generatePrompt(projectId: string, sceneId: string, shotId?: string): Promise<void> {
-  await api.post(`/api/projects/${projectId}/prompts/generate`, { scene_id: sceneId, shot_id: shotId })
+export async function generatePrompt(projectId: string, sceneId: string, shotId?: string, useAi = true): Promise<void> {
+  await api.post(`/api/projects/${projectId}/prompts/generate`, { scene_id: sceneId, shot_id: shotId, use_ai: useAi })
 }
 
 export interface AgentEngine { id: 'native' | 'opencode' | 'claude-code'; label: string }

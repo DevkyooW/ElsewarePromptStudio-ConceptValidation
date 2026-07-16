@@ -17,6 +17,7 @@ from ..schemas.project import (
     ProjectMemberAddRequest,
     ProjectMemberUpdateRequest,
     ScriptUpdateRequest,
+    ScriptAnalysisRequest,
     KnowledgeCreateRequest,
     PromptGenerateRequest,
     AgentRunRequest,
@@ -225,6 +226,8 @@ async def import_script(project_id: str, file: UploadFile = File(...), current_u
         workspace = workspace_service.import_script(project_id, temp_path, file.filename)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error))
+    except AgentProviderError as error:
+        raise HTTPException(status_code=503, detail=str(error))
     finally:
         temp_path.unlink(missing_ok=True)
     return {"workspace": workspace}
@@ -243,12 +246,17 @@ async def download_script(project_id: str, current_user: CurrentUser = Depends(g
 
 
 @router.post("/{project_id}/script/analyze")
-async def analyze_script(project_id: str, current_user: CurrentUser = Depends(get_current_user)):
+async def analyze_script(project_id: str, request: ScriptAnalysisRequest, current_user: CurrentUser = Depends(get_current_user)):
     _require_capability(project_id, current_user, ProjectCapability.SCRIPT_WRITE)
     try:
-        return {"workspace": workspace_service.analyze_script(project_id)}
+        if request.use_ai:
+            run = await project_agent_service.run_script_analysis(project_id)
+            return {"workspace": workspace_service.apply_ai_analysis(project_id, run["result"]), "model_used": run["model"]}
+        return {"workspace": workspace_service.analyze_script(project_id), "model_used": "local-rules"}
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error))
+    except AgentProviderError as error:
+        raise HTTPException(status_code=503, detail=str(error))
 
 
 @router.post("/{project_id}/knowledge")
@@ -356,6 +364,11 @@ async def generate_prompt(project_id: str, request: PromptGenerateRequest, curre
     _require_capability(project_id, current_user, ProjectCapability.PROMPTS_WRITE)
     try:
         prompt = workspace_service.generate_prompt(project_id, request.scene_id, request.shot_id)
+        if request.use_ai:
+            content, model = await project_agent_service.refine_prompt(project_id, prompt["content"])
+            workspace_service.replace_prompt_content(project_id, prompt["prompt_id"], content, model)
+            prompt["content"] = content
+            prompt["model_used"] = model
         annotation = annotation_service.create_annotation(
             project_id=project_id,
             episode=prompt["episode"],

@@ -178,6 +178,14 @@ class ProjectAgentService:
             "result": result,
         }
 
+    async def refine_prompt(self, project_id: str, prompt: str) -> tuple[str, str]:
+        provider = self._model_connection()
+        if not provider["base_url"] or not provider["model"]:
+            raise AgentProviderError("Configure the system model connection and tier 2 model first")
+        system = "You refine cinematic video prompts. Preserve every line in the explicit Dialogue section verbatim. Do not invent, paraphrase, add, or remove dialogue. The script source is authoritative over knowledge. Return only the final prompt."
+        content = await self._complete(provider, system, prompt, {"model": provider["model"], "temperature": 0.2, "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}, lambda _chunk: None)
+        return content, provider["model"]
+
     async def _run_opencode(self, project_id: str, provider: dict[str, str], system: str, script: str) -> dict[str, Any]:
         """Call a pre-isolated OpenCode Server and inject only system-owned model config."""
         agents = config_manager.load_section("agents")

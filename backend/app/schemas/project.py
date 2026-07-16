@@ -40,6 +40,10 @@ class ScriptUpdateRequest(BaseModel):
     content: str = Field(min_length=1, max_length=200000)
 
 
+class ScriptAnalysisRequest(BaseModel):
+    use_ai: bool = True
+
+
 class KnowledgeCreateRequest(BaseModel):
     title: str = Field(min_length=1, max_length=180)
     content: str = Field(min_length=1, max_length=20000)
@@ -51,6 +55,7 @@ class KnowledgeCreateRequest(BaseModel):
 class PromptGenerateRequest(BaseModel):
     scene_id: str
     shot_id: str | None = None
+    use_ai: bool = True
 
 
 class AgentRunRequest(BaseModel):

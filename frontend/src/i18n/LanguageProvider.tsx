@@ -276,6 +276,7 @@ const zhCN: Record<string, string> = {
   'Scene {number}: {title}': '场景 {number}：{title}',
   'Shot {order} · {camera}': '镜头 {order} · {camera}',
   'Generate prompt': '生成提示词',
+  'Use AI': '使用 AI',
   'New knowledge entry': '新建知识条目',
   Title: '标题',
   'Characters, world setting, visual style, rules...': '角色、世界观、视觉风格、规则...',

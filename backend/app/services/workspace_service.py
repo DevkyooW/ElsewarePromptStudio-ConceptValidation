@@ -211,6 +211,28 @@ class WorkspaceService:
         workspace["scenes"] = self._build_scenes(content)
         return self.save(project_id, workspace)
 
+    def apply_ai_analysis(self, project_id: str, result: dict) -> dict:
+        """Normalize agent JSON into workspace records with stable local IDs."""
+        workspace = self.load(project_id)
+        scenes = []
+        for index, source in enumerate(result.get("scenes", []), start=1):
+            shots = [{"shot_id": str(uuid.uuid4()), "order": order, "description": shot.get("description", ""), "camera": shot.get("camera", "medium shot"), "duration_seconds": shot.get("duration_seconds", 5)} for order, shot in enumerate(source.get("shots", []), start=1)]
+            scenes.append({"scene_id": str(uuid.uuid4()), "episode": source.get("episode", 1), "scene_number": index, "title": source.get("title", f"Scene {index}"), "summary": source.get("summary", ""), "source_text": source.get("source_text", ""), "dialogue_lines": source.get("dialogue_lines", []), "shots": shots})
+        if scenes:
+            workspace["scenes"] = scenes
+        for item in result.get("knowledge", []):
+            workspace["knowledge"].append({"knowledge_id": str(uuid.uuid4()), "title": item.get("title", "AI analysis"), "content": item.get("content", ""), "kind": item.get("kind", "general"), "tags": item.get("tags", []), "asset_ids": []})
+        return self.save(project_id, workspace)
+
+    def replace_prompt_content(self, project_id: str, prompt_id: str, content: str, model: str) -> dict:
+        workspace = self.load(project_id)
+        prompt = next((item for item in workspace["generated_prompts"] if item["prompt_id"] == prompt_id), None)
+        if not prompt:
+            raise ValueError("Prompt not found")
+        prompt["content"] = content.strip()
+        prompt["model_used"] = model
+        return self.save(project_id, workspace)
+
     def add_knowledge(self, project_id: str, title: str, content: str, tags: list[str], kind: str = "general", asset_ids: list[str] | None = None) -> dict:
         workspace = self.load(project_id)
         valid_asset_ids = {asset["asset_id"] for asset in workspace["assets"]}

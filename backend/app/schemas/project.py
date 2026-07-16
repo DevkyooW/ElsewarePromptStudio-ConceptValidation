@@ -31,7 +31,9 @@ class ScriptUpdateRequest(BaseModel):
 class KnowledgeCreateRequest(BaseModel):
     title: str = Field(min_length=1, max_length=180)
     content: str = Field(min_length=1, max_length=20000)
+    kind: str = Field(default="general", pattern="^(general|character|relationship|plot|asset|setting|style)$")
     tags: list[str] = Field(default_factory=list)
+    asset_ids: list[str] = Field(default_factory=list, max_length=100)
 
 
 class PromptGenerateRequest(BaseModel):

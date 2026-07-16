@@ -196,7 +196,7 @@ async def analyze_script(project_id: str, current_user: CurrentUser = Depends(ge
 @router.post("/{project_id}/knowledge")
 async def create_knowledge(project_id: str, request: KnowledgeCreateRequest, current_user: CurrentUser = Depends(get_current_user)):
     _require_capability(project_id, current_user, ProjectCapability.KNOWLEDGE_WRITE)
-    return {"knowledge": workspace_service.add_knowledge(project_id, request.title, request.content, request.tags)}
+    return {"knowledge": workspace_service.add_knowledge(project_id, request.title, request.content, request.tags, request.kind, request.asset_ids)}
 
 
 @router.get("/{project_id}/knowledge/download")

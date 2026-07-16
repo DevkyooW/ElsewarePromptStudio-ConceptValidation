@@ -74,12 +74,22 @@ class ProjectAgentService:
 
         skill_path = self.skills_dir / "script-analysis" / "SKILL.md"
         skill = skill_path.read_text(encoding="utf-8") if skill_path.exists() else ""
+        knowledge_entries, linked_assets = workspace_service.knowledge_context(project_id, script)
+        knowledge_context = "\n\n".join(
+            f"[{item.get('kind', 'general')}] {item['title']}\nTags: {', '.join(item['tags']) or 'none'}\n{item['content']}"
+            for item in knowledge_entries
+        )
+        asset_context = ", ".join(asset["filename"] for asset in linked_assets)
         system = (
             "You are Elseware's script analysis agent. Return JSON only with keys "
             "scenes (array) and knowledge (array). Each scene needs title, summary, "
             "and shots (array of description, camera, duration_seconds). Each knowledge "
-            "item needs title, content, tags. Do not invent production facts not supported "
-            "by the script.\n\n" + skill
+            "item needs title, content, tags. The project script is authoritative. Use the "
+            "knowledge base only to resolve assets, character details, relationships, and "
+            "continuity; if it conflicts with or is uncertain against the script, follow the "
+            "script and do not invent facts.\n\n"
+            f"PROJECT KNOWLEDGE BASE:\n{knowledge_context or 'No knowledge entries.'}\n\n"
+            f"KB-LINKED ASSETS: {asset_context or 'None'}\n\n{skill}"
         )
         payload = {
             "model": provider["model"],

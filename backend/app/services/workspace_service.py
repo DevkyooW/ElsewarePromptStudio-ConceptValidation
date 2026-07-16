@@ -49,6 +49,9 @@ class WorkspaceService:
         default = self._default()
         for key, value in default.items():
             workspace.setdefault(key, value)
+        for item in workspace["knowledge"]:
+            item.setdefault("kind", "general")
+            item.setdefault("asset_ids", [])
         return workspace
 
     def save(self, project_id: str, workspace: dict) -> dict:
@@ -206,18 +209,44 @@ class WorkspaceService:
         workspace["scenes"] = self._build_scenes(content)
         return self.save(project_id, workspace)
 
-    def add_knowledge(self, project_id: str, title: str, content: str, tags: list[str]) -> dict:
+    def add_knowledge(self, project_id: str, title: str, content: str, tags: list[str], kind: str = "general", asset_ids: list[str] | None = None) -> dict:
         workspace = self.load(project_id)
+        valid_asset_ids = {asset["asset_id"] for asset in workspace["assets"]}
         item = {
             "knowledge_id": str(uuid.uuid4()),
             "title": title.strip(),
             "content": content.strip(),
+            "kind": kind,
             "tags": [tag.strip() for tag in tags if tag.strip()],
+            "asset_ids": [asset_id for asset_id in (asset_ids or []) if asset_id in valid_asset_ids],
             "created_at": datetime.now(timezone.utc).isoformat(),
         }
         workspace["knowledge"].append(item)
         self.save(project_id, workspace)
         return item
+
+    @staticmethod
+    def _relevance_score(item: dict, source: str) -> int:
+        source_lower = source.lower()
+        score = 0
+        for term in [item.get("title", ""), *item.get("tags", [])]:
+            term = term.strip().lower()
+            if len(term) >= 2 and term in source_lower:
+                score += 8
+        for term in re.findall(r"[\u4e00-\u9fff]{2,}|[A-Za-z0-9_'-]{3,}", item.get("content", "")):
+            if term.lower() in source_lower:
+                score += 1
+        return score
+
+    def knowledge_context(self, project_id: str, focus: str = "") -> tuple[list[dict], list[dict]]:
+        """Return every knowledge entry in relevance order plus its linked assets."""
+        workspace = self.load(project_id)
+        entries = list(workspace["knowledge"])
+        entries.sort(key=lambda item: (self._relevance_score(item, focus), item.get("created_at", "")), reverse=True)
+        by_id = {asset["asset_id"]: asset for asset in workspace["assets"]}
+        linked_ids = {asset_id for item in entries for asset_id in item.get("asset_ids", [])}
+        linked_assets = [by_id[asset_id] for asset_id in linked_ids if asset_id in by_id]
+        return entries, linked_assets
 
     def add_asset(self, project_id: str, source_path: Path, filename: str, media_type: str) -> dict:
         workspace = self.load(project_id)
@@ -254,19 +283,28 @@ class WorkspaceService:
         if not shot:
             raise ValueError("Shot not found")
 
-        knowledge = "\n".join(
-            f"- {item['title']}: {item['content']}" for item in workspace["knowledge"][:8]
+        script_source = scene.get("source_text") or scene["summary"]
+        knowledge_entries, linked_assets = self.knowledge_context(project_id, f"{scene['title']}\n{script_source}\n{shot['description']}")
+        knowledge = "\n\n".join(
+            f"[{item.get('kind', 'general')}] {item['title']}\nTags: {', '.join(item['tags']) or 'none'}\n{item['content']}"
+            for item in knowledge_entries
         )
-        asset_names = ", ".join(item["filename"] for item in workspace["assets"][:8])
+        asset_map = {asset["asset_id"]: asset for asset in workspace["assets"]}
+        selected_assets = {asset["asset_id"] for asset in linked_assets}
+        for asset in workspace["assets"]:
+            if asset["filename"].lower() in script_source.lower():
+                selected_assets.add(asset["asset_id"])
+        asset_names = ", ".join(asset_map[asset_id]["filename"] for asset_id in selected_assets if asset_id in asset_map)
         prompt = "\n".join(part for part in [
             f"Cinematic shot for {workspace['script'].get('title') or 'the project'}.",
+            f"AUTHORITATIVE SCRIPT SOURCE (takes precedence over all knowledge):\n{script_source}",
             f"Scene: {scene['title']}. {scene['summary']}",
             f"Shot: {shot['description']}",
             "Dialogue (copy exactly; do not add, remove, or rewrite dialogue):\n" + "\n".join(scene.get("dialogue_lines", [])) if scene.get("dialogue_lines") else "",
             f"Camera: {shot.get('camera', 'medium shot')}; target duration: {shot.get('duration_seconds', 5)} seconds.",
-            f"Reference knowledge:\n{knowledge}" if knowledge else "",
-            f"Available reference assets: {asset_names}." if asset_names else "",
-            "Describe subject, action, environment, lighting, composition, camera movement, and cinematic mood with clear visual continuity. Any dialogue must be copied verbatim from the Dialogue section; never invent, paraphrase, or extend dialogue.",
+            f"SUPPLEMENTARY KNOWLEDGE BASE (use for assets, character details, relationships, and story continuity; ignore any conflict with the script source):\n{knowledge}" if knowledge else "",
+            f"KB-MATCHED REFERENCE ASSETS: {asset_names}." if asset_names else "",
+            "Describe subject, action, environment, lighting, composition, camera movement, and cinematic mood with clear visual continuity. The script source is authoritative whenever it conflicts with knowledge. Any dialogue must be copied verbatim from the Dialogue section; never invent, paraphrase, or extend dialogue.",
         ] if part)
         item = {
             "prompt_id": str(uuid.uuid4()),
@@ -303,9 +341,19 @@ class WorkspaceService:
         return self._markdown(script.get("title") or "Script", [("Script", script.get("content") or "")])
 
     def knowledge_markdown(self, project_id: str, ids: set[str] | None = None) -> str:
-        entries = self.load(project_id)["knowledge"]
+        workspace = self.load(project_id)
+        entries = workspace["knowledge"]
         selected = [item for item in entries if ids is None or item["knowledge_id"] in ids]
-        sections = [(item["title"], f"{item['content']}\n\nTags: {', '.join(item['tags'])}") for item in selected]
+        assets = {asset["asset_id"]: asset["filename"] for asset in workspace["assets"]}
+        sections = [
+            (item["title"], "\n".join(part for part in [
+                f"Type: {item.get('kind', 'general')}",
+                item["content"],
+                f"Tags: {', '.join(item['tags']) or 'none'}",
+                f"Linked assets: {', '.join(assets[asset_id] for asset_id in item.get('asset_ids', []) if asset_id in assets)}" if item.get("asset_ids") else "",
+            ] if part))
+            for item in selected
+        ]
         return self._markdown("Knowledge Base", sections or [("Knowledge Base", "No entries.")])
 
     def prompts_markdown(self, project_id: str, ids: set[str] | None = None) -> str:

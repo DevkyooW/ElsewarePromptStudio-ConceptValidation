@@ -58,7 +58,7 @@ export interface Workspace {
     summary: string
     shots: Array<{ shot_id: string; order: number; description: string; camera: string; duration_seconds: number }>
   }>
-  knowledge: Array<{ knowledge_id: string; title: string; content: string; tags: string[] }>
+  knowledge: Array<{ knowledge_id: string; title: string; content: string; kind: string; tags: string[]; asset_ids: string[] }>
   assets: Array<{ asset_id: string; filename: string; media_type: string; size_bytes: number }>
   generated_prompts: Array<{ prompt_id: string; scene_id: string; shot_id: string; content: string; generated_at: string; annotation_id?: string | null }>
   agent_runs: Array<{ run_id: string; skill_id: string; provider_id: string; model: string; status: string; created_at: string }>
@@ -88,8 +88,8 @@ export async function analyzeScript(projectId: string): Promise<Workspace> {
   return response.data.workspace
 }
 
-export async function addKnowledge(projectId: string, title: string, content: string, tags: string[]): Promise<void> {
-  await api.post(`/api/projects/${projectId}/knowledge`, { title, content, tags })
+export async function addKnowledge(projectId: string, title: string, content: string, kind: string, tags: string[], assetIds: string[]): Promise<void> {
+  await api.post(`/api/projects/${projectId}/knowledge`, { title, content, kind, tags, asset_ids: assetIds })
 }
 
 export async function uploadAsset(projectId: string, file: File): Promise<void> {

@@ -10,6 +10,7 @@ from ..models.project import ProjectCapability, ProjectMemberRole
 from ..models.user import UserRole
 from ..schemas.project import (
     ProjectCreateRequest,
+    ProjectUpdateRequest,
     ProjectMemberAddRequest,
     ProjectMemberUpdateRequest,
     ScriptUpdateRequest,
@@ -73,10 +74,46 @@ async def create_project(
             description=request.description,
             owner_id=current_user.user_id,
             config=request.config,
+            start_date=request.start_date,
+            target_end_date=request.target_end_date,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return {"status": "created", "project": project.to_dict()}
+
+
+@router.put("/{project_id}")
+async def update_project(
+    project_id: str,
+    request: ProjectUpdateRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    project = _get_visible_project(project_id, current_user)
+    if not project_service.can_manage_members(project, current_user.user_id, _role(current_user)):
+        raise HTTPException(status_code=403, detail="Only project owners can edit project settings")
+    try:
+        updated = project_service.update_project(
+            project_id,
+            name=request.name,
+            project_type=request.project_type,
+            description=request.description,
+            start_date=request.start_date,
+            target_end_date=request.target_end_date,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    if not updated:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return {"status": "updated", "project": updated.to_dict()}
+
+
+@router.delete("/{project_id}")
+async def delete_project(project_id: str, current_user: CurrentUser = Depends(get_current_user)):
+    project = _get_visible_project(project_id, current_user)
+    if not project_service.can_manage_members(project, current_user.user_id, _role(current_user)):
+        raise HTTPException(status_code=403, detail="Only project owners can delete projects")
+    project_service.delete_project(project_id)
+    return {"status": "deleted"}
 
 
 @router.get("/{project_id}")

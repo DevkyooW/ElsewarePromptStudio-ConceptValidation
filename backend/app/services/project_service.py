@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
+import shutil
 from typing import Optional
 
 from ..core.config import settings
@@ -82,9 +83,13 @@ class ProjectService:
         description: str,
         owner_id: str,
         config: dict | None = None,
+        start_date: date | None = None,
+        target_end_date: date | None = None,
     ) -> Project:
         if not name.strip():
             raise ValueError("project name is required")
+        if start_date and target_end_date and target_end_date < start_date:
+            raise ValueError("target end date cannot be before start date")
         projects = self._load_projects()
         now = datetime.now(timezone.utc)
         project = Project(
@@ -94,6 +99,8 @@ class ProjectService:
             owner_id=owner_id,
             config=config or {},
             created_at=now,
+            start_date=start_date,
+            target_end_date=target_end_date,
             updated_at=now,
         )
         project.members[owner_id] = ProjectMember(
@@ -116,6 +123,43 @@ class ProjectService:
             exist_ok=True,
         )
         return project
+
+    def update_project(
+        self,
+        project_id: str,
+        *,
+        name: str,
+        project_type: str,
+        description: str,
+        start_date: date | None,
+        target_end_date: date | None,
+    ) -> Optional[Project]:
+        if not name.strip():
+            raise ValueError("project name is required")
+        if start_date and target_end_date and target_end_date < start_date:
+            raise ValueError("target end date cannot be before start date")
+        projects = self._load_projects()
+        project = projects.get(project_id)
+        if not project:
+            return None
+        project.name = name.strip()
+        project.project_type = project_type
+        project.description = description.strip()
+        project.start_date = start_date
+        project.target_end_date = target_end_date
+        project.updated_at = datetime.now(timezone.utc)
+        projects[project_id] = project
+        self._save_projects(projects)
+        return project
+
+    def delete_project(self, project_id: str) -> bool:
+        projects = self._load_projects()
+        if project_id not in projects:
+            return False
+        del projects[project_id]
+        self._save_projects(projects)
+        shutil.rmtree(self.projects_dir / project_id, ignore_errors=True)
+        return True
 
     def add_member(
         self,

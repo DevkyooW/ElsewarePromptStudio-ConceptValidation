@@ -1,7 +1,7 @@
 """Project data model for team collaboration."""
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from enum import Enum
 import uuid
 
@@ -83,6 +83,8 @@ class Project:
     members: dict[str, ProjectMember] = field(default_factory=dict)
     config: dict = field(default_factory=dict)
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    start_date: date | None = None
+    target_end_date: date | None = None
     updated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
     def to_dict(self) -> dict:
@@ -95,6 +97,8 @@ class Project:
             "members": {uid: member.to_dict() for uid, member in self.members.items()},
             "config": self.config,
             "created_at": self.created_at.isoformat(),
+            "start_date": self.start_date.isoformat() if self.start_date else None,
+            "target_end_date": self.target_end_date.isoformat() if self.target_end_date else None,
             "updated_at": self.updated_at.isoformat(),
         }
 
@@ -114,6 +118,12 @@ class Project:
             created_at=datetime.fromisoformat(data["created_at"])
             if data.get("created_at")
             else datetime.now(timezone.utc),
+            start_date=date.fromisoformat(data["start_date"])
+            if data.get("start_date")
+            else None,
+            target_end_date=date.fromisoformat(data["target_end_date"])
+            if data.get("target_end_date")
+            else None,
             updated_at=datetime.fromisoformat(data["updated_at"])
             if data.get("updated_at")
             else datetime.now(timezone.utc),

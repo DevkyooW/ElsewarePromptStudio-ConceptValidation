@@ -21,6 +21,8 @@ export interface Project {
   members: Record<string, ProjectMember>
   config: Record<string, unknown>
   created_at: string
+  start_date: string | null
+  target_end_date: string | null
   updated_at: string
 }
 
@@ -33,9 +35,26 @@ export async function createProject(data: {
   name: string
   project_type: string
   description: string
+  start_date?: string
+  target_end_date?: string
 }): Promise<Project> {
   const response = await api.post('/api/projects/', data)
   return response.data.project
+}
+
+export async function updateProject(projectId: string, data: {
+  name: string
+  project_type: string
+  description: string
+  start_date?: string
+  target_end_date?: string
+}): Promise<Project> {
+  const response = await api.put(`/api/projects/${projectId}`, data)
+  return response.data.project
+}
+
+export async function deleteProject(projectId: string): Promise<void> {
+  await api.delete(`/api/projects/${projectId}`)
 }
 
 export async function addProjectMember(
@@ -46,6 +65,15 @@ export async function addProjectMember(
 ): Promise<Project> {
   const response = await api.post(`/api/projects/${projectId}/members`, { email, role, capabilities })
   return response.data.project
+}
+
+export async function updateProjectMember(projectId: string, userId: string, role: 'editor' | 'viewer', capabilities: ProjectCapability[]): Promise<Project> {
+  const response = await api.put(`/api/projects/${projectId}/members/${userId}`, { role, capabilities })
+  return response.data.project
+}
+
+export async function removeProjectMember(projectId: string, userId: string): Promise<void> {
+  await api.delete(`/api/projects/${projectId}/members/${userId}`)
 }
 
 export interface Workspace {

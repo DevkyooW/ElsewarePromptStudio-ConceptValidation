@@ -1,5 +1,7 @@
 """Project API schemas."""
 
+from datetime import date
+
 from pydantic import BaseModel, Field
 
 from ..models.project import ProjectCapability, ProjectMemberRole
@@ -10,6 +12,16 @@ class ProjectCreateRequest(BaseModel):
     project_type: str = Field(default="vertical_drama", max_length=80)
     description: str = Field(default="", max_length=2000)
     config: dict = {}
+    start_date: date | None = None
+    target_end_date: date | None = None
+
+
+class ProjectUpdateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=180)
+    project_type: str = Field(default="vertical_drama", max_length=80)
+    description: str = Field(default="", max_length=2000)
+    start_date: date | None = None
+    target_end_date: date | None = None
 
 
 class ProjectMemberAddRequest(BaseModel):

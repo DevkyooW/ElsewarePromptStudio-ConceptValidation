@@ -12,7 +12,7 @@ class GlobalConfig(BaseModel):
     """Global application settings."""
 
     app_name: str = "Elseware Prompt Studio"
-    version: str = "0.1.3"
+    version: str = "0.1.4"
     debug: bool = False
     log_level: str = Field(default="INFO", pattern="^(DEBUG|INFO|WARNING|ERROR|CRITICAL)$")
     # UI guardrail only. ProjectService deliberately has no matching limit.

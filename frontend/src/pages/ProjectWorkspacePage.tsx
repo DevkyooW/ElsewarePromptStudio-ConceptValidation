@@ -1,6 +1,6 @@
 import { ChangeEvent, FormEvent, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { ArrowLeft, Bot, BookOpen, Download, FileText, FolderOpen, ImagePlus, Link2, Sparkles, Trash2, Upload, WandSparkles } from 'lucide-react'
+import { ArrowLeft, Bot, BookOpen, Download, FileText, FolderOpen, ImagePlus, Link2, Monitor, Sparkles, Terminal, Trash2, Upload, WandSparkles, X } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
 import { Input } from '@/components/ui/Input'
@@ -18,6 +18,7 @@ import {
   downloadScript,
   generatePrompt,
   getWorkspace,
+  getAgentRun,
   getAssetCatalog,
   importScript,
   listAgentEngines,
@@ -29,6 +30,7 @@ import {
   type Workspace,
   type ProjectCapability,
   type AgentEngine,
+  type AgentRun,
   type AssetCatalog,
 } from '@/api/projects'
 import { useAppStore } from '@/stores/appStore'
@@ -67,6 +69,8 @@ export function ProjectWorkspacePage() {
   const [scopeEpisodes, setScopeEpisodes] = useState<number[]>([])
   const [scopeScenes, setScopeScenes] = useState<string[]>([])
   const [editingAssociation, setEditingAssociation] = useState<{ assetId: string; associationId: string } | null>(null)
+  const [activeAgentRun, setActiveAgentRun] = useState<AgentRun | null>(null)
+  const [outputOpen, setOutputOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -90,6 +94,24 @@ export function ProjectWorkspacePage() {
   }
 
   useEffect(() => { load() }, [projectId])
+
+  useEffect(() => {
+    if (!projectId || !activeAgentRun || activeAgentRun.status !== 'running') return
+    const timer = window.setInterval(async () => {
+      try {
+        const run = await getAgentRun(projectId, activeAgentRun.run_id)
+        setActiveAgentRun(run)
+        if (run.status !== 'running') {
+          window.clearInterval(timer)
+          await load()
+        }
+      } catch (err: any) {
+        setError(err.response?.data?.detail || t('Unable to load AI output'))
+        window.clearInterval(timer)
+      }
+    }, 700)
+    return () => window.clearInterval(timer)
+  }, [projectId, activeAgentRun?.run_id, activeAgentRun?.status])
 
   async function saveCurrentScript() {
     if (!projectId || !script.trim()) return
@@ -193,7 +215,7 @@ export function ProjectWorkspacePage() {
   async function runAgentAnalysis() {
     if (!projectId) return
     setBusy(true); setError(null)
-    try { await runScriptAnalysisAgent(projectId, agentEngine); await load() }
+    try { setActiveAgentRun(await runScriptAnalysisAgent(projectId, agentEngine)); setOutputOpen(true) }
     catch (err: any) { setError(err.response?.data?.detail || t('Unable to run script analysis agent')) }
     finally { setBusy(false) }
   }
@@ -207,7 +229,7 @@ export function ProjectWorkspacePage() {
       <div className="flex flex-wrap items-center gap-3">
         <Link to="/projects"><Button variant="ghost" size="icon" aria-label={t('Back to projects')}><ArrowLeft /></Button></Link>
         <div className="min-w-0 flex-1"><h1 className="text-2xl font-bold">{t('Project workspace')}</h1><p className="text-sm text-muted-foreground">{t('Build source material, generate prompts, then assess the generated baseline.')}</p></div>
-        <div className="flex gap-2"><Button variant="outline" onClick={() => projectId && runDownload(() => downloadProject(projectId))} disabled={busy}><Download />{t('Download project')}</Button><Link to="/annotations"><Button variant="outline"><FileText />{t('Open annotations')}</Button></Link></div>
+        <div className="flex gap-2"><Button variant="outline" onClick={() => projectId && runDownload(() => downloadProject(projectId))} disabled={busy}><Download />{t('Download project')}</Button>{activeAgentRun && <Button variant="outline" onClick={() => setOutputOpen(true)}><Terminal />{t('View AI output')}</Button>}<Link to="/annotations"><Button variant="outline"><FileText />{t('Open annotations')}</Button></Link></div>
       </div>
 
       {error && <div className="rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">{error}</div>}
@@ -237,6 +259,13 @@ export function ProjectWorkspacePage() {
       </div>}
 
       {tab === 'prompts' && <div className="space-y-4"><Button variant="outline" onClick={() => projectId && runDownload(() => downloadPrompts(projectId))} disabled={busy}><Download />{t('Download prompts')}</Button>{workspace.generated_prompts.length === 0 ? <Card><CardContent className="py-16 text-center text-sm text-muted-foreground">{t('Generate a prompt from a shot. It will automatically become the immutable baseline for an annotation.')}</CardContent></Card> : workspace.generated_prompts.slice().reverse().map((prompt) => <Card key={prompt.prompt_id}><CardHeader><CardTitle>{t('Generated prompt')}</CardTitle><p className="text-xs text-muted-foreground">{new Date(prompt.generated_at).toLocaleString()} {prompt.annotation_id ? `· ${t('Linked to annotation')}` : ''}</p></CardHeader><CardContent><pre className="whitespace-pre-wrap font-sans text-sm leading-6">{prompt.content}</pre></CardContent></Card>)}</div>}
+      {outputOpen && activeAgentRun && <AgentOutputDialog run={activeAgentRun} onClose={() => setOutputOpen(false)} />}
     </div>
   )
+}
+
+function AgentOutputDialog({ run, onClose }: { run: AgentRun; onClose: () => void }) {
+  const { t } = useLanguage()
+  const output = run.output?.map((item) => item.content).join('') || t('Waiting for AI output...')
+  return <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true"><div className="flex h-[min(80vh,680px)] w-full max-w-4xl flex-col border bg-background shadow-xl"><div className="flex items-center justify-between border-b px-4 py-3"><div className="flex items-center gap-2"><Monitor className="h-4 w-4" /><div><p className="font-semibold">{t('AI run output')}</p><p className="text-xs text-muted-foreground">{run.model} · {t(run.status)}</p></div></div><Button variant="ghost" size="icon" onClick={onClose} aria-label={t('Close')}><X /></Button></div><pre className="flex-1 overflow-auto bg-zinc-950 p-4 font-mono text-xs leading-5 text-zinc-100 whitespace-pre-wrap">{output}</pre>{run.error && <div className="border-t border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">{run.error}</div>}</div></div>
 }

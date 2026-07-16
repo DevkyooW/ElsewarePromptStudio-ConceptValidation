@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 import logging
 import re
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import httpx
 
@@ -61,7 +62,60 @@ class ProjectAgentService:
                 engines.append({"id": engine_id, "label": label})
         return engines
 
-    async def run_script_analysis(self, project_id: str, engine: str = "native") -> dict[str, Any]:
+    def start_run(self, project_id: str, engine: str) -> dict[str, Any]:
+        provider = self._model_connection()
+        run = {
+            "run_id": f"agent_{uuid.uuid4().hex}",
+            "skill_id": "script-analysis",
+            "provider_id": provider["id"],
+            "engine": engine,
+            "model": provider["model"],
+            "status": "running",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "output": [{"at": datetime.now(timezone.utc).isoformat(), "content": "[system] Waiting for Agent engine..."}],
+        }
+        workspace = workspace_service.load(project_id)
+        workspace.setdefault("agent_runs", []).append(run)
+        workspace_service.save(project_id, workspace)
+        return run
+
+    def get_run(self, project_id: str, run_id: str) -> dict[str, Any] | None:
+        workspace = workspace_service.load(project_id)
+        return next((run for run in workspace.get("agent_runs", []) if run.get("run_id") == run_id), None)
+
+    def append_output(self, project_id: str, run_id: str, content: str) -> None:
+        if not content:
+            return
+        workspace = workspace_service.load(project_id)
+        run = next((item for item in workspace.get("agent_runs", []) if item.get("run_id") == run_id), None)
+        if not run:
+            return
+        output = run.setdefault("output", [])
+        output.append({"at": datetime.now(timezone.utc).isoformat(), "content": content})
+        # Keep stored terminal output useful without allowing an unbounded file.
+        if len(output) > 2000:
+            del output[:-2000]
+        workspace_service.save(project_id, workspace)
+
+    def finish_run(self, project_id: str, run_id: str, *, result: dict[str, Any] | None = None, error: str | None = None) -> None:
+        workspace = workspace_service.load(project_id)
+        run = next((item for item in workspace.get("agent_runs", []) if item.get("run_id") == run_id), None)
+        if not run:
+            return
+        run["status"] = "failed" if error else "completed"
+        run["finished_at"] = datetime.now(timezone.utc).isoformat()
+        if result is not None:
+            run["result"] = result
+        if error:
+            run["error"] = error
+            run.setdefault("output", []).append({"at": datetime.now(timezone.utc).isoformat(), "content": f"[error] {error}"})
+        else:
+            run.setdefault("output", []).append({"at": datetime.now(timezone.utc).isoformat(), "content": "[system] Run completed."})
+        workspace_service.save(project_id, workspace)
+
+    async def run_script_analysis(self, project_id: str, engine: str = "native", on_output: Callable[[str], None] | None = None) -> dict[str, Any]:
+        emit = on_output or (lambda _content: None)
+        emit("[system] Loading script, knowledge base, and linked assets...")
         workspace = workspace_service.load(project_id)
         script = workspace["script"].get("content", "").strip()
         if not script:
@@ -71,6 +125,8 @@ class ProjectAgentService:
             raise AgentProviderError("Configure the system model connection and tier 2 model first")
         if engine not in {item["id"] for item in self.available_engines()}:
             raise AgentProviderError(f"{engine} engine is disabled in Agent Engines settings")
+
+        emit(f"[system] Connected to {provider['id']} using model {provider['model']}.")
 
         skill_path = self.skills_dir / "script-analysis" / "SKILL.md"
         skill = skill_path.read_text(encoding="utf-8") if skill_path.exists() else ""
@@ -101,30 +157,26 @@ class ProjectAgentService:
         }
         try:
             if engine == "opencode":
+                emit("[system] OpenCode session started.")
                 result = await self._run_opencode(project_id, provider, system, script)
             elif engine == "claude-code":
                 raise AgentProviderError(
                     "Claude Code engine requires its isolated runner integration before it can execute project Skills"
                 )
             else:
-                content = await self._complete(provider, system, script, payload)
+                emit("[system] Sending model request. Streaming output follows.")
+                content = await self._complete(provider, system, script, payload, emit)
                 result = self._parse_json(content)
         except (httpx.HTTPError, KeyError, ValueError) as error:
             raise AgentProviderError(f"Script Analysis provider request failed: {error}") from error
 
-        run = {
-            "run_id": f"agent_{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}",
+        return {
             "skill_id": "script-analysis",
             "provider_id": provider["id"],
             "engine": engine,
             "model": provider["model"],
-            "status": "completed",
-            "created_at": datetime.now(timezone.utc).isoformat(),
             "result": result,
         }
-        workspace.setdefault("agent_runs", []).append(run)
-        workspace_service.save(project_id, workspace)
-        return run
 
     async def _run_opencode(self, project_id: str, provider: dict[str, str], system: str, script: str) -> dict[str, Any]:
         """Call a pre-isolated OpenCode Server and inject only system-owned model config."""
@@ -177,7 +229,7 @@ class ProjectAgentService:
             raise AgentProviderError("OpenCode did not return validated structured output")
         return structured
 
-    async def _complete(self, provider: dict[str, str], system: str, script: str, openai_payload: dict[str, Any]) -> str:
+    async def _complete(self, provider: dict[str, str], system: str, script: str, openai_payload: dict[str, Any], on_chunk: Callable[[str], None]) -> str:
         headers = {"Content-Type": "application/json"}
         if provider["protocol"] == "anthropic":
             if provider["api_key"]:
@@ -196,14 +248,31 @@ class ProjectAgentService:
                 response = await client.post(url, json=payload, headers=headers)
             if response.status_code >= 400:
                 raise AgentProviderError(f"{provider['id']} returned HTTP {response.status_code}")
-            return "".join(block.get("text", "") for block in response.json().get("content", []) if block.get("type") == "text")
+            content = "".join(block.get("text", "") for block in response.json().get("content", []) if block.get("type") == "text")
+            on_chunk(content)
+            return content
         if provider["api_key"]:
             headers["Authorization"] = f"Bearer {provider['api_key']}"
+        payload = {**openai_payload, "stream": True}
+        chunks: list[str] = []
         async with httpx.AsyncClient(timeout=90) as client:
-            response = await client.post(f"{provider['base_url']}/chat/completions", json=openai_payload, headers=headers)
-        if response.status_code >= 400:
-            raise AgentProviderError(f"{provider['id']} returned HTTP {response.status_code}")
-        return response.json()["choices"][0]["message"]["content"]
+            async with client.stream("POST", f"{provider['base_url']}/chat/completions", json=payload, headers=headers) as response:
+                if response.status_code >= 400:
+                    raise AgentProviderError(f"{provider['id']} returned HTTP {response.status_code}")
+                async for line in response.aiter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    data = line[5:].strip()
+                    if data == "[DONE]":
+                        break
+                    try:
+                        delta = json.loads(data)["choices"][0].get("delta", {}).get("content", "")
+                    except (json.JSONDecodeError, KeyError, IndexError):
+                        continue
+                    if delta:
+                        chunks.append(delta)
+                        on_chunk(delta)
+        return "".join(chunks)
 
     @staticmethod
     def _parse_json(content: str) -> dict[str, Any]:

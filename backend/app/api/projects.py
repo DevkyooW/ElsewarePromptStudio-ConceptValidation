@@ -1,5 +1,8 @@
 """Project management endpoints."""
 
+import asyncio
+import httpx
+
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 from pathlib import Path
@@ -407,10 +410,27 @@ async def list_agent_engines(project_id: str, current_user: CurrentUser = Depend
 async def run_script_analysis_agent(project_id: str, request: AgentRunRequest, current_user: CurrentUser = Depends(get_current_user)):
     _require_capability(project_id, current_user, ProjectCapability.AGENT_RUN)
     _require_capability(project_id, current_user, ProjectCapability.SCRIPT_READ)
-    try:
-        run = await project_agent_service.run_script_analysis(project_id, engine=request.engine)
-        return {"run": run}
-    except ValueError as error:
-        raise HTTPException(status_code=400, detail=str(error))
-    except AgentProviderError as error:
-        raise HTTPException(status_code=503, detail=str(error))
+    run = project_agent_service.start_run(project_id, request.engine)
+
+    async def execute() -> None:
+        try:
+            result = await project_agent_service.run_script_analysis(
+                project_id,
+                engine=request.engine,
+                on_output=lambda content: project_agent_service.append_output(project_id, run["run_id"], content),
+            )
+            project_agent_service.finish_run(project_id, run["run_id"], result=result["result"])
+        except (ValueError, AgentProviderError, httpx.HTTPError) as error:
+            project_agent_service.finish_run(project_id, run["run_id"], error=str(error))
+
+    asyncio.create_task(execute())
+    return {"run": run}
+
+
+@router.get("/{project_id}/agents/runs/{run_id}")
+async def get_agent_run(project_id: str, run_id: str, current_user: CurrentUser = Depends(get_current_user)):
+    _require_capability(project_id, current_user, ProjectCapability.AGENT_RUN)
+    run = project_agent_service.get_run(project_id, run_id)
+    if not run:
+        raise HTTPException(status_code=404, detail="Agent run not found")
+    return {"run": run}

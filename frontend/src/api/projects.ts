@@ -91,7 +91,20 @@ export interface Workspace {
   knowledge: Array<{ knowledge_id: string; title: string; content: string; kind: string; tags: string[]; asset_ids: string[] }>
   assets: Array<{ asset_id: string; filename: string; media_type: string; size_bytes: number; associations: AssetAssociation[] }>
   generated_prompts: Array<{ prompt_id: string; scene_id: string; shot_id: string; content: string; generated_at: string; annotation_id?: string | null }>
-  agent_runs: Array<{ run_id: string; skill_id: string; provider_id: string; model: string; status: string; created_at: string }>
+  agent_runs: AgentRun[]
+}
+
+export interface AgentRun {
+  run_id: string
+  skill_id: string
+  provider_id: string
+  engine: string
+  model: string
+  status: 'running' | 'completed' | 'failed'
+  created_at: string
+  finished_at?: string
+  error?: string
+  output?: Array<{ at: string; content: string }>
 }
 
 export interface WorkspaceResponse { workspace: Workspace; capabilities: ProjectCapability[] }
@@ -217,6 +230,12 @@ export async function listAgentEngines(projectId: string): Promise<AgentEngine[]
   return response.data.engines
 }
 
-export async function runScriptAnalysisAgent(projectId: string, engine = 'native'): Promise<void> {
-  await api.post(`/api/projects/${projectId}/agents/script-analysis`, { engine })
+export async function runScriptAnalysisAgent(projectId: string, engine = 'native'): Promise<AgentRun> {
+  const response = await api.post(`/api/projects/${projectId}/agents/script-analysis`, { engine })
+  return response.data.run
+}
+
+export async function getAgentRun(projectId: string, runId: string): Promise<AgentRun> {
+  const response = await api.get(`/api/projects/${projectId}/agents/runs/${runId}`)
+  return response.data.run
 }

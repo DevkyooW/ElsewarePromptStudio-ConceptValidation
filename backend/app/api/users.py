@@ -23,6 +23,7 @@ async def create_user(
         user = user_service.create_user(
             email=request.email,
             name=request.name,
+            nickname=request.nickname,
             password=request.password,
             role=request.role,
         )

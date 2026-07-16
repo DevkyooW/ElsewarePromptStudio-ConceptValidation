@@ -22,6 +22,8 @@ class UserStatus(str, Enum):
 class UserAccount:
     user_id: str = field(default_factory=lambda: str(uuid.uuid4()))
     email: str = ""
+    username: str = ""
+    nickname: str = ""
     name: str = ""
     password_hash: str = ""
     role: UserRole = UserRole.MEMBER
@@ -34,7 +36,9 @@ class UserAccount:
         data = {
             "user_id": self.user_id,
             "email": self.email,
-            "name": self.name,
+            "username": self.username,
+            "nickname": self.nickname,
+            "name": self.nickname,
             "role": self.role.value,
             "status": self.status.value,
             "created_at": self.created_at.isoformat(),
@@ -52,7 +56,9 @@ class UserAccount:
         return cls(
             user_id=data.get("user_id") or str(uuid.uuid4()),
             email=data.get("email", "").lower(),
-            name=data.get("name", ""),
+            username=data.get("username") or data.get("email", "").split("@")[0],
+            nickname=data.get("nickname") or data.get("name") or data.get("username") or data.get("email", "").split("@")[0],
+            name=data.get("nickname") or data.get("name") or data.get("username") or data.get("email", "").split("@")[0],
             password_hash=data.get("password_hash", ""),
             role=UserRole(data.get("role", UserRole.MEMBER.value)),
             status=UserStatus(data.get("status", UserStatus.ACTIVE.value)),

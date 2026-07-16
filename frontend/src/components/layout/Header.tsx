@@ -26,7 +26,7 @@ export function Header() {
               Elseware Prompt Studio
             </span>
             <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-              v0.1.1
+              v0.1.2
             </span>
           </div>
         </div>
@@ -52,7 +52,7 @@ export function Header() {
 
         {user && (
           <div className="hidden rounded-full border bg-card/60 px-3 py-1.5 text-xs shadow-sm backdrop-blur md:block">
-            <span className="font-medium">{user.name || user.email}</span>
+            <span className="font-medium">{user.nickname || user.name || user.username || user.email}</span>
             <span className="ml-2 text-muted-foreground">{t(user.role)}</span>
           </div>
         )}

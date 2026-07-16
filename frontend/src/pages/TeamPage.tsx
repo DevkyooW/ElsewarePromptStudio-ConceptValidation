@@ -4,13 +4,13 @@ import { Button } from '@/components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
 import { Input } from '@/components/ui/Input'
 import { createUser, listUsers, updateUser } from '@/api/users'
-import type { User } from '@/api/auth'
+import { updateMyNickname, type User } from '@/api/auth'
 import { useAuthStore } from '@/stores/authStore'
 import { useLanguage } from '@/i18n/LanguageProvider'
 
 export function TeamPage() {
   const { t } = useLanguage()
-  const { user } = useAuthStore()
+  const { user, setUser } = useAuthStore()
   const [users, setUsers] = useState<User[]>([])
   const [email, setEmail] = useState('')
   const [name, setName] = useState('')
@@ -49,11 +49,10 @@ export function TeamPage() {
 
   if (user?.role !== 'admin') {
     return (
-      <Card>
-        <CardContent className="py-12 text-center text-sm text-muted-foreground">
-          {t('Team administration is available to administrators.')}
-        </CardContent>
-      </Card>
+      <div className="space-y-6">
+        <ProfileSettings user={user} onUpdated={setUser} />
+        <Card><CardContent className="py-12 text-center text-sm text-muted-foreground">{t('Team administration is available to administrators.')}</CardContent></Card>
+      </div>
     )
   }
 
@@ -65,6 +64,7 @@ export function TeamPage() {
           {t('Manage administrators, members, and read-only viewers.')}
         </p>
       </section>
+      <ProfileSettings user={user} onUpdated={setUser} />
       {error && <div className="rounded-2xl border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">{error}</div>}
       <div className="grid gap-6 lg:grid-cols-[1fr_360px]">
         <Card>
@@ -101,7 +101,7 @@ export function TeamPage() {
           </CardHeader>
           <CardContent>
             <form className="space-y-4" onSubmit={handleCreate}>
-              <Input placeholder={t('Name')} value={name} onChange={(e) => setName(e.target.value)} />
+              <Input placeholder={t('Nickname')} value={name} onChange={(e) => setName(e.target.value)} />
               <Input type="email" placeholder={t('Email')} value={email} onChange={(e) => setEmail(e.target.value)} required />
               <Input type="password" placeholder={t('Temporary password')} value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} />
               <select className="h-10 w-full rounded-xl border bg-background px-3 text-sm" value={role} onChange={(e) => setRole(e.target.value as typeof role)}>
@@ -116,4 +116,17 @@ export function TeamPage() {
       </div>
     </div>
   )
+}
+
+function ProfileSettings({ user, onUpdated }: { user: User | null; onUpdated: (user: User | null) => void }) {
+  const { t } = useLanguage()
+  const [nickname, setNickname] = useState(user?.nickname || user?.name || '')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  if (!user) return null
+  async function save(event: FormEvent) {
+    event.preventDefault(); setSaving(true); setError(null)
+    try { onUpdated(await updateMyNickname(nickname)) } catch (err: any) { setError(err.response?.data?.detail || t('Failed to update nickname')) } finally { setSaving(false) }
+  }
+  return <Card><CardHeader><CardTitle>{t('Profile')}</CardTitle></CardHeader><CardContent><form className="flex flex-col gap-3 sm:flex-row sm:items-end" onSubmit={save}><div className="min-w-0 flex-1"><label className="mb-1.5 block text-sm font-medium">{t('Nickname')}</label><Input value={nickname} onChange={(event) => setNickname(event.target.value)} placeholder={user.username} /></div><div className="min-w-0 flex-1"><label className="mb-1.5 block text-sm font-medium">{t('Username')}</label><Input value={user.username} disabled /></div><Button disabled={saving}>{saving ? t('Saving…') : t('Save nickname')}</Button></form>{error && <p className="mt-2 text-sm text-destructive">{error}</p>}</CardContent></Card>
 }

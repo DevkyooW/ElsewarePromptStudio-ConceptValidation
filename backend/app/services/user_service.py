@@ -70,6 +70,7 @@ class UserService:
         email: str,
         name: str,
         password: str,
+        nickname: str = "",
         role: UserRole = UserRole.MEMBER,
         status: UserStatus = UserStatus.ACTIVE,
     ) -> UserAccount:
@@ -82,13 +83,23 @@ class UserService:
         if any(user.email == normalized for user in users.values()):
             raise ValueError("email already exists")
 
+        base_username = normalized.split("@", 1)[0] or "user"
+        username = base_username
+        suffix = 2
+        existing_usernames = {user.username for user in users.values()}
+        while username in existing_usernames:
+            username = f"{base_username}{suffix}"
+            suffix += 1
+
         if not users:
             role = UserRole.ADMIN
 
         now = datetime.now(timezone.utc)
         user = UserAccount(
             email=normalized,
-            name=name.strip() or normalized.split("@")[0],
+            username=username,
+            nickname=nickname.strip() or name.strip() or username,
+            name=nickname.strip() or name.strip() or username,
             password_hash=hash_password(password),
             role=role,
             status=status,
@@ -121,6 +132,7 @@ class UserService:
         user_id: str,
         *,
         name: str | None = None,
+        nickname: str | None = None,
         role: UserRole | None = None,
         status: UserStatus | None = None,
         password: str | None = None,
@@ -129,8 +141,10 @@ class UserService:
         user = users.get(user_id)
         if not user:
             return None
-        if name is not None:
-            user.name = name.strip() or user.name
+        next_nickname = nickname if nickname is not None else name
+        if next_nickname is not None:
+            user.nickname = next_nickname.strip() or user.username
+            user.name = user.nickname
         if role is not None:
             user.role = role
         if status is not None:

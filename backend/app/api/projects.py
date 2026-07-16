@@ -22,6 +22,7 @@ from ..schemas.project import (
     ScopeDownloadRequest,
 )
 from ..services.project_service import project_service
+from ..services.user_service import user_service
 from ..services.workspace_service import workspace_service
 from ..services.annotation_service import annotation_service
 from ..services.project_agent_service import AgentProviderError, project_agent_service
@@ -31,6 +32,20 @@ router = APIRouter(prefix="/api/projects", tags=["projects"])
 
 def _role(user: CurrentUser) -> UserRole:
     return UserRole(user.role.value)
+
+
+def _serialize_project(project):
+    data = project.to_dict()
+    data["member_profiles"] = {
+        user_id: {
+            "username": account.username,
+            "nickname": account.nickname,
+            "email": account.email,
+        }
+        for user_id in project.members
+        if (account := user_service.get_by_id(user_id))
+    }
+    return data
 
 
 def _get_visible_project(project_id: str, user: CurrentUser):
@@ -59,7 +74,7 @@ def _require_capability(project_id: str, user: CurrentUser, capability: ProjectC
 @router.get("/")
 async def list_projects(current_user: CurrentUser = Depends(get_current_user)):
     projects = project_service.list_for_user(current_user.user_id, _role(current_user))
-    return {"projects": [project.to_dict() for project in projects]}
+    return {"projects": [_serialize_project(project) for project in projects]}
 
 
 @router.post("/")
@@ -79,7 +94,7 @@ async def create_project(
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    return {"status": "created", "project": project.to_dict()}
+    return {"status": "created", "project": _serialize_project(project)}
 
 
 @router.put("/{project_id}")
@@ -104,7 +119,7 @@ async def update_project(
         raise HTTPException(status_code=400, detail=str(e))
     if not updated:
         raise HTTPException(status_code=404, detail="Project not found")
-    return {"status": "updated", "project": updated.to_dict()}
+    return {"status": "updated", "project": _serialize_project(updated)}
 
 
 @router.delete("/{project_id}")
@@ -122,7 +137,7 @@ async def get_project(
     current_user: CurrentUser = Depends(get_current_user),
 ):
     project = _get_visible_project(project_id, current_user)
-    return {"project": project.to_dict()}
+    return {"project": _serialize_project(project)}
 
 
 @router.post("/{project_id}/members")
@@ -142,7 +157,7 @@ async def add_member(
     )
     if not updated:
         raise HTTPException(status_code=404, detail="Target user not found")
-    return {"status": "member_added", "project": updated.to_dict()}
+    return {"status": "member_added", "project": _serialize_project(updated)}
 
 
 @router.put("/{project_id}/members/{user_id}")
@@ -158,7 +173,7 @@ async def update_member(
     updated = project_service.update_member(project_id, user_id=user_id, role=request.role, capabilities=request.capabilities)
     if not updated:
         raise HTTPException(status_code=404, detail="Member not found")
-    return {"status": "member_updated", "project": updated.to_dict()}
+    return {"status": "member_updated", "project": _serialize_project(updated)}
 
 
 @router.delete("/{project_id}/members/{user_id}")
@@ -176,7 +191,7 @@ async def remove_member(
         raise HTTPException(status_code=400, detail=str(e))
     if not updated:
         raise HTTPException(status_code=404, detail="Member not found")
-    return {"status": "member_removed", "project": updated.to_dict()}
+    return {"status": "member_removed", "project": _serialize_project(updated)}
 
 
 @router.get("/{project_id}/workspace")

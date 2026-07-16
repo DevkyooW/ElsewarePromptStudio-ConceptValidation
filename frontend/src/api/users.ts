@@ -9,6 +9,7 @@ export async function listUsers(): Promise<User[]> {
 export async function createUser(data: {
   email: string
   name: string
+  nickname?: string
   password: string
   role: 'admin' | 'member' | 'viewer'
 }): Promise<User> {
@@ -18,7 +19,7 @@ export async function createUser(data: {
 
 export async function updateUser(
   userId: string,
-  data: Partial<Pick<User, 'name' | 'role' | 'status'>> & { password?: string },
+  data: Partial<Pick<User, 'name' | 'nickname' | 'role' | 'status'>> & { password?: string },
 ): Promise<User> {
   const response = await api.put(`/api/users/${userId}`, data)
   return response.data.user

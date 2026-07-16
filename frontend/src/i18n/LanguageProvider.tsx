@@ -301,6 +301,20 @@ const zhCN: Record<string, string> = {
   'App Name': '应用名称', 'Log Level': '日志级别', 'Temporary Directory': '临时目录', Uploads: '上传设置', 'Maximum Size (MB)': '最大大小（MB）', 'Allowed Image Types': '允许的图片类型', 'Allowed Video Types': '允许的视频类型', 'Allowed Document Types': '允许的文档类型', Backup: '备份', 'Maximum Backups': '最大备份数量', 'Backup Directory': '备份目录', 'Pool Size': '连接池大小', 'Maximum Overflow': '最大溢出连接数', 'Pool Timeout': '连接池超时', 'Pool Recycle': '连接池回收时间', 'Log SQL': '记录 SQL',
   'Secret Key': '密钥', 'Access Token Expiry (Minutes)': '访问令牌有效期（分钟）', 'Refresh Token Expiry (Days)': '刷新令牌有效期（天）', 'Allowed Origins': '允许的来源', 'Allow Credentials': '允许携带凭据', 'Allowed Methods': '允许的方法', 'Allowed Headers': '允许的请求头', 'Exposed Headers': '暴露的响应头', 'Rate Limiting': '限流', 'Default Limit': '默认限制', 'Authentication Limit': '认证限制', 'AI Limit': 'AI 限制', 'API Burst': 'API 突发额度', 'Authentication Burst': '认证突发额度', 'AI Burst': 'AI 突发额度', SSL: 'SSL', 'Certificate File': '证书文件', 'Key File': '私钥文件', 'Security Headers': '安全响应头', 'HSTS Max Age': 'HSTS 最大有效期', 'Content Security Policy': '内容安全策略', 'Trusted Hosts': '受信任主机', 'Maximum Connections': '最大连接数', 'Socket Timeout': '套接字超时', 'Decode Responses': '解析响应内容',
   Batch: '批次', Dialogue: '台词', Camera: '镜头', Output: '输出', Validation: '校验', Extraction: '提取', Chapters: '章节', 'Episode Scope': '分集范围', Comparison: '对比', Scoring: '评分', Interface: '界面', 'Auto Trigger': '自动触发', 'Auto Score': '自动评分', 'Initial Criteria': '初始标准', 'Include Original': '包含原始内容', 'Include Modified': '包含修改内容', 'Include Comparison': '包含对比结果', 'Include Statistics': '包含统计数据', 'Auto Save': '自动保存', 'Default View': '默认视图', 'Auto Extract Characters': '自动提取角色', 'Auto Extract Relationships': '自动提取关系', 'Auto Extract Scenes': '自动提取场景', 'Auto Extract Worldview': '自动提取世界观', 'Auto Extract Props': '自动提取道具', 'Auto Extract Abilities': '自动提取能力',
+  'Manage production workspaces, schedules, and collaborators.': '管理制作工作区、排期和协作者。',
+  'Edit project': '编辑项目', 'Delete project': '删除项目',
+  'Delete project {name}? This permanently deletes its workspace files.': '删除项目“{name}”？这将永久删除其工作区文件。',
+  'Failed to delete project': '删除项目失败', 'Failed to save project': '保存项目失败',
+  'Start date': '开始日期', 'Target end date': '预计结束日期',
+  'Created on {date}': '创建日期：{date}', '{days} days remaining': '距结束还有 {days} 天', '{days} days overdue': '已逾期 {days} 天', 'No target end date': '未设置预计结束日期', 'Open project': '打开项目',
+  Collaborators: '协作者', 'Add collaborator': '添加协作者', 'Remove collaborator': '移除协作者', 'Remove this collaborator?': '移除此协作者？', 'Unknown collaborator': '未知协作者',
+  'Failed to update collaborator': '更新协作者失败', 'Failed to remove collaborator': '移除协作者失败', 'Save permissions': '保存权限', Owner: '所有者',
+  Profile: '个人资料', Username: '用户名', Nickname: '昵称', 'Save nickname': '保存昵称', 'Failed to update nickname': '更新昵称失败',
+  'Create the first administrator account.': '创建首个管理员账户。',
+  Download: '下载',
+  'Initial setup — let': '初始设置，开始配置',
+  'Open annotations': '打开标注',
+  You: '你',
 }
 
 interface LanguageContextValue {

@@ -40,11 +40,17 @@ class UserCreateRequest(BaseModel):
     email: str = Field(min_length=3, max_length=254)
     password: str = Field(min_length=8, max_length=256)
     name: str = Field(default="", max_length=120)
+    nickname: str = Field(default="", max_length=120)
     role: UserRole = UserRole.MEMBER
 
 
 class UserUpdateRequest(BaseModel):
     name: str | None = Field(default=None, max_length=120)
+    nickname: str | None = Field(default=None, max_length=120)
     role: UserRole | None = None
     status: UserStatus | None = None
     password: str | None = Field(default=None, min_length=8, max_length=256)
+
+
+class NicknameUpdateRequest(BaseModel):
+    nickname: str = Field(default="", max_length=120)

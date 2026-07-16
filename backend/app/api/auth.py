@@ -15,6 +15,7 @@ from ..schemas.auth import (
     LoginRequest,
     RegisterRequest,
     ResetPasswordRequest,
+    NicknameUpdateRequest,
 )
 from ..services.user_service import user_service
 
@@ -61,6 +62,17 @@ async def login(request: LoginRequest):
 @router.get("/me")
 async def me(current_user: CurrentUser = Depends(get_current_user)):
     user = user_service.get_by_id(current_user.user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    return {"user": user.to_dict()}
+
+
+@router.patch("/me")
+async def update_my_profile(
+    request: NicknameUpdateRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    user = user_service.update_user(current_user.user_id, nickname=request.nickname)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     return {"user": user.to_dict()}

@@ -3,6 +3,8 @@ import { api } from './client'
 export interface User {
   user_id: string
   email: string
+  username: string
+  nickname: string
   name: string
   role: 'admin' | 'member' | 'viewer'
   status: 'active' | 'invited' | 'disabled'
@@ -23,6 +25,11 @@ export async function register(email: string, password: string, name: string) {
 
 export async function getMe() {
   const response = await api.get('/api/auth/me')
+  return response.data.user as User
+}
+
+export async function updateMyNickname(nickname: string) {
+  const response = await api.patch('/api/auth/me', { nickname })
   return response.data.user as User
 }
 

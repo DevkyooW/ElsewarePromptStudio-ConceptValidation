@@ -36,6 +36,7 @@ def _role(user: CurrentUser) -> UserRole:
 
 def _serialize_project(project):
     data = project.to_dict()
+    data["storage_bytes"] = project_service.storage_bytes(project.project_id)
     data["member_profiles"] = {
         user_id: {
             "username": account.username,

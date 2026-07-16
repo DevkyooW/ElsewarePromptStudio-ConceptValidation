@@ -51,6 +51,21 @@ class ProjectService:
     def get_project(self, project_id: str) -> Optional[Project]:
         return self._load_projects().get(project_id)
 
+    def storage_bytes(self, project_id: str) -> int:
+        """Return the real on-disk footprint of a project's isolated workspace."""
+        project_dir = self.projects_dir / project_id
+        if not project_dir.exists():
+            return 0
+        total = 0
+        for path in project_dir.rglob("*"):
+            if path.is_file():
+                try:
+                    total += path.stat().st_size
+                except OSError:
+                    # A concurrently replaced upload should not break the overview.
+                    continue
+        return total
+
     def can_view(self, project: Project, user_id: str, user_role: UserRole) -> bool:
         return user_role == UserRole.ADMIN or user_id in project.members
 

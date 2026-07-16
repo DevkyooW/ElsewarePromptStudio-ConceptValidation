@@ -25,6 +25,7 @@ export interface Project {
   start_date: string | null
   target_end_date: string | null
   updated_at: string
+  storage_bytes: number
 }
 
 export async function listProjects(): Promise<Project[]> {

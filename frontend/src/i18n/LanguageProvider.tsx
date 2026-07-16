@@ -150,6 +150,7 @@ const zhCN: Record<string, string> = {
   '{count} / {limit} projects': '{count} / {limit} 个项目',
   'Frontend project limit reached': '已达到前端项目数量上限',
   'Frontend Maximum Projects': '前端最大项目数量',
+  'Storage used': '已用存储空间',
   'Create project': '创建项目',
   'Project name': '项目名称',
   Description: '描述',

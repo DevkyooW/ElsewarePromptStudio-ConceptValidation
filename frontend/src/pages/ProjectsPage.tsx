@@ -11,7 +11,7 @@ import {
 } from '@/api/projects'
 import { useAppStore } from '@/stores/appStore'
 import { useAuthStore } from '@/stores/authStore'
-import { CalendarDays, FolderKanban, Pencil, Plus, Trash2, UserPlus, Users, X } from 'lucide-react'
+import { CalendarDays, FolderKanban, HardDrive, Pencil, Plus, Trash2, UserPlus, Users, X } from 'lucide-react'
 import { useLanguage } from '@/i18n/LanguageProvider'
 import { getSection } from '@/api/config'
 
@@ -114,6 +114,7 @@ export function ProjectsPage() {
                   </div>
                   <div className="mt-4 flex flex-wrap items-center gap-2 border-t pt-3 text-xs text-muted-foreground">
                     <span className="inline-flex items-center gap-1"><Users className="h-3.5 w-3.5" />{Object.keys(project.members || {}).length} {t('members')}</span>
+                    <span className="inline-flex items-center gap-1"><HardDrive className="h-3.5 w-3.5" />{t('Storage used')}: {formatBytes(project.storage_bytes)}</span>
                     <Schedule project={project} />
                     {canManage && <Button variant="outline" size="sm" className="ml-auto" onClick={() => setMemberProject(project)}><UserPlus />{t('Add collaborator')}</Button>}
                   </div>
@@ -148,6 +149,14 @@ function Schedule({ project }: { project: Project }) {
   const days = end ? Math.ceil((end.getTime() - new Date().setHours(0, 0, 0, 0)) / 86_400_000) : null
   const remainingDays = days ?? 0
   return <span className="inline-flex items-center gap-1"><CalendarDays className="h-3.5 w-3.5" />{project.target_end_date ? (remainingDays >= 0 ? t('{days} days remaining', { days: remainingDays }) : t('{days} days overdue', { days: Math.abs(remainingDays) })) : t('No target end date')}</span>
+}
+
+function formatBytes(bytes: number | undefined) {
+  const value = Math.max(0, bytes || 0)
+  if (value < 1024) return `${value} B`
+  const units = ['KB', 'MB', 'GB', 'TB']
+  const exponent = Math.min(Math.floor(Math.log(value) / Math.log(1024)), units.length)
+  return `${(value / 1024 ** exponent).toFixed(value / 1024 ** exponent >= 10 ? 0 : 1)} ${units[exponent - 1]}`
 }
 
 function ProjectModal({ title, submitLabel, initial, onClose, onSubmit }: { title: string; submitLabel: string; initial?: Project; onClose: () => void; onSubmit: (draft: ProjectDraft) => Promise<void> }) {

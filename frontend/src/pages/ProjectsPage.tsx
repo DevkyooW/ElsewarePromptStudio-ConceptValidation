@@ -166,7 +166,7 @@ function ProjectModal({ title, submitLabel, initial, onClose, onSubmit }: { titl
   const [saving, setSaving] = useState(false)
   async function submit(event: FormEvent) {
     event.preventDefault(); setSaving(true); setError(null)
-    try { await onSubmit(draft) } catch (err: any) { setError(err.response?.data?.detail || t('Failed to save project')) } finally { setSaving(false) }
+    try { await onSubmit(draft) } catch (err: any) { setError(projectErrorMessage(err, t('Failed to save project'))) } finally { setSaving(false) }
   }
   return <Modal title={title} onClose={onClose}><form className="space-y-4" onSubmit={submit}>
     {error && <p className="text-sm text-destructive">{error}</p>}
@@ -175,8 +175,15 @@ function ProjectModal({ title, submitLabel, initial, onClose, onSubmit }: { titl
     <Field label={t('Description')}><Textarea value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} /></Field>
     <div className="grid gap-4 sm:grid-cols-2"><Field label={t('Start date')}><Input type="date" value={draft.start_date} onChange={(e) => setDraft({ ...draft, start_date: e.target.value })} /></Field><Field label={t('Target end date')}><Input type="date" value={draft.target_end_date} onChange={(e) => setDraft({ ...draft, target_end_date: e.target.value })} /></Field></div>
     {initial && <p className="text-xs text-muted-foreground">{t('Created on {date}', { date: new Date(initial.created_at).toLocaleDateString() })}</p>}
-    <div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={onClose}>{t('Cancel')}</Button><Button disabled={saving}>{saving ? t('Saving…') : submitLabel}</Button></div>
+    <div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={onClose} disabled={saving}>{t('Cancel')}</Button><Button type="submit" disabled={saving}>{saving ? t('Saving…') : submitLabel}</Button></div>
   </form></Modal>
+}
+
+function projectErrorMessage(error: any, fallback: string) {
+  const detail = error?.response?.data?.detail
+  if (typeof detail === 'string') return detail
+  if (Array.isArray(detail)) return detail.map((item) => item?.msg).filter(Boolean).join('; ') || fallback
+  return error?.message || fallback
 }
 
 function CollaboratorModal({ project, onClose, onChanged }: { project: Project; onClose: () => void; onChanged: () => Promise<void> }) {

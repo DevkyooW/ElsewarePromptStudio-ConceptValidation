@@ -40,7 +40,7 @@ export async function createProject(data: {
   start_date?: string
   target_end_date?: string
 }): Promise<Project> {
-  const response = await api.post('/api/projects/', data)
+  const response = await api.post('/api/projects/', projectPayload(data))
   return response.data.project
 }
 
@@ -51,8 +51,24 @@ export async function updateProject(projectId: string, data: {
   start_date?: string
   target_end_date?: string
 }): Promise<Project> {
-  const response = await api.put(`/api/projects/${projectId}`, data)
+  const response = await api.put(`/api/projects/${projectId}`, projectPayload(data))
   return response.data.project
+}
+
+function projectPayload(data: {
+  name: string
+  project_type: string
+  description: string
+  start_date?: string
+  target_end_date?: string
+}) {
+  return {
+    ...data,
+    // Native date inputs return an empty string when unset, but the API expects
+    // an ISO date or null. Omitting the field preserves the optional API value.
+    start_date: data.start_date || undefined,
+    target_end_date: data.target_end_date || undefined,
+  }
 }
 
 export async function deleteProject(projectId: string): Promise<void> {

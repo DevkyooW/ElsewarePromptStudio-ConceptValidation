@@ -2,7 +2,7 @@
 
 from datetime import date
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from ..models.project import ProjectCapability, ProjectMemberRole
 
@@ -15,6 +15,11 @@ class ProjectCreateRequest(BaseModel):
     start_date: date | None = None
     target_end_date: date | None = None
 
+    @field_validator("start_date", "target_end_date", mode="before")
+    @classmethod
+    def blank_dates_are_unset(cls, value):
+        return None if value == "" else value
+
 
 class ProjectUpdateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=180)
@@ -22,6 +27,11 @@ class ProjectUpdateRequest(BaseModel):
     description: str = Field(default="", max_length=2000)
     start_date: date | None = None
     target_end_date: date | None = None
+
+    @field_validator("start_date", "target_end_date", mode="before")
+    @classmethod
+    def blank_dates_are_unset(cls, value):
+        return None if value == "" else value
 
 
 class ProjectMemberAddRequest(BaseModel):

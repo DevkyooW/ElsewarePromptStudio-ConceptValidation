@@ -47,3 +47,17 @@ class AgentRunRequest(BaseModel):
 
 class AssetDownloadRequest(BaseModel):
     asset_ids: list[str] = Field(min_length=1, max_length=100)
+
+
+class AssetAssociationRequest(BaseModel):
+    episode_start: int | None = Field(default=None, ge=1)
+    episode_end: int | None = Field(default=None, ge=1)
+    scene_id: str | None = None
+    knowledge_id: str | None = None
+    entity_type: str = Field(default="asset", pattern="^(character|scene|prop|voice_reference|asset)$")
+    entity_title: str = Field(default="", max_length=180)
+
+
+class ScopeDownloadRequest(BaseModel):
+    episode_numbers: list[int] = Field(default_factory=list, max_length=100)
+    scene_ids: list[str] = Field(default_factory=list, max_length=500)

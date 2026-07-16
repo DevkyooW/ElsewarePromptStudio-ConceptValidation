@@ -17,6 +17,8 @@ from ..schemas.project import (
     PromptGenerateRequest,
     AgentRunRequest,
     AssetDownloadRequest,
+    AssetAssociationRequest,
+    ScopeDownloadRequest,
 )
 from ..services.project_service import project_service
 from ..services.workspace_service import workspace_service
@@ -226,6 +228,40 @@ async def upload_asset(project_id: str, file: UploadFile = File(...), current_us
     return {"asset": asset}
 
 
+@router.get("/{project_id}/assets/catalog")
+async def get_asset_catalog(project_id: str, current_user: CurrentUser = Depends(get_current_user)):
+    _require_capability(project_id, current_user, ProjectCapability.ASSETS_READ)
+    return workspace_service.asset_catalog(project_id)
+
+
+@router.post("/{project_id}/assets/{asset_id}/associations")
+async def add_asset_association(project_id: str, asset_id: str, request: AssetAssociationRequest, current_user: CurrentUser = Depends(get_current_user)):
+    _require_capability(project_id, current_user, ProjectCapability.ASSETS_WRITE)
+    try:
+        return {"association": workspace_service.add_asset_association(project_id, asset_id, request.model_dump())}
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+
+
+@router.delete("/{project_id}/assets/{asset_id}/associations/{association_id}")
+async def remove_asset_association(project_id: str, asset_id: str, association_id: str, current_user: CurrentUser = Depends(get_current_user)):
+    _require_capability(project_id, current_user, ProjectCapability.ASSETS_WRITE)
+    try:
+        workspace_service.remove_asset_association(project_id, asset_id, association_id)
+    except ValueError as error:
+        raise HTTPException(status_code=404, detail=str(error))
+    return {"status": "removed"}
+
+
+@router.put("/{project_id}/assets/{asset_id}/associations/{association_id}")
+async def update_asset_association(project_id: str, asset_id: str, association_id: str, request: AssetAssociationRequest, current_user: CurrentUser = Depends(get_current_user)):
+    _require_capability(project_id, current_user, ProjectCapability.ASSETS_WRITE)
+    try:
+        return {"association": workspace_service.update_asset_association(project_id, asset_id, association_id, request.model_dump())}
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+
+
 @router.get("/{project_id}/assets/{asset_id}/download")
 async def download_asset(project_id: str, asset_id: str, current_user: CurrentUser = Depends(get_current_user)):
     _require_capability(project_id, current_user, ProjectCapability.ASSETS_READ)
@@ -241,6 +277,22 @@ async def download_assets(project_id: str, request: AssetDownloadRequest, curren
     _require_capability(project_id, current_user, ProjectCapability.ASSETS_READ)
     archive = workspace_service.create_assets_archive(project_id, set(request.asset_ids))
     return FileResponse(archive, media_type="application/zip", filename="assets.zip")
+
+
+@router.post("/{project_id}/download/scope")
+async def download_project_scope(project_id: str, request: ScopeDownloadRequest, current_user: CurrentUser = Depends(get_current_user)):
+    project = _get_visible_project(project_id, current_user)
+    capabilities = project_service.capabilities_for(project, current_user.user_id, _role(current_user))
+    required = {ProjectCapability.SCRIPT_READ, ProjectCapability.KNOWLEDGE_READ, ProjectCapability.ASSETS_READ, ProjectCapability.PROMPTS_READ}
+    if not required.issubset(capabilities):
+        raise HTTPException(status_code=403, detail="Scoped project download requires read permission for scripts, knowledge, assets, and prompts")
+    if not request.episode_numbers and not request.scene_ids:
+        raise HTTPException(status_code=400, detail="Select at least one episode or scene")
+    try:
+        archive = workspace_service.create_scope_archive(project_id, project.name, set(request.episode_numbers), set(request.scene_ids))
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    return FileResponse(archive, media_type="application/zip", filename="selected-project-materials.zip")
 
 
 @router.post("/{project_id}/prompts/generate")

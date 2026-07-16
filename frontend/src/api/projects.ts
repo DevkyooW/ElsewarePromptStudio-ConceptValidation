@@ -59,7 +59,7 @@ export interface Workspace {
     shots: Array<{ shot_id: string; order: number; description: string; camera: string; duration_seconds: number }>
   }>
   knowledge: Array<{ knowledge_id: string; title: string; content: string; kind: string; tags: string[]; asset_ids: string[] }>
-  assets: Array<{ asset_id: string; filename: string; media_type: string; size_bytes: number }>
+  assets: Array<{ asset_id: string; filename: string; media_type: string; size_bytes: number; associations: AssetAssociation[] }>
   generated_prompts: Array<{ prompt_id: string; scene_id: string; shot_id: string; content: string; generated_at: string; annotation_id?: string | null }>
   agent_runs: Array<{ run_id: string; skill_id: string; provider_id: string; model: string; status: string; created_at: string }>
 }
@@ -92,10 +92,44 @@ export async function addKnowledge(projectId: string, title: string, content: st
   await api.post(`/api/projects/${projectId}/knowledge`, { title, content, kind, tags, asset_ids: assetIds })
 }
 
-export async function uploadAsset(projectId: string, file: File): Promise<void> {
+export interface AssetAssociation {
+  association_id: string
+  episode_start: number | null
+  episode_end: number | null
+  scene_id: string | null
+  knowledge_id: string | null
+  entity_type: 'character' | 'scene' | 'prop' | 'voice_reference' | 'asset'
+  entity_title: string
+}
+
+export interface AssetCatalog {
+  episodes: number[]
+  scenes: Array<{ scene_id: string; episode: number; scene_number: number; title: string }>
+  knowledge: Array<{ knowledge_id: string; kind: string; title: string }>
+}
+
+export async function uploadAsset(projectId: string, file: File): Promise<Workspace['assets'][number]> {
   const body = new FormData()
   body.append('file', file)
-  await api.post(`/api/projects/${projectId}/assets`, body)
+  const response = await api.post(`/api/projects/${projectId}/assets`, body)
+  return response.data.asset
+}
+
+export async function getAssetCatalog(projectId: string): Promise<AssetCatalog> {
+  const response = await api.get(`/api/projects/${projectId}/assets/catalog`)
+  return response.data
+}
+
+export async function addAssetAssociation(projectId: string, assetId: string, association: Omit<AssetAssociation, 'association_id'>): Promise<void> {
+  await api.post(`/api/projects/${projectId}/assets/${assetId}/associations`, association)
+}
+
+export async function removeAssetAssociation(projectId: string, assetId: string, associationId: string): Promise<void> {
+  await api.delete(`/api/projects/${projectId}/assets/${assetId}/associations/${associationId}`)
+}
+
+export async function updateAssetAssociation(projectId: string, assetId: string, associationId: string, association: Omit<AssetAssociation, 'association_id'>): Promise<void> {
+  await api.put(`/api/projects/${projectId}/assets/${assetId}/associations/${associationId}`, association)
 }
 
 function saveDownload(data: Blob, filename: string) {
@@ -110,6 +144,11 @@ function saveDownload(data: Blob, filename: string) {
 export async function downloadProject(projectId: string): Promise<void> {
   const response = await api.get(`/api/projects/${projectId}/download`, { responseType: 'blob' })
   saveDownload(response.data, 'project.zip')
+}
+
+export async function downloadProjectScope(projectId: string, episodeNumbers: number[], sceneIds: string[]): Promise<void> {
+  const response = await api.post(`/api/projects/${projectId}/download/scope`, { episode_numbers: episodeNumbers, scene_ids: sceneIds }, { responseType: 'blob' })
+  saveDownload(response.data, 'selected-project-materials.zip')
 }
 
 export async function downloadScript(projectId: string): Promise<void> {

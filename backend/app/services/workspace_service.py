@@ -52,6 +52,8 @@ class WorkspaceService:
         for item in workspace["knowledge"]:
             item.setdefault("kind", "general")
             item.setdefault("asset_ids", [])
+        for asset in workspace["assets"]:
+            asset.setdefault("associations", [])
         return workspace
 
     def save(self, project_id: str, workspace: dict) -> dict:
@@ -260,11 +262,110 @@ class WorkspaceService:
             "filename": filename,
             "media_type": media_type,
             "size_bytes": target.stat().st_size,
+            "associations": [],
             "created_at": datetime.now(timezone.utc).isoformat(),
         }
         workspace["assets"].append(item)
         self.save(project_id, workspace)
         return item
+
+    def add_asset_association(self, project_id: str, asset_id: str, association: dict) -> dict:
+        workspace = self.load(project_id)
+        asset = next((item for item in workspace["assets"] if item["asset_id"] == asset_id), None)
+        if not asset:
+            raise ValueError("Asset not found")
+        start = association.get("episode_start")
+        end = association.get("episode_end")
+        if start and end and end < start:
+            raise ValueError("Episode end must not be before episode start")
+        if association.get("scene_id") and not any(scene["scene_id"] == association["scene_id"] for scene in workspace["scenes"]):
+            raise ValueError("Scene not found")
+        if association.get("knowledge_id") and not any(item["knowledge_id"] == association["knowledge_id"] for item in workspace["knowledge"]):
+            raise ValueError("Knowledge entry not found")
+        record = {
+            "association_id": str(uuid.uuid4()),
+            "episode_start": start,
+            "episode_end": end,
+            "scene_id": association.get("scene_id"),
+            "knowledge_id": association.get("knowledge_id"),
+            "entity_type": association.get("entity_type", "asset"),
+            "entity_title": association.get("entity_title", "").strip(),
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        asset.setdefault("associations", []).append(record)
+        self.save(project_id, workspace)
+        return record
+
+    def remove_asset_association(self, project_id: str, asset_id: str, association_id: str) -> None:
+        workspace = self.load(project_id)
+        asset = next((item for item in workspace["assets"] if item["asset_id"] == asset_id), None)
+        if not asset:
+            raise ValueError("Asset not found")
+        before = len(asset.get("associations", []))
+        asset["associations"] = [item for item in asset.get("associations", []) if item["association_id"] != association_id]
+        if len(asset["associations"]) == before:
+            raise ValueError("Asset association not found")
+        self.save(project_id, workspace)
+
+    def update_asset_association(self, project_id: str, asset_id: str, association_id: str, association: dict) -> dict:
+        workspace = self.load(project_id)
+        asset = next((item for item in workspace["assets"] if item["asset_id"] == asset_id), None)
+        if not asset:
+            raise ValueError("Asset not found")
+        record = next((item for item in asset.get("associations", []) if item["association_id"] == association_id), None)
+        if not record:
+            raise ValueError("Asset association not found")
+        start, end = association.get("episode_start"), association.get("episode_end")
+        if start and end and end < start:
+            raise ValueError("Episode end must not be before episode start")
+        if association.get("scene_id") and not any(scene["scene_id"] == association["scene_id"] for scene in workspace["scenes"]):
+            raise ValueError("Scene not found")
+        if association.get("knowledge_id") and not any(item["knowledge_id"] == association["knowledge_id"] for item in workspace["knowledge"]):
+            raise ValueError("Knowledge entry not found")
+        record.update({
+            "episode_start": start,
+            "episode_end": end,
+            "scene_id": association.get("scene_id"),
+            "knowledge_id": association.get("knowledge_id"),
+            "entity_type": association.get("entity_type", "asset"),
+            "entity_title": association.get("entity_title", "").strip(),
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        })
+        self.save(project_id, workspace)
+        return record
+
+    def asset_catalog(self, project_id: str) -> dict:
+        workspace = self.load(project_id)
+        episodes = sorted({scene.get("episode", 1) for scene in workspace["scenes"]})
+        return {
+            "episodes": episodes,
+            "scenes": [{"scene_id": scene["scene_id"], "episode": scene.get("episode", 1), "scene_number": scene.get("scene_number", 1), "title": scene.get("title", "")} for scene in workspace["scenes"]],
+            "knowledge": [{"knowledge_id": item["knowledge_id"], "kind": item.get("kind", "general"), "title": item["title"]} for item in workspace["knowledge"]],
+        }
+
+    @staticmethod
+    def _asset_matches_scope(asset: dict, scenes: list[dict], knowledge_ids: set[str]) -> bool:
+        scene_ids = {scene["scene_id"] for scene in scenes}
+        episodes = {scene.get("episode", 1) for scene in scenes}
+        for association in asset.get("associations", []):
+            if association.get("scene_id") in scene_ids or association.get("knowledge_id") in knowledge_ids:
+                return True
+            start, end = association.get("episode_start"), association.get("episode_end")
+            if start is not None and any(start <= episode <= (end or start) for episode in episodes):
+                return True
+        return False
+
+    def scope_resources(self, project_id: str, episode_numbers: set[int], scene_ids: set[str]) -> tuple[list[dict], list[dict], list[dict], list[dict]]:
+        workspace = self.load(project_id)
+        scenes = [scene for scene in workspace["scenes"] if scene["scene_id"] in scene_ids or scene.get("episode", 1) in episode_numbers]
+        if not scenes:
+            raise ValueError("No scenes matched the selected episodes or scenes")
+        focus = "\n".join(f"{scene.get('title', '')}\n{scene.get('source_text', scene.get('summary', ''))}" for scene in scenes)
+        knowledge = [item for item in workspace["knowledge"] if self._relevance_score(item, focus) > 0]
+        knowledge_ids = {item["knowledge_id"] for item in knowledge}
+        assets = [asset for asset in workspace["assets"] if self._asset_matches_scope(asset, scenes, knowledge_ids) or any(asset["asset_id"] in item.get("asset_ids", []) for item in knowledge)]
+        prompts = [prompt for prompt in workspace["generated_prompts"] if prompt.get("scene_id") in {scene["scene_id"] for scene in scenes}]
+        return scenes, knowledge, assets, prompts
 
     def get_asset_path(self, project_id: str, asset_id: str) -> tuple[dict, Path] | None:
         workspace = self.load(project_id)
@@ -411,6 +512,34 @@ class WorkspaceService:
                 if result:
                     asset, path = result
                     package.write(path, f"{self.asset_category(asset['media_type'])}/{Path(asset['filename']).name}")
+        return archive
+
+    def create_scope_archive(self, project_id: str, project_name: str, episode_numbers: set[int], scene_ids: set[str]) -> Path:
+        scenes, knowledge, assets, prompts = self.scope_resources(project_id, episode_numbers, scene_ids)
+        workspace = self.load(project_id)
+        label = "-".join([*(f"ep{number}" for number in sorted(episode_numbers)), *(f"scene-{scene['scene_number']}" for scene in scenes)]) or "selection"
+        exports = self._project_dir(project_id) / "exports"
+        exports.mkdir(parents=True, exist_ok=True)
+        archive = exports / f"{self._safe_name(project_name)}-{self._safe_name(label)}.zip"
+        script_sections = [(f"Episode {scene.get('episode', 1)} / Scene {scene.get('scene_number', 1)}: {scene.get('title', '')}", scene.get("source_text") or scene.get("summary", "")) for scene in scenes]
+        asset_names = {asset["asset_id"]: asset["filename"] for asset in workspace["assets"]}
+        knowledge_sections = [(item["title"], "\n".join(part for part in [
+            f"Type: {item.get('kind', 'general')}", item["content"], f"Tags: {', '.join(item['tags']) or 'none'}",
+            f"Linked assets: {', '.join(asset_names[asset_id] for asset_id in item.get('asset_ids', []) if asset_id in asset_names)}" if item.get("asset_ids") else "",
+        ] if part)) for item in knowledge]
+        prompt_sections = [(f"Episode {item['episode']} / Shot {item['batch_index']}", item["content"]) for item in prompts]
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as package:
+            package.writestr("README.md", self._markdown(project_name, [("Scope", f"Episodes: {', '.join(map(str, sorted(episode_numbers))) or 'selected scenes'}\nScenes: {len(scenes)}")]))
+            package.writestr("scripts/selected-script.md", self._markdown("Selected Script", script_sections))
+            package.writestr("knowledge-base/related-knowledge.md", self._markdown("Related Knowledge", knowledge_sections or [("Related Knowledge", "No matching entries.")]))
+            package.writestr("prompts/related-prompts.md", self._markdown("Related Prompts", prompt_sections or [("Related Prompts", "No generated prompts.")]))
+            for prompt in prompts:
+                package.writestr(f"prompts/prompt-{prompt['prompt_id']}.md", self._markdown("Generated Prompt", [("Prompt", prompt["content"])]))
+            for asset in assets:
+                result = self.get_asset_path(project_id, asset["asset_id"])
+                if result:
+                    _, path = result
+                    package.write(path, f"assets/{self.asset_category(asset['media_type'])}/{Path(asset['filename']).name}")
         return archive
 
     @staticmethod

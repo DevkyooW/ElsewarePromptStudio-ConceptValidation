@@ -1,3 +1,4 @@
 app_name: Elseware Prompt Studio
 debug: false
 log_level: INFO
+frontend_max_projects: 10

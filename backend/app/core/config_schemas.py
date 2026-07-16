@@ -15,6 +15,8 @@ class GlobalConfig(BaseModel):
     version: str = "0.1.3"
     debug: bool = False
     log_level: str = Field(default="INFO", pattern="^(DEBUG|INFO|WARNING|ERROR|CRITICAL)$")
+    # UI guardrail only. ProjectService deliberately has no matching limit.
+    frontend_max_projects: int = Field(default=10, ge=1, le=1000)
 
 
 class DatabaseConfig(BaseModel):

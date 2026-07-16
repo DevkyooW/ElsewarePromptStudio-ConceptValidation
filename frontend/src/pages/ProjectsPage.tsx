@@ -13,6 +13,7 @@ import { useAppStore } from '@/stores/appStore'
 import { useAuthStore } from '@/stores/authStore'
 import { CalendarDays, FolderKanban, Pencil, Plus, Trash2, UserPlus, Users, X } from 'lucide-react'
 import { useLanguage } from '@/i18n/LanguageProvider'
+import { getSection } from '@/api/config'
 
 const CAPABILITIES: Array<[ProjectCapability, string]> = [
   ['script:write', 'Script'], ['knowledge:write', 'Knowledge'], ['assets:write', 'Assets'],
@@ -28,6 +29,7 @@ type ProjectDraft = {
 }
 
 const emptyDraft = (): ProjectDraft => ({ name: '', project_type: 'vertical_drama', description: '', start_date: '', target_end_date: '' })
+const DEFAULT_FRONTEND_PROJECT_LIMIT = 10
 
 export function ProjectsPage() {
   const navigate = useNavigate()
@@ -39,14 +41,25 @@ export function ProjectsPage() {
   const [editing, setEditing] = useState<Project | null>(null)
   const [memberProject, setMemberProject] = useState<Project | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [projectLimit, setProjectLimit] = useState(DEFAULT_FRONTEND_PROJECT_LIMIT)
 
   async function load() {
-    const items = await listProjects()
-    setProjects(items)
-    if (!currentProject && items[0]) setCurrentProject(items[0].project_id)
+    try {
+      const items = await listProjects()
+      setProjects(items)
+      if (!currentProject && items[0]) setCurrentProject(items[0].project_id)
+    } catch (err: any) {
+      setError(err.response?.data?.detail || t('Failed to load projects'))
+    }
   }
 
-  useEffect(() => { load() }, [])
+  useEffect(() => {
+    load()
+    getSection('global').then((global) => {
+      const limit = Number(global.frontend_max_projects)
+      if (Number.isFinite(limit) && limit >= 1) setProjectLimit(limit)
+    }).catch(() => setProjectLimit(DEFAULT_FRONTEND_PROJECT_LIMIT))
+  }, [])
 
   async function remove(project: Project) {
     if (!window.confirm(t('Delete project {name}? This permanently deletes its workspace files.', { name: project.name }))) return
@@ -60,6 +73,7 @@ export function ProjectsPage() {
   }
 
   const active = useMemo(() => projects.find((project) => project.project_id === currentProject), [projects, currentProject])
+  const limitReached = projects.length >= projectLimit
 
   return (
     <div className="space-y-6">
@@ -70,7 +84,8 @@ export function ProjectsPage() {
         </div>
         <div className="flex items-center gap-2">
           {active && <Badge variant="brand">{t('Active: {name}', { name: active.name })}</Badge>}
-          <Button onClick={() => setCreateOpen(true)}><Plus />{t('Create project')}</Button>
+          <span className="text-xs text-muted-foreground">{t('{count} / {limit} projects', { count: projects.length, limit: projectLimit })}</span>
+          <Button onClick={() => setCreateOpen(true)} disabled={limitReached} title={limitReached ? t('Frontend project limit reached') : undefined}><Plus />{t('Create project')}</Button>
         </div>
       </section>
 
@@ -98,7 +113,7 @@ export function ProjectsPage() {
                     </div>}
                   </div>
                   <div className="mt-4 flex flex-wrap items-center gap-2 border-t pt-3 text-xs text-muted-foreground">
-                    <span className="inline-flex items-center gap-1"><Users className="h-3.5 w-3.5" />{Object.keys(project.members).length} {t('members')}</span>
+                    <span className="inline-flex items-center gap-1"><Users className="h-3.5 w-3.5" />{Object.keys(project.members || {}).length} {t('members')}</span>
                     <Schedule project={project} />
                     {canManage && <Button variant="outline" size="sm" className="ml-auto" onClick={() => setMemberProject(project)}><UserPlus />{t('Add collaborator')}</Button>}
                   </div>
@@ -110,10 +125,11 @@ export function ProjectsPage() {
       )}
 
       {createOpen && <ProjectModal title={t('Create project')} submitLabel={t('Create project')} onClose={() => setCreateOpen(false)} onSubmit={async (draft) => {
+        if (projects.length >= projectLimit) throw new Error(t('Frontend project limit reached'))
         const project = await createProject(draft)
         setCurrentProject(project.project_id)
         setCreateOpen(false)
-        await load()
+        setProjects((items) => [...items, project])
         navigate(`/projects/${project.project_id}`)
       }} />}
       {editing && <ProjectModal title={t('Edit project')} submitLabel={t('Save changes')} initial={editing} onClose={() => setEditing(null)} onSubmit={async (draft) => {

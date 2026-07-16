@@ -118,6 +118,8 @@ async def create_admin(request: AdminCreateRequest):
                 name=request.name,
                 role=UserRole.ADMIN,
                 password=request.password,
+                # The first setup account is the protected account root.
+                # Existing installs are migrated by UserService on load.
             )
         else:
             user = user_service.create_user(
@@ -125,6 +127,7 @@ async def create_admin(request: AdminCreateRequest):
                 name=request.name,
                 password=request.password,
                 role=UserRole.ADMIN,
+                is_system_admin=True,
             )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))

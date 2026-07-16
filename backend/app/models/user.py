@@ -28,6 +28,11 @@ class UserAccount:
     password_hash: str = ""
     role: UserRole = UserRole.MEMBER
     status: UserStatus = UserStatus.ACTIVE
+    # The first administrator is the account-root and is never manageable.
+    is_system_admin: bool = False
+    group: str = ""
+    managed_user_ids: list[str] = field(default_factory=list)
+    managed_groups: list[str] = field(default_factory=list)
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     last_login_at: datetime | None = None
@@ -41,6 +46,10 @@ class UserAccount:
             "name": self.nickname,
             "role": self.role.value,
             "status": self.status.value,
+            "is_system_admin": self.is_system_admin,
+            "group": self.group,
+            "managed_user_ids": self.managed_user_ids,
+            "managed_groups": self.managed_groups,
             "created_at": self.created_at.isoformat(),
             "updated_at": self.updated_at.isoformat(),
             "last_login_at": self.last_login_at.isoformat()
@@ -62,6 +71,10 @@ class UserAccount:
             password_hash=data.get("password_hash", ""),
             role=UserRole(data.get("role", UserRole.MEMBER.value)),
             status=UserStatus(data.get("status", UserStatus.ACTIVE.value)),
+            is_system_admin=bool(data.get("is_system_admin", False)),
+            group=data.get("group", ""),
+            managed_user_ids=list(data.get("managed_user_ids", [])),
+            managed_groups=list(data.get("managed_groups", [])),
             created_at=datetime.fromisoformat(data["created_at"])
             if data.get("created_at")
             else datetime.now(timezone.utc),

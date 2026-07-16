@@ -8,6 +8,10 @@ export interface User {
   name: string
   role: 'admin' | 'member' | 'viewer'
   status: 'active' | 'invited' | 'disabled'
+  is_system_admin: boolean
+  group: string
+  managed_user_ids: string[]
+  managed_groups: string[]
   created_at: string
   updated_at: string
   last_login_at: string | null
@@ -38,6 +42,6 @@ export async function forgotPassword(email: string) {
   return response.data as { status: string; reset_token: string | null }
 }
 
-export async function resetPassword(token: string, newPassword: string) {
-  await api.post('/api/auth/password/reset', { token, new_password: newPassword })
+export async function resetPassword(email: string, token: string, newPassword: string) {
+  await api.post('/api/auth/password/reset', { email, token, new_password: newPassword })
 }

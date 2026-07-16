@@ -32,7 +32,8 @@ class ForgotPasswordResponse(BaseModel):
 
 
 class ResetPasswordRequest(BaseModel):
-    token: str
+    email: str = Field(min_length=3, max_length=254)
+    token: str = Field(min_length=10, max_length=32)
     new_password: str = Field(min_length=8, max_length=256)
 
 
@@ -42,6 +43,7 @@ class UserCreateRequest(BaseModel):
     name: str = Field(default="", max_length=120)
     nickname: str = Field(default="", max_length=120)
     role: UserRole = UserRole.MEMBER
+    group: str = Field(default="", max_length=120)
 
 
 class UserUpdateRequest(BaseModel):
@@ -50,6 +52,9 @@ class UserUpdateRequest(BaseModel):
     role: UserRole | None = None
     status: UserStatus | None = None
     password: str | None = Field(default=None, min_length=8, max_length=256)
+    group: str | None = Field(default=None, max_length=120)
+    managed_user_ids: list[str] | None = None
+    managed_groups: list[str] | None = None
 
 
 class NicknameUpdateRequest(BaseModel):

@@ -80,18 +80,12 @@ async def update_my_profile(
 
 @router.post("/password/forgot", response_model=ForgotPasswordResponse)
 async def forgot_password(request: ForgotPasswordRequest):
-    """
-    Create a password reset token.
-
-    In production this token should be emailed by a mail provider. For the
-    local/offline MVP it is returned only when a matching account exists.
-    """
-    token = user_service.create_password_reset(request.email)
-    return ForgotPasswordResponse(status="ok", reset_token=token)
+    """Avoid account enumeration; reset keys are issued by an administrator."""
+    return ForgotPasswordResponse(status="contact_administrator", reset_token=None)
 
 
 @router.post("/password/reset")
 async def reset_password(request: ResetPasswordRequest):
-    if not user_service.reset_password(request.token, request.new_password):
+    if not user_service.reset_password(request.email, request.token, request.new_password):
         raise HTTPException(status_code=400, detail="Invalid or expired reset token")
     return {"status": "password_reset"}

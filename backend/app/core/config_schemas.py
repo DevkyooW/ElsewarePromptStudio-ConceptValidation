@@ -3,7 +3,7 @@ Elseware Prompt Studio - Configuration Schemas
 Pydantic models for validating config file contents.
 """
 
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -99,9 +99,10 @@ class SecurityConfig(BaseModel):
 
 
 class AIRouterConfig(BaseModel):
-    """9router settings."""
+    """Default system model connection; 9router uses OpenAI compatibility."""
 
     enabled: bool = True
+    protocol: Literal["openai", "anthropic"] = "openai"
     endpoint: str = "http://localhost:20128/v1"
     api_key: str = ""
 
@@ -163,6 +164,7 @@ class AgentProviderConfig(BaseModel):
     """An OpenAI-compatible model endpoint available to project agents."""
 
     id: str = Field(min_length=1, max_length=80)
+    protocol: Literal["openai", "anthropic"] = "openai"
     base_url: str = ""
     model: str = ""
     api_key_env: str = ""
@@ -173,6 +175,8 @@ class AgentRuntimeConfig(BaseModel):
     enabled: bool = True
     default_provider: str = "router"
     max_tokens: int = Field(default=4096, ge=256, le=32768)
+    engines: list[str] = Field(default_factory=lambda: ["native"])
+    opencode_server_url_template: str = ""
     providers: list[AgentProviderConfig] = Field(default_factory=list)
 
 

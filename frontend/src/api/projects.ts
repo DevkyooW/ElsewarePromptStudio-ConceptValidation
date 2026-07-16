@@ -95,6 +95,6 @@ export async function generatePrompt(projectId: string, sceneId: string, shotId?
   await api.post(`/api/projects/${projectId}/prompts/generate`, { scene_id: sceneId, shot_id: shotId })
 }
 
-export async function runScriptAnalysisAgent(projectId: string, providerId?: string): Promise<void> {
-  await api.post(`/api/projects/${projectId}/agents/script-analysis`, { provider_id: providerId || null })
+export async function runScriptAnalysisAgent(projectId: string, providerId?: string, engine = 'native'): Promise<void> {
+  await api.post(`/api/projects/${projectId}/agents/script-analysis`, { provider_id: providerId || null, engine })
 }

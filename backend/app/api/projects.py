@@ -226,7 +226,7 @@ async def run_script_analysis_agent(project_id: str, request: AgentRunRequest, c
     _require_capability(project_id, current_user, ProjectCapability.AGENT_RUN)
     _require_capability(project_id, current_user, ProjectCapability.SCRIPT_READ)
     try:
-        run = await project_agent_service.run_script_analysis(project_id, request.provider_id)
+        run = await project_agent_service.run_script_analysis(project_id, request.provider_id, request.engine)
         return {"run": run}
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error))

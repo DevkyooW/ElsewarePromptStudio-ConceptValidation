@@ -39,6 +39,7 @@ export function ProjectWorkspacePage() {
   const [knowledgeTitle, setKnowledgeTitle] = useState('')
   const [knowledgeContent, setKnowledgeContent] = useState('')
   const [knowledgeTags, setKnowledgeTags] = useState('')
+  const [agentEngine, setAgentEngine] = useState('native')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -110,7 +111,7 @@ export function ProjectWorkspacePage() {
   async function runAgentAnalysis() {
     if (!projectId) return
     setBusy(true); setError(null)
-    try { await runScriptAnalysisAgent(projectId); await load() }
+    try { await runScriptAnalysisAgent(projectId, undefined, agentEngine); await load() }
     catch (err: any) { setError(err.response?.data?.detail || 'Unable to run script analysis agent') }
     finally { setBusy(false) }
   }
@@ -136,7 +137,7 @@ export function ProjectWorkspacePage() {
       {tab === 'script' && <Card><CardHeader><CardTitle>Script source</CardTitle></CardHeader><CardContent className="space-y-4">
         <Input placeholder="Script title" value={title} onChange={(e) => setTitle(e.target.value)} disabled={!can('script:write')} />
         <Textarea className="min-h-[360px]" placeholder="Paste or write the script. Separate scenes with blank lines." value={script} onChange={(e) => setScript(e.target.value)} disabled={!can('script:write')} />
-        <div className="flex flex-wrap gap-3">{can('script:write') && <Button onClick={saveCurrentScript} disabled={busy || !script.trim()}>Save script</Button>}{can('script:write') && <Button variant="outline" onClick={runBreakdown} disabled={busy || !script.trim()}><WandSparkles />Analyze and break down</Button>}{can('agent:run') && <Button variant="secondary" onClick={runAgentAnalysis} disabled={busy || !script.trim()}><Bot />AI script analysis</Button>}</div>
+        <div className="flex flex-wrap gap-3">{can('script:write') && <Button onClick={saveCurrentScript} disabled={busy || !script.trim()}>Save script</Button>}{can('script:write') && <Button variant="outline" onClick={runBreakdown} disabled={busy || !script.trim()}><WandSparkles />Analyze and break down</Button>}{can('agent:run') && <><select className="h-9 rounded-full border bg-background px-3 text-sm" value={agentEngine} onChange={(event) => setAgentEngine(event.target.value)}><option value="native">System agent</option><option value="opencode">OpenCode</option></select><Button variant="secondary" onClick={runAgentAnalysis} disabled={busy || !script.trim()}><Bot />AI script analysis</Button></>}</div>
       </CardContent></Card>}
 
       {tab === 'breakdown' && <div className="space-y-4">{workspace.scenes.length === 0 ? <Card><CardContent className="py-16 text-center text-sm text-muted-foreground">Save a script and run analysis to create scene and shot breakdowns.</CardContent></Card> : workspace.scenes.map((scene) => <Card key={scene.scene_id}><CardHeader><CardTitle>Scene {scene.scene_number}: {scene.title}</CardTitle><p className="text-sm text-muted-foreground">{scene.summary}</p></CardHeader><CardContent className="space-y-3">{scene.shots.map((shot) => <div key={shot.shot_id} className="flex flex-col gap-3 border-t pt-3 md:flex-row md:items-center"><div className="min-w-0 flex-1"><p className="font-medium">Shot {shot.order} · {shot.camera}</p><p className="text-sm text-muted-foreground">{shot.description}</p></div>{can('prompts:write') && <Button size="sm" onClick={() => createPrompt(scene.scene_id, shot.shot_id)} disabled={busy}><Sparkles />Generate prompt</Button>}</div>)}</CardContent></Card>)}</div>}

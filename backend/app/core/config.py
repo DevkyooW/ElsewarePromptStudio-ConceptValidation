@@ -76,6 +76,7 @@ class Settings(BaseSettings):
 
     # ==================== AI - 9router ====================
     ROUTER_ENABLED: bool = True
+    ROUTER_PROTOCOL: str = "openai"
     ROUTER_ENDPOINT: str = "http://localhost:20128/v1"
     ROUTER_API_KEY: Optional[str] = None
 
@@ -196,6 +197,7 @@ def load_settings_from_yaml() -> Settings:
             if "router" in a:
                 r = a["router"]
                 overrides["ROUTER_ENABLED"] = r.get("enabled", True)
+                overrides["ROUTER_PROTOCOL"] = r.get("protocol", "openai")
                 overrides["ROUTER_ENDPOINT"] = r.get("endpoint", "http://localhost:20128/v1")
                 overrides["ROUTER_API_KEY"] = r.get("api_key") or None
 

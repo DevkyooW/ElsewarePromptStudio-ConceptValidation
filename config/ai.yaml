@@ -3,6 +3,9 @@
 
 router:
   enabled: true
+  # Default system model connection. 9router is OpenAI-compatible; change to
+  # "anthropic" when pointing this connection to an Anthropic-compatible API.
+  protocol: "openai"
   endpoint: "http://localhost:20128/v1"
   api_key: ""  # Optional: 9router API key
 
@@ -39,6 +42,17 @@ agent_runtime:
   enabled: true
   default_provider: "router"
   max_tokens: 4096
+  # native calls the system model connection directly. OpenCode is optional
+  # and must point to one isolated OpenCode Server per project.
+  engines: ["native"]
+  opencode_server_url_template: ""
+  # Optional connections use the same system-owned credentials. Example:
+  # providers:
+  #   - id: "studio-anthropic"
+  #     protocol: "anthropic"
+  #     base_url: "https://api.anthropic.com"
+  #     model: "claude-sonnet-4-6"
+  #     api_key_env: "STUDIO_ANTHROPIC_API_KEY"
   providers: []
 
 # Claude Agent SDK settings.

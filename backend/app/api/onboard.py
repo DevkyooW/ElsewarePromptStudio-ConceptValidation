@@ -84,7 +84,7 @@ async def run_preflight():
     Run preflight checks.
     Verifies database, Redis, AI API, and storage connectivity.
     """
-    result = onboard_manager.run_preflight()
+    result = await onboard_manager.run_preflight()
     return {
         "database": result.database,
         "redis": result.redis,

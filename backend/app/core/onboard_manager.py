@@ -10,6 +10,7 @@ from typing import Optional
 
 from pydantic import BaseModel
 
+from .config import settings
 from .config_manager import config_manager
 
 logger = logging.getLogger(__name__)
@@ -184,7 +185,7 @@ class OnboardManager:
             "completed_steps": completed_steps,
         }
 
-    def run_preflight(self) -> PreflightResult:
+    async def run_preflight(self) -> PreflightResult:
         """
         Run preflight checks to verify all services are reachable.
         """
@@ -192,43 +193,41 @@ class OnboardManager:
 
         # Check database
         try:
-            import asyncio
-
             from sqlalchemy import text
             from sqlalchemy.ext.asyncio import create_async_engine
 
             db_config = config_manager.load_section("database")
-            db_url = db_config.get("url", "")
+            db_url = settings.DATABASE_URL or db_config.get("url", "")
 
             if db_url:
                 engine = create_async_engine(db_url, pool_pre_ping=True)
-
-                async def check_db():
+                try:
                     async with engine.connect() as conn:
                         await conn.execute(text("SELECT 1"))
+                    result.database = True
+                finally:
                     await engine.dispose()
-
-                asyncio.run(check_db())
-                result.database = True
         except Exception as e:
             result.errors.append(f"Database: {e}")
 
         # Check Redis
         try:
-            import redis
+            import redis.asyncio as redis
 
             redis_config = config_manager.load_section("redis")
-            redis_url = redis_config.get("url", "redis://localhost:6379/0")
-            redis_password = redis_config.get("password", "")
+            redis_url = settings.REDIS_URL or redis_config.get("url", "redis://localhost:6379/0")
+            redis_password = settings.REDIS_PASSWORD or redis_config.get("password", "")
 
             r = redis.from_url(
                 redis_url,
                 password=redis_password or None,
                 socket_timeout=5,
             )
-            r.ping()
-            r.close()
-            result.redis = True
+            try:
+                await r.ping()
+                result.redis = True
+            finally:
+                await r.aclose()
         except Exception as e:
             result.errors.append(f"Redis: {e}")
 
@@ -237,12 +236,13 @@ class OnboardManager:
             ai_config = config_manager.load_section("ai")
             router = ai_config.get("router", {})
 
-            if router.get("enabled"):
+            if settings.ROUTER_ENABLED:
                 import httpx
 
-                endpoint = router.get("endpoint", "")
+                endpoint = settings.ROUTER_ENDPOINT or router.get("endpoint", "")
                 if endpoint:
-                    resp = httpx.get(f"{endpoint}/models", timeout=5)
+                    async with httpx.AsyncClient(timeout=5) as client:
+                        resp = await client.get(f"{endpoint.rstrip('/')}/models")
                     if resp.status_code == 200:
                         result.ai_api = True
                     else:

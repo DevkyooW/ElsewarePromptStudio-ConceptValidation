@@ -138,6 +138,7 @@ const zhCN: Record<string, string> = {
   'System configuration': '系统配置',
   'Edit global settings and per-module configuration. File conflicts are resolved in favor of the on-disk file.': '编辑全局设置和模块配置。发生文件冲突时将以磁盘上的文件为准。',
   'Files are auto-synced': '文件会自动同步',
+  "Initial setup — let's get your system ready.": '初始设置，开始让系统准备就绪。',
   General: '常规',
   Global: '全局',
   Modules: '模块',

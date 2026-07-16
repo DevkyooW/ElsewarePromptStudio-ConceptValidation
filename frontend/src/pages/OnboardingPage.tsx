@@ -1,10 +1,13 @@
 import { OnboardWizard } from '@/components/onboard/OnboardWizard'
 import { useAppStore } from '@/stores/appStore'
 import { ThemeToggle } from '@/components/theme/ThemeToggle'
+import { LanguageToggle } from '@/components/i18n/LanguageToggle'
+import { useLanguage } from '@/i18n/LanguageProvider'
 import { Sparkles } from 'lucide-react'
 
 export function OnboardingPage() {
   const { setOnboarded } = useAppStore()
+  const { t } = useLanguage()
 
   function handleComplete() {
     setOnboarded(true)
@@ -20,7 +23,7 @@ export function OnboardingPage() {
 
       {/* Theme toggle in corner */}
       <div className="absolute right-6 top-6">
-        <ThemeToggle />
+        <div className="flex gap-2"><LanguageToggle /><ThemeToggle /></div>
       </div>
 
       <div className="w-full max-w-2xl">
@@ -32,7 +35,7 @@ export function OnboardingPage() {
             Elseware Prompt Studio
           </h1>
           <p className="mt-2 text-sm text-muted-foreground md:text-base">
-            Initial setup — let's get your system ready.
+            {t("Initial setup — let's get your system ready.")}
           </p>
         </div>
         <OnboardWizard onComplete={handleComplete} />

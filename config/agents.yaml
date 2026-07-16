@@ -10,8 +10,8 @@ opencode:
   opencode_server_url_template: ""
 
 claude_code:
-  # Enable only after Claude Code is installed and verified against the shared
-  # Anthropic-compatible model connection. It must not use Claude Code login.
+  # Reserved for the isolated Claude Code Runner. It must not use Claude Code
+  # login; the Runner will receive the shared model connection from ai.yaml.
   enabled: false
   max_concurrent_sessions: 4
   max_turns: 20

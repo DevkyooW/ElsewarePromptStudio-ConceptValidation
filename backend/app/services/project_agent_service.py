@@ -56,7 +56,6 @@ class ProjectAgentService:
         for engine_id, label, key in [
             ("native", "Elseware native", "native"),
             ("opencode", "OpenCode", "opencode"),
-            ("claude-code", "Claude Code", "claude_code"),
         ]:
             if agents.get(key, {}).get("enabled", False):
                 engines.append({"id": engine_id, "label": label})

@@ -236,6 +236,7 @@ const zhCN: Record<string, string> = {
   'Authentication failed': '身份验证失败',
   'Failed to create user': '创建用户失败',
   'Failed to create project': '创建项目失败',
+  'System administrator nickname is protected': '系统管理员昵称受保护，无法修改',
   'Failed to add member': '添加成员失败',
   members: '位成员',
   Script: '剧本',

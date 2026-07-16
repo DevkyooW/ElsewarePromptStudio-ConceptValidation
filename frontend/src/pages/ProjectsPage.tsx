@@ -131,7 +131,7 @@ export function ProjectsPage() {
         setCurrentProject(project.project_id)
         setCreateOpen(false)
         setProjects((items) => [...items, project])
-        navigate(`/projects/${project.project_id}`)
+        setError(null)
       }} />}
       {editing && <ProjectModal title={t('Edit project')} submitLabel={t('Save changes')} initial={editing} onClose={() => setEditing(null)} onSubmit={async (draft) => {
         await updateProject(editing.project_id, draft)

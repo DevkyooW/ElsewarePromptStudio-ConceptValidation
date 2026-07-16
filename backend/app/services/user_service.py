@@ -6,6 +6,7 @@ import json
 import secrets
 import hashlib
 import uuid
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
@@ -74,6 +75,13 @@ class UserService:
                 return user
         return None
 
+    @staticmethod
+    def _validate_nickname(nickname: str) -> None:
+        normalized = re.sub(r"[^a-z0-9\u4e00-\u9fff]", "", nickname.casefold())
+        reserved = {"admin", "administrator", "root", "superadmin", "systemadmin", "系统管理员", "管理员"}
+        if normalized in reserved or normalized.startswith(("admin", "administrator", "root", "superadmin", "systemadmin")):
+            raise ValueError("nickname is reserved for the system administrator")
+
     def create_user(
         self,
         *,
@@ -108,11 +116,14 @@ class UserService:
             is_system_admin = True
 
         now = datetime.now(timezone.utc)
+        display_name = nickname.strip() or name.strip() or username
+        if users:
+            self._validate_nickname(display_name)
         user = UserAccount(
             email=normalized,
             username=username,
-            nickname=nickname.strip() or name.strip() or username,
-            name=nickname.strip() or name.strip() or username,
+            nickname=display_name,
+            name=display_name,
             password_hash=hash_password(password),
             role=role,
             status=status,
@@ -162,7 +173,11 @@ class UserService:
             return None
         next_nickname = nickname if nickname is not None else name
         if next_nickname is not None:
-            user.nickname = next_nickname.strip() or user.username
+            candidate = next_nickname.strip() or user.username
+            if user.is_system_admin and candidate != user.nickname:
+                raise ValueError("system administrator nickname cannot be changed")
+            self._validate_nickname(candidate) if not user.is_system_admin else None
+            user.nickname = candidate
             user.name = user.nickname
         if role is not None:
             user.role = role

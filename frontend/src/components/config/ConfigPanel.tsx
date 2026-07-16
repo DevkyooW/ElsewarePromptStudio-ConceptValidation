@@ -318,6 +318,26 @@ const NUMBER_LIMITS: Record<string, [number, number, number]> = {
   max_size_mb: [1, 500, 1],
 }
 
+const MAX_TOKEN_OPTIONS = [
+  1_024,
+  2_048,
+  4_096,
+  8_192,
+  16_384,
+  32_768,
+  65_536,
+  131_072,
+  262_144,
+  524_288,
+  1_048_576,
+]
+
+function formatTokenLimit(value: number) {
+  if (value === 1_048_576) return '1M'
+  if (value >= 1_024) return `${value / 1_024}K`
+  return String(value)
+}
+
 function labelFor(fieldKey: string) {
   const labels: Record<string, string> = {
     app_name: 'App Name', log_level: 'Log Level', data_dir: 'Data Directory', assets_dir: 'Assets Directory', temp_dir: 'Temporary Directory',
@@ -364,6 +384,9 @@ function ConfigField({ fieldKey, value, onChange }: ConfigFieldProps) {
   }
 
   if (typeof value === 'number') {
+    if (fieldKey === 'max_tokens') {
+      return <MaxTokensField label={label} value={value} onChange={onChange} />
+    }
     return <NumberField fieldKey={fieldKey} label={label} value={value} onChange={onChange} />
   }
 
@@ -407,6 +430,35 @@ function ConfigField({ fieldKey, value, onChange }: ConfigFieldProps) {
       ) : (
         <Input type={sensitive ? 'password' : 'text'} value={String(value ?? '')} onChange={(event) => onChange(event.target.value)} />
       )}
+    </div>
+  )
+}
+
+function MaxTokensField({ label, value, onChange }: { label: string; value: number; onChange: (value: unknown) => void }) {
+  const options = MAX_TOKEN_OPTIONS.includes(value) ? MAX_TOKEN_OPTIONS : [...MAX_TOKEN_OPTIONS, value].sort((left, right) => left - right)
+
+  return (
+    <div className="space-y-2">
+      <label className="text-sm font-medium">{label}</label>
+      <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_132px]">
+        <select
+          className="h-10 w-full rounded-xl border bg-background px-3 text-sm"
+          value={value}
+          onChange={(event) => onChange(Number(event.target.value))}
+        >
+          {options.map((option) => (
+            <option key={option} value={option}>{formatTokenLimit(option)} ({option.toLocaleString()})</option>
+          ))}
+        </select>
+        <Input
+          type="number"
+          min={256}
+          max={1_048_576}
+          step={256}
+          value={value}
+          onChange={(event) => onChange(Number(event.target.value))}
+        />
+      </div>
     </div>
   )
 }

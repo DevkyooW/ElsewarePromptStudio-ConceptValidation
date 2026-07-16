@@ -111,7 +111,7 @@ class ModelTierConfig(BaseModel):
     """Single model tier settings."""
 
     model: str = ""
-    max_tokens: int = Field(default=4096, ge=256, le=131072)
+    max_tokens: int = Field(default=4096, ge=256, le=1_048_576)
     description: str = ""
 
 
@@ -137,7 +137,7 @@ class ModelTiersConfig(BaseModel):
 
 class NativeAgentEngineConfig(BaseModel):
     enabled: bool = True
-    max_tokens: int = Field(default=4096, ge=256, le=32768)
+    max_tokens: int = Field(default=4096, ge=256, le=1_048_576)
 
 
 class OpenCodeAgentEngineConfig(BaseModel):

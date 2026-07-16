@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
 import { Textarea } from '@/components/ui/Textarea'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
-import { Save, Loader2, Folder, Layers } from 'lucide-react'
+import { ExternalLink, Folder, Layers, Loader2, Plus, Save, Trash2 } from 'lucide-react'
 import { useLanguage } from '@/i18n/LanguageProvider'
 
 const GLOBAL_SECTIONS = [
@@ -225,14 +225,27 @@ function ConfigEditor({ section, isModule, sectionData, onSave }: ConfigEditorPr
           </div>
           <h2 className="text-2xl font-bold tracking-tight">{sectionTitle}</h2>
         </div>
-        <Button onClick={handleSave} disabled={isSaving} size="lg">
-          {isSaving ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <Save className="h-4 w-4" />
+        <div className="flex flex-wrap items-center gap-2">
+          {section === 'ai' && !isModule && (
+            <a
+              href={import.meta.env.DEV ? 'http://localhost:20128' : `${window.location.origin}/router/`}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex h-11 items-center justify-center gap-2 rounded-full border border-input bg-background px-5 text-sm font-medium shadow-sm transition-colors hover:bg-accent"
+            >
+              <ExternalLink className="h-4 w-4" />
+              {t('Open 9router console')}
+            </a>
           )}
-          {isSaving ? t('Saving…') : t('Save changes')}
-        </Button>
+          <Button onClick={handleSave} disabled={isSaving} size="lg">
+            {isSaving ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Save className="h-4 w-4" />
+            )}
+            {isSaving ? t('Saving…') : t('Save changes')}
+          </Button>
+        </div>
       </div>
 
       {message && (
@@ -279,13 +292,41 @@ interface ConfigFieldProps {
   onChange: (value: unknown) => void
 }
 
+const ENUM_OPTIONS: Record<string, string[]> = {
+  algorithm: ['HS256', 'HS384', 'HS512', 'RS256', 'RS384', 'RS512'],
+  tool: ['claude-code', 'mimo-code', 'hermes-code'],
+  format: ['markdown', 'json', 'text', 'jsonl'],
+  default_format: ['json', 'jsonl', 'markdown'],
+  permission_mode: ['acceptEdits', 'default', 'dontAsk', 'bypassPermissions'],
+  model_tier: ['tier_1', 'tier_2', 'tier_3'],
+  score_model_tier: ['tier_1', 'tier_2', 'tier_3'],
+}
+
+const NUMBER_LIMITS: Record<string, [number, number, number]> = {
+  pool_size: [1, 100, 1],
+  max_overflow: [0, 200, 1],
+  max_connections: [1, 100, 1],
+  max_concurrent: [1, 20, 1],
+  max_concurrent_sessions: [1, 20, 1],
+  max_turns: [1, 100, 1],
+  timeout: [1, 3600, 1],
+  timeout_seconds: [30, 600, 1],
+  per_session_timeout_seconds: [30, 3600, 1],
+  max_size_mb: [1, 500, 1],
+}
+
+function labelFor(fieldKey: string) {
+  return fieldKey.replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())
+}
+
 function ConfigField({ fieldKey, value, onChange }: ConfigFieldProps) {
-  const displayKey = fieldKey.replace(/_/g, ' ')
+  const { t } = useLanguage()
+  const label = t(labelFor(fieldKey))
 
   if (typeof value === 'boolean') {
     return (
       <label className="flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-transparent px-3 py-2 transition-colors hover:border-border hover:bg-muted/40">
-        <span className="text-sm font-medium capitalize">{displayKey}</span>
+        <span className="text-sm font-medium">{label}</span>
         <button
           type="button"
           role="switch"
@@ -311,44 +352,102 @@ function ConfigField({ fieldKey, value, onChange }: ConfigFieldProps) {
   }
 
   if (typeof value === 'number') {
+    return <NumberField fieldKey={fieldKey} label={label} value={value} onChange={onChange} />
+  }
+
+  if (Array.isArray(value)) {
+    return <ArrayEditor fieldKey={fieldKey} label={label} items={value} onChange={onChange} />
+  }
+
+  if (typeof value === 'object' && value !== null) {
     return (
-      <div className="space-y-1.5">
-        <label className="text-sm font-medium capitalize">{displayKey}</label>
-        <Input
-          type="number"
-          value={value}
-          onChange={(e) => onChange(Number(e.target.value))}
-        />
+      <div className="space-y-3 rounded-xl border bg-muted/20 p-4">
+        <h3 className="text-sm font-semibold">{label}</h3>
+        <ConfigObjectEditor value={value as Record<string, unknown>} onChange={onChange} />
       </div>
     )
   }
 
-  if (Array.isArray(value) || (typeof value === 'object' && value !== null)) {
+  const options = ENUM_OPTIONS[fieldKey]
+  if (options) {
     return (
       <div className="space-y-1.5">
-        <label className="text-sm font-medium capitalize">{displayKey}</label>
-        <Textarea
-          value={JSON.stringify(value, null, 2)}
-          onChange={(e) => {
-            try {
-              onChange(JSON.parse(e.target.value))
-            } catch {}
-          }}
-          className="font-mono text-xs"
-          rows={Math.min(10, Math.max(4, JSON.stringify(value, null, 2).split('\n').length))}
-        />
+        <label className="text-sm font-medium">{label}</label>
+        <select
+          className="h-10 w-full rounded-xl border bg-background px-3 text-sm"
+          value={String(value ?? '')}
+          onChange={(event) => onChange(event.target.value)}
+        >
+          {options.map((option) => <option key={option} value={option}>{option}</option>)}
+        </select>
       </div>
     )
   }
+
+  const sensitive = /(key|secret|password|token)/i.test(fieldKey)
+  const longText = /(policy|criteria|description)/i.test(fieldKey) || String(value ?? '').length > 90
 
   return (
     <div className="space-y-1.5">
-      <label className="text-sm font-medium capitalize">{displayKey}</label>
-      <Input
-        type="text"
-        value={String(value ?? '')}
-        onChange={(e) => onChange(e.target.value)}
-      />
+      <label className="text-sm font-medium">{label}</label>
+      {longText ? (
+        <Textarea value={String(value ?? '')} onChange={(event) => onChange(event.target.value)} rows={3} />
+      ) : (
+        <Input type={sensitive ? 'password' : 'text'} value={String(value ?? '')} onChange={(event) => onChange(event.target.value)} />
+      )}
+    </div>
+  )
+}
+
+function NumberField({ fieldKey, label, value, onChange }: { fieldKey: string; label: string; value: number; onChange: (value: unknown) => void }) {
+  const limits = NUMBER_LIMITS[fieldKey] || [0, Math.max(100, Math.ceil(value * 2)), 1]
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-3">
+        <label className="text-sm font-medium">{label}</label>
+        <Input className="w-28" type="number" min={limits[0]} max={limits[1]} step={limits[2]} value={value} onChange={(event) => onChange(Number(event.target.value))} />
+      </div>
+      <input className="h-2 w-full cursor-pointer accent-primary" type="range" min={limits[0]} max={limits[1]} step={limits[2]} value={Math.min(limits[1], Math.max(limits[0], value))} onChange={(event) => onChange(Number(event.target.value))} />
+    </div>
+  )
+}
+
+function ConfigObjectEditor({ value, onChange }: { value: Record<string, unknown>; onChange: (value: unknown) => void }) {
+  return (
+    <div className="space-y-4">
+      {Object.entries(value).map(([key, child]) => (
+        <ConfigField key={key} fieldKey={key} value={child} onChange={(next) => onChange({ ...value, [key]: next })} />
+      ))}
+    </div>
+  )
+}
+
+function ArrayEditor({ fieldKey, label, items, onChange }: { fieldKey: string; label: string; items: unknown[]; onChange: (value: unknown) => void }) {
+  const { t } = useLanguage()
+  const addItem = () => {
+    const sample = items[0]
+    const next = typeof sample === 'number' ? 0 : typeof sample === 'boolean' ? false : typeof sample === 'object' && sample !== null ? {} : ''
+    onChange([...items, next])
+  }
+
+  return (
+    <div className="space-y-2 rounded-xl border border-dashed p-3">
+      <div className="flex items-center justify-between gap-3">
+        <label className="text-sm font-medium">{label}</label>
+        <Button type="button" variant="outline" size="sm" onClick={addItem}><Plus className="h-3.5 w-3.5" />{t('Add item')}</Button>
+      </div>
+      {items.length === 0 ? <p className="text-xs text-muted-foreground">{t('No items')}</p> : items.map((item, index) => (
+        <div key={index} className="flex items-start gap-2">
+          <div className="min-w-0 flex-1">
+            {typeof item === 'object' && item !== null ? (
+              <ConfigObjectEditor value={item as Record<string, unknown>} onChange={(next) => onChange(items.map((entry, itemIndex) => itemIndex === index ? next : entry))} />
+            ) : (
+              <Input type={typeof item === 'number' ? 'number' : 'text'} value={String(item ?? '')} onChange={(event) => onChange(items.map((entry, itemIndex) => itemIndex === index ? (typeof item === 'number' ? Number(event.target.value) : event.target.value) : entry))} />
+            )}
+          </div>
+          <Button type="button" variant="ghost" size="icon" aria-label={t('Remove item')} onClick={() => onChange(items.filter((_, itemIndex) => itemIndex !== index))}><Trash2 className="h-4 w-4" /></Button>
+        </div>
+      ))}
     </div>
   )
 }

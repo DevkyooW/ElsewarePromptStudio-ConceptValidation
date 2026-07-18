@@ -32,6 +32,26 @@ export interface ConflictInfo {
   detected_at: string
 }
 
+export interface ModelConnectionTestResult {
+  connected: boolean
+  models_verified: boolean
+  status_code?: number
+  latency_ms?: number
+  endpoint: string
+  message: string
+  can_prompt_test?: boolean
+  models?: Array<{ tier: string; model: string; available: boolean }>
+}
+
+export interface ModelPromptTestResult {
+  responded: boolean
+  status_code?: number
+  latency_ms?: number
+  endpoint: string
+  preview?: string
+  message: string
+}
+
 // Get all config
 export async function getAllConfig(): Promise<ConfigResponse> {
   const response = await api.get('/api/config/')
@@ -102,4 +122,27 @@ export async function getConflicts(): Promise<ConflictInfo[]> {
 // Resolve conflict
 export async function resolveConflict(section: string, useFile: boolean): Promise<void> {
   await api.post('/api/config/conflicts/resolve', { section, use_file: useFile })
+}
+
+export async function testModelConnection(data: {
+  mode: '9router' | 'custom'
+  protocol: 'openai' | 'anthropic'
+  endpoint: string
+  api_key: string
+  models: Record<string, string>
+}): Promise<ModelConnectionTestResult> {
+  const response = await api.post('/api/config/ai/test-connection', data)
+  return response.data
+}
+
+export async function testModelPrompt(data: {
+  mode: '9router' | 'custom'
+  protocol: 'openai' | 'anthropic'
+  endpoint: string
+  api_key: string
+  models: Record<string, string>
+  model: string
+}): Promise<ModelPromptTestResult> {
+  const response = await api.post('/api/config/ai/test-prompt', data)
+  return response.data
 }

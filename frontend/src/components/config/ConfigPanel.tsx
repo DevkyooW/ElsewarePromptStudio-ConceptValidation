@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
 import { useConfigStore } from '@/stores/configStore'
-import { getAllConfig, saveSection } from '@/api/config'
+import { getAllConfig, saveSection, testModelConnection, testModelPrompt, type ModelConnectionTestResult, type ModelPromptTestResult } from '@/api/config'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
 import { Textarea } from '@/components/ui/Textarea'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
-import { ExternalLink, Folder, Layers, Loader2, Plus, Save, Trash2 } from 'lucide-react'
+import { ExternalLink, Folder, Layers, Loader2, PlugZap, Plus, Save, Trash2 } from 'lucide-react'
 import { useLanguage } from '@/i18n/LanguageProvider'
 
 const GLOBAL_SECTIONS = [
@@ -183,7 +183,11 @@ function ConfigEditor({ section, isModule, sectionData, onSave }: ConfigEditorPr
   const { setSections } = useConfigStore()
   const [editedData, setEditedData] = useState<Record<string, unknown>>({})
   const [isSaving, setIsSaving] = useState(false)
+  const [isTestingConnection, setIsTestingConnection] = useState(false)
+  const [isTestingPrompt, setIsTestingPrompt] = useState(false)
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
+  const [connectionResult, setConnectionResult] = useState<ModelConnectionTestResult | null>(null)
+  const [promptResult, setPromptResult] = useState<ModelPromptTestResult | null>(null)
 
   useEffect(() => {
     setEditedData(sectionData as Record<string, unknown>)
@@ -200,6 +204,60 @@ function ConfigEditor({ section, isModule, sectionData, onSave }: ConfigEditorPr
       setMessage({ type: 'error', text: t('Failed to save configuration') })
     } finally {
       setIsSaving(false)
+    }
+  }
+
+  async function handleTestConnection() {
+    const connection = (editedData.model_connection || {}) as Record<string, unknown>
+    const tiers = (editedData.model_tiers || {}) as Record<string, Record<string, unknown>>
+    const models = Object.fromEntries(
+      ['tier_1', 'tier_2', 'tier_3'].map((tier) => [tier, String(tiers[tier]?.model || '')]),
+    )
+    setIsTestingConnection(true)
+    setConnectionResult(null)
+    setPromptResult(null)
+    setMessage(null)
+    try {
+      setConnectionResult(await testModelConnection({
+        mode: connection.mode === '9router' ? '9router' : 'custom',
+        protocol: connection.protocol === 'anthropic' ? 'anthropic' : 'openai',
+        endpoint: String(connection.endpoint || ''),
+        api_key: String(connection.api_key || ''),
+        models,
+      }))
+    } catch (err: any) {
+      setConnectionResult({
+        connected: false,
+        models_verified: false,
+        endpoint: String(connection.endpoint || ''),
+        message: connectionTestError(err, t('Unable to test model connection')),
+      })
+    } finally {
+      setIsTestingConnection(false)
+    }
+  }
+
+  async function handlePromptTest() {
+    const connection = (editedData.model_connection || {}) as Record<string, unknown>
+    const tiers = (editedData.model_tiers || {}) as Record<string, Record<string, unknown>>
+    const models = Object.fromEntries(['tier_1', 'tier_2', 'tier_3'].map((tier) => [tier, String(tiers[tier]?.model || '')]))
+    const model = models.tier_2 || models.tier_1 || models.tier_3
+    if (!model || !window.confirm(t('Zero-token verification could not confirm this model. Send one minimal hello request with a one-token response limit?'))) return
+    setIsTestingPrompt(true)
+    setPromptResult(null)
+    try {
+      setPromptResult(await testModelPrompt({
+        mode: connection.mode === '9router' ? '9router' : 'custom',
+        protocol: connection.protocol === 'anthropic' ? 'anthropic' : 'openai',
+        endpoint: String(connection.endpoint || ''),
+        api_key: String(connection.api_key || ''),
+        models,
+        model,
+      }))
+    } catch (err: any) {
+      setPromptResult({ responded: false, endpoint: String(connection.endpoint || ''), message: connectionTestError(err, t('Unable to run hello test')) })
+    } finally {
+      setIsTestingPrompt(false)
     }
   }
 
@@ -238,6 +296,10 @@ function ConfigEditor({ section, isModule, sectionData, onSave }: ConfigEditorPr
               {t('Open 9router console')}
             </a>
           )}
+          {section === 'ai' && !isModule && <Button variant="outline" onClick={handleTestConnection} disabled={isTestingConnection} size="lg">
+            {isTestingConnection ? <Loader2 className="h-4 w-4 animate-spin" /> : <PlugZap className="h-4 w-4" />}
+            {isTestingConnection ? t('Testing connection…') : t('Test connection')}
+          </Button>}
           <Button onClick={handleSave} disabled={isSaving} size="lg">
             {isSaving ? (
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -262,6 +324,22 @@ function ConfigEditor({ section, isModule, sectionData, onSave }: ConfigEditorPr
         </div>
       )}
 
+      {connectionResult && <div className={cn('rounded-2xl border p-4 text-sm', connectionResult.connected ? 'border-[hsl(var(--success)/0.3)] bg-[hsl(var(--success)/0.08)]' : 'border-destructive/30 bg-destructive/10')}>
+        <p className="font-medium">{connectionResult.connected ? t('Connection succeeded') : t('Connection failed')}</p>
+        <p className="mt-1 text-muted-foreground">{t(connectionResult.message)}</p>
+        <p className="mt-2 break-all font-mono text-xs text-muted-foreground">{connectionResult.endpoint}{connectionResult.latency_ms !== undefined ? ` · ${connectionResult.latency_ms} ms` : ''}</p>
+        {connectionResult.models && <div className="mt-3 flex flex-wrap gap-2">{connectionResult.models.map((item) => <span key={item.tier} className={cn('rounded-full border px-2 py-1 text-xs', item.available ? 'border-[hsl(var(--success)/0.3)]' : 'border-destructive/30')}><b>{item.tier}</b>: {item.model || t('Not configured')} · {item.available ? t('Available') : t('Not found')}</span>)}</div>}
+        {connectionResult.can_prompt_test && <Button className="mt-3" variant="outline" onClick={handlePromptTest} disabled={isTestingPrompt}>{isTestingPrompt ? <Loader2 className="h-4 w-4 animate-spin" /> : <PlugZap className="h-4 w-4" />}{isTestingPrompt ? t('Testing hello…') : t('Run one-token hello test')}</Button>}
+        <p className="mt-3 text-xs text-muted-foreground">{t('This check only calls the model-list endpoint and does not generate text or consume generation tokens.')}</p>
+      </div>}
+
+      {promptResult && <div className={cn('rounded-2xl border p-4 text-sm', promptResult.responded ? 'border-[hsl(var(--success)/0.3)] bg-[hsl(var(--success)/0.08)]' : 'border-destructive/30 bg-destructive/10')}>
+        <p className="font-medium">{promptResult.responded ? t('Hello test succeeded') : t('Hello test failed')}</p>
+        <p className="mt-1 text-muted-foreground">{t(promptResult.message)}</p>
+        {promptResult.preview && <pre className="mt-3 whitespace-pre-wrap rounded-lg border bg-background p-3 text-xs">{promptResult.preview}</pre>}
+        <p className="mt-2 break-all font-mono text-xs text-muted-foreground">{promptResult.endpoint}{promptResult.latency_ms !== undefined ? ` · ${promptResult.latency_ms} ms` : ''}</p>
+      </div>}
+
       <Card>
         <CardHeader>
           <CardTitle>{t('Settings')}</CardTitle>
@@ -285,6 +363,14 @@ function ConfigEditor({ section, isModule, sectionData, onSave }: ConfigEditorPr
       </Card>
     </div>
   )
+}
+
+function connectionTestError(error: any, fallback: string) {
+  const detail = error?.response?.data?.detail
+  if (typeof detail === 'string') return detail
+  if (Array.isArray(detail)) return detail.map((item) => item?.msg).filter(Boolean).join('; ') || fallback
+  if (typeof detail?.message === 'string') return detail.message
+  return error?.message || fallback
 }
 
 interface ConfigFieldProps {

@@ -9,6 +9,7 @@ import shutil
 from typing import Optional
 
 from ..core.config import settings
+from ..core.config_manager import config_manager
 from ..models.project import Project, ProjectCapability, ProjectMember, ProjectMemberRole
 from ..models.user import UserRole
 from .user_service import user_service
@@ -47,6 +48,31 @@ class ProjectService:
             [p for p in projects.values() if user_id in p.members],
             key=lambda p: p.created_at,
         )
+
+    @staticmethod
+    def participation_limit() -> int:
+        """Read the configurable member-project limit with a safe default."""
+        try:
+            value = int(config_manager.load_section("global").get("frontend_max_projects", 10))
+            return max(1, value)
+        except (TypeError, ValueError):
+            return 10
+
+    def participation_count(self, user_id: str) -> int:
+        return sum(user_id in project.members for project in self._load_projects().values())
+
+    def _ensure_participation_capacity(
+        self,
+        projects: dict[str, Project],
+        user_id: str,
+        user_role: UserRole,
+    ) -> None:
+        if user_role == UserRole.ADMIN:
+            return
+        limit = self.participation_limit()
+        count = sum(user_id in project.members for project in projects.values())
+        if count >= limit:
+            raise ValueError(f"project participation limit reached ({limit} projects)")
 
     def get_project(self, project_id: str) -> Optional[Project]:
         return self._load_projects().get(project_id)
@@ -97,6 +123,7 @@ class ProjectService:
         project_type: str,
         description: str,
         owner_id: str,
+        owner_role: UserRole,
         config: dict | None = None,
         start_date: date | None = None,
         target_end_date: date | None = None,
@@ -106,6 +133,7 @@ class ProjectService:
         if start_date and target_end_date and target_end_date < start_date:
             raise ValueError("target end date cannot be before start date")
         projects = self._load_projects()
+        self._ensure_participation_capacity(projects, owner_id, owner_role)
         now = datetime.now(timezone.utc)
         project = Project(
             name=name.strip(),
@@ -189,6 +217,8 @@ class ProjectService:
         target = user_service.get_by_email(email)
         if not project or not target:
             return None
+        if target.user_id not in project.members:
+            self._ensure_participation_capacity(projects, target.user_id, target.role)
 
         project.members[target.user_id] = ProjectMember(
             user_id=target.user_id,

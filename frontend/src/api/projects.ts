@@ -33,6 +33,11 @@ export async function listProjects(): Promise<Project[]> {
   return response.data.projects
 }
 
+export async function getProject(projectId: string): Promise<Project> {
+  const response = await api.get(`/api/projects/${projectId}`)
+  return response.data.project
+}
+
 export async function createProject(data: {
   name: string
   project_type: string

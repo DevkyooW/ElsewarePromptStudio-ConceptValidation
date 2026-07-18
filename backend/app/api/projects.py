@@ -93,6 +93,7 @@ async def create_project(
             project_type=request.project_type,
             description=request.description,
             owner_id=current_user.user_id,
+            owner_role=_role(current_user),
             config=request.config,
             start_date=request.start_date,
             target_end_date=request.target_end_date,

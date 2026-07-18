@@ -1,6 +1,6 @@
 import { ChangeEvent, FormEvent, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { ArrowLeft, Bot, BookOpen, Download, FileText, FolderOpen, ImagePlus, Link2, Monitor, Sparkles, Terminal, Trash2, Upload, WandSparkles, X } from 'lucide-react'
+import { ArrowLeft, Bot, BookOpen, Download, FileText, FolderOpen, ImagePlus, Info, Link2, Monitor, Sparkles, Terminal, Trash2, Upload, Users, WandSparkles, X } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
 import { Input } from '@/components/ui/Input'
@@ -18,6 +18,7 @@ import {
   downloadScript,
   generatePrompt,
   getWorkspace,
+  getProject,
   getAgentRun,
   getAssetCatalog,
   importScript,
@@ -28,6 +29,7 @@ import {
   uploadAsset,
   updateAssetAssociation,
   type Workspace,
+  type Project,
   type ProjectCapability,
   type AgentEngine,
   type AgentRun,
@@ -36,9 +38,10 @@ import {
 import { useAppStore } from '@/stores/appStore'
 import { useLanguage } from '@/i18n/LanguageProvider'
 
-type Tab = 'script' | 'breakdown' | 'knowledge' | 'assets' | 'prompts'
+type Tab = 'details' | 'script' | 'breakdown' | 'knowledge' | 'assets' | 'prompts'
 
 const tabs: Array<{ id: Tab; label: string; icon: typeof FileText }> = [
+  { id: 'details', label: 'Project details', icon: Info },
   { id: 'script', label: 'Script', icon: FileText },
   { id: 'breakdown', label: 'Breakdown', icon: WandSparkles },
   { id: 'knowledge', label: 'Knowledge', icon: BookOpen },
@@ -51,6 +54,7 @@ export function ProjectWorkspacePage() {
   const { projectId } = useParams()
   const { setCurrentProject } = useAppStore()
   const [workspace, setWorkspace] = useState<Workspace | null>(null)
+  const [project, setProject] = useState<Project | null>(null)
   const [capabilities, setCapabilities] = useState<ProjectCapability[]>([])
   const [tab, setTab] = useState<Tab>('script')
   const [title, setTitle] = useState('')
@@ -79,9 +83,10 @@ export function ProjectWorkspacePage() {
   async function load() {
     if (!projectId) return
     try {
-      const response = await getWorkspace(projectId)
+      const [response, projectData] = await Promise.all([getWorkspace(projectId), getProject(projectId)])
       const next = response.workspace
       setWorkspace(next)
+      setProject(projectData)
       setCapabilities(response.capabilities)
       setTitle(next.script.title)
       setScript(next.script.content)
@@ -240,6 +245,8 @@ export function ProjectWorkspacePage() {
         {tabs.map(({ id, label, icon: Icon }) => <Button key={id} variant={tab === id ? 'default' : 'ghost'} size="sm" onClick={() => setTab(id)}><Icon />{t(label)}</Button>)}
       </div>
 
+      {tab === 'details' && project && <ProjectDetails project={project} />}
+
       {tab === 'script' && <Card><CardHeader><CardTitle>{t('Script source')}</CardTitle></CardHeader><CardContent className="space-y-4">
         <Input placeholder={t('Script title')} value={title} onChange={(e) => setTitle(e.target.value)} disabled={!can('script:write')} />
         <Textarea className="min-h-[360px]" placeholder={t('Paste or write the script. Separate scenes with blank lines.')} value={script} onChange={(e) => setScript(e.target.value)} disabled={!can('script:write')} />
@@ -264,6 +271,21 @@ export function ProjectWorkspacePage() {
       {outputOpen && activeAgentRun && <AgentOutputDialog run={activeAgentRun} onClose={() => setOutputOpen(false)} />}
     </div>
   )
+}
+
+function ProjectDetails({ project }: { project: Project }) {
+  const { t } = useLanguage()
+  const owner = project.member_profiles[project.owner_id]
+  const collaborators = Object.values(project.members).filter((member) => member.user_id !== project.owner_id)
+  const displayName = (userId: string) => {
+    const profile = project.member_profiles[userId]
+    return profile?.nickname || profile?.username || profile?.email || t('Unknown collaborator')
+  }
+  const formatDate = (value: string | null) => value ? new Date(value).toLocaleDateString() : t('Not set')
+  return <div className="space-y-4">
+    <Card><CardHeader><CardTitle>{t('Project details')}</CardTitle></CardHeader><CardContent className="grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4"><div><p className="text-xs text-muted-foreground">{t('Project type')}</p><p className="mt-1 font-medium">{t(project.project_type)}</p></div><div><p className="text-xs text-muted-foreground">{t('Created at')}</p><p className="mt-1 font-medium">{formatDate(project.created_at)}</p></div><div><p className="text-xs text-muted-foreground">{t('Start date')}</p><p className="mt-1 font-medium">{formatDate(project.start_date)}</p></div><div><p className="text-xs text-muted-foreground">{t('Target end date')}</p><p className="mt-1 font-medium">{formatDate(project.target_end_date)}</p></div>{project.description && <div className="sm:col-span-2 lg:col-span-4"><p className="text-xs text-muted-foreground">{t('Description')}</p><p className="mt-1 whitespace-pre-wrap">{project.description}</p></div>}</CardContent></Card>
+    <div className="grid gap-4 lg:grid-cols-2"><Card><CardHeader><CardTitle>{t('Project creator')}</CardTitle></CardHeader><CardContent><div className="flex items-center gap-3"><div className="grid h-9 w-9 place-items-center rounded-full bg-primary/10 text-primary"><Users className="h-4 w-4" /></div><div><p className="font-medium">{owner?.nickname || owner?.username || owner?.email || displayName(project.owner_id)}</p>{owner?.username && <p className="text-xs text-muted-foreground">@{owner.username}</p>}</div></div></CardContent></Card><Card><CardHeader><CardTitle>{t('Collaborators')}</CardTitle></CardHeader><CardContent>{collaborators.length === 0 ? <p className="text-sm text-muted-foreground">{t('No collaborators')}</p> : <div className="space-y-3">{collaborators.map((member) => <div className="flex items-center justify-between gap-3 text-sm" key={member.user_id}><span className="font-medium">{displayName(member.user_id)}</span><span className="text-xs text-muted-foreground">{t(member.role)}</span></div>)}</div>}</CardContent></Card></div>
+  </div>
 }
 
 function AgentOutputDialog({ run, onClose }: { run: AgentRun; onClose: () => void }) {

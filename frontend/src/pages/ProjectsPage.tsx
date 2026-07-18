@@ -73,7 +73,7 @@ export function ProjectsPage() {
   }
 
   const active = useMemo(() => projects.find((project) => project.project_id === currentProject), [projects, currentProject])
-  const limitReached = projects.length >= projectLimit
+  const limitReached = user?.role !== 'admin' && projects.length >= projectLimit
 
   return (
     <div className="space-y-6">
@@ -84,7 +84,7 @@ export function ProjectsPage() {
         </div>
         <div className="flex items-center gap-2">
           {active && <Badge variant="brand">{t('Active: {name}', { name: active.name })}</Badge>}
-          <span className="text-xs text-muted-foreground">{t('{count} / {limit} projects', { count: projects.length, limit: projectLimit })}</span>
+          <span className="text-xs text-muted-foreground">{user?.role === 'admin' ? t('{count} system projects', { count: projects.length }) : t('{count} / {limit} projects', { count: projects.length, limit: projectLimit })}</span>
           <Button onClick={() => setCreateOpen(true)} disabled={limitReached} title={limitReached ? t('Frontend project limit reached') : undefined}><Plus />{t('Create project')}</Button>
         </div>
       </section>
@@ -126,7 +126,7 @@ export function ProjectsPage() {
       )}
 
       {createOpen && <ProjectModal title={t('Create project')} submitLabel={t('Create project')} onClose={() => setCreateOpen(false)} onSubmit={async (draft) => {
-        if (projects.length >= projectLimit) throw new Error(t('Frontend project limit reached'))
+        if (user?.role !== 'admin' && projects.length >= projectLimit) throw new Error(t('Project participation limit reached'))
         const project = await createProject(draft)
         setCurrentProject(project.project_id)
         setCreateOpen(false)

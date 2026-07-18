@@ -6,6 +6,19 @@ from enum import Enum
 import uuid
 
 
+def default_preferences() -> dict:
+    """Non-sensitive presentation and provider-selection preferences."""
+    return {
+        "background_theme": "system",
+        "accent_color": "clay",
+        "custom_accent_hsl": "8 82% 52%",
+        "ai_provider_mode": "9router",
+        "custom_provider_protocol": "openai",
+        "custom_provider_endpoint": "",
+        "custom_provider_api_key": "",
+    }
+
+
 class UserRole(str, Enum):
     ADMIN = "admin"
     MEMBER = "member"
@@ -34,11 +47,20 @@ class UserAccount:
     managed_user_ids: list[str] = field(default_factory=list)
     managed_groups: list[str] = field(default_factory=list)
     registration_token_quota: int = 0
+    preferences: dict = field(default_factory=default_preferences)
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     last_login_at: datetime | None = None
 
-    def to_dict(self, include_private: bool = False) -> dict:
+    def to_dict(
+        self,
+        include_private: bool = False,
+        include_preference_secrets: bool = False,
+    ) -> dict:
+        preferences = dict(self.preferences)
+        if not include_preference_secrets:
+            preferences.pop("custom_provider_api_key", None)
+
         data = {
             "user_id": self.user_id,
             "email": self.email,
@@ -52,6 +74,7 @@ class UserAccount:
             "managed_user_ids": self.managed_user_ids,
             "managed_groups": self.managed_groups,
             "registration_token_quota": self.registration_token_quota,
+            "preferences": preferences,
             "created_at": self.created_at.isoformat(),
             "updated_at": self.updated_at.isoformat(),
             "last_login_at": self.last_login_at.isoformat()
@@ -78,6 +101,7 @@ class UserAccount:
             managed_user_ids=list(data.get("managed_user_ids", [])),
             managed_groups=list(data.get("managed_groups", [])),
             registration_token_quota=max(0, int(data.get("registration_token_quota", 0))),
+            preferences={**default_preferences(), **(data.get("preferences") or {})},
             created_at=datetime.fromisoformat(data["created_at"])
             if data.get("created_at")
             else datetime.now(timezone.utc),

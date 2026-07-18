@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from ..core.auth import CurrentUser, require_admin
 from ..models.user import UserRole
-from ..schemas.auth import TokenIssueRequest, UserCreateRequest, UserUpdateRequest
+from ..schemas.auth import PreferencesImportRequest, TokenIssueRequest, UserCreateRequest, UserUpdateRequest
 from ..services.user_service import user_service
 
 router = APIRouter(prefix="/api/users", tags=["users"])
@@ -29,6 +29,29 @@ def _require_target_access(manager, target):
         raise HTTPException(status_code=403, detail="System administrator cannot be managed")
     if not user_service.can_manage(manager, target):
         raise HTTPException(status_code=403, detail="User is outside your management scope")
+
+
+def _require_system_admin(manager):
+    if not manager.is_system_admin:
+        raise HTTPException(status_code=403, detail="Only the system administrator can manage all account preferences")
+
+
+@router.get("/preferences/export")
+async def export_all_preferences(include_secrets: bool = False, current: CurrentUser = Depends(require_admin)):
+    _require_system_admin(_manager(current))
+    return user_service.export_preferences(include_secrets=include_secrets)
+
+
+@router.post("/preferences/import")
+async def import_all_preferences(request: PreferencesImportRequest, current: CurrentUser = Depends(require_admin)):
+    _require_system_admin(_manager(current))
+    return {"status": "imported", "updated": user_service.import_preferences(request.backup)}
+
+
+@router.delete("/preferences")
+async def reset_all_preferences(current: CurrentUser = Depends(require_admin)):
+    _require_system_admin(_manager(current))
+    return {"status": "reset", "updated": user_service.reset_all_preferences()}
 
 
 @router.get("/")

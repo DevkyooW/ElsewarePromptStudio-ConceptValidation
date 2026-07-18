@@ -1,10 +1,11 @@
 import { useAppStore } from '@/stores/appStore'
 import { useAuthStore } from '@/stores/authStore'
 import { ThemeToggle } from '@/components/theme/ThemeToggle'
+import { AccentColorPicker } from '@/components/theme/AccentColorPicker'
 import { LanguageToggle } from '@/components/i18n/LanguageToggle'
 import { useTheme } from '@/components/theme/ThemeProvider'
 import { useLanguage } from '@/i18n/LanguageProvider'
-import { Bell, LogOut, Sparkles } from 'lucide-react'
+import { Bell, LogOut, Sparkles, UserRound } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 
 export function Header() {
@@ -51,10 +52,10 @@ export function Header() {
         </div>
 
         {user && (
-          <div className="hidden rounded-full border bg-card/60 px-3 py-1.5 text-xs shadow-sm backdrop-blur md:block">
+          <button onClick={() => navigate('/account')} className="hidden rounded-full border bg-card/60 px-3 py-1.5 text-left text-xs shadow-sm backdrop-blur hover:bg-card md:block">
             <span className="font-medium">{user.nickname || user.name || user.username || user.email}</span>
             <span className="ml-2 text-muted-foreground">{t(user.role)}</span>
-          </div>
+          </button>
         )}
 
         <button
@@ -66,6 +67,8 @@ export function Header() {
 
         <LanguageToggle />
         <ThemeToggle />
+        <AccentColorPicker />
+        <button aria-label={t('My account')} title={t('My account')} onClick={() => navigate('/account')} className="btn-press inline-flex h-9 w-9 items-center justify-center rounded-full border bg-card/60 text-muted-foreground shadow-sm backdrop-blur transition-colors hover:bg-card hover:text-foreground"><UserRound className="h-4 w-4" /></button>
         <button
           aria-label={t('Sign out')}
           onClick={() => {

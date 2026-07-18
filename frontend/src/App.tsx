@@ -14,6 +14,7 @@ const AuthPage = lazy(() => import('@/pages/AuthPage').then(({ AuthPage }) => ({
 const ForgotPasswordPage = lazy(() => import('@/pages/ForgotPasswordPage').then(({ ForgotPasswordPage }) => ({ default: ForgotPasswordPage })))
 const ProjectsPage = lazy(() => import('@/pages/ProjectsPage').then(({ ProjectsPage }) => ({ default: ProjectsPage })))
 const TeamPage = lazy(() => import('@/pages/TeamPage').then(({ TeamPage }) => ({ default: TeamPage })))
+const AccountPage = lazy(() => import('@/pages/AccountPage').then(({ AccountPage }) => ({ default: AccountPage })))
 const ProjectWorkspacePage = lazy(() => import('@/pages/ProjectWorkspacePage').then(({ ProjectWorkspacePage }) => ({ default: ProjectWorkspacePage })))
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
@@ -95,6 +96,7 @@ function AppRoutes() {
         <Route path="config" element={<ConfigPage />} />
         <Route path="annotations" element={<AnnotationsPage />} />
         <Route path="team" element={<TeamPage />} />
+        <Route path="account" element={<AccountPage />} />
       </Route>
       </Routes>
     </Suspense>

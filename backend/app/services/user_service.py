@@ -13,7 +13,7 @@ from typing import Optional
 
 from ..core.config import settings
 from ..core.security import hash_password, verify_password
-from ..models.user import UserAccount, UserRole, UserStatus
+from ..models.user import UserAccount, UserRole, UserStatus, default_preferences
 
 
 class UserService:
@@ -44,7 +44,10 @@ class UserService:
     def _save_users(self, users: dict[str, UserAccount]) -> None:
         self.users_dir.mkdir(parents=True, exist_ok=True)
         payload = {
-            user_id: user.to_dict(include_private=True)
+            user_id: user.to_dict(
+                include_private=True,
+                include_preference_secrets=True,
+            )
             for user_id, user in users.items()
         }
         with self.users_file.open("w", encoding="utf-8") as f:
@@ -199,6 +202,90 @@ class UserService:
         users[user_id] = user
         self._save_users(users)
         return user
+
+    @staticmethod
+    def _sanitize_preferences(preferences: dict, existing: dict | None = None) -> dict:
+        result = {**default_preferences(), **(existing or {})}
+        theme = preferences.get("background_theme")
+        if theme in {"light", "dark", "system"}:
+            result["background_theme"] = theme
+        accent = preferences.get("accent_color")
+        if accent in {"clay", "sage", "mist", "mauve", "ochre", "custom"}:
+            result["accent_color"] = accent
+        custom_hsl = preferences.get("custom_accent_hsl")
+        if isinstance(custom_hsl, str) and re.fullmatch(r"\d{1,3}\s+\d{1,3}%\s+\d{1,3}%", custom_hsl.strip()):
+            hue, saturation, lightness = custom_hsl.strip().replace("%", "").split()
+            if int(hue) <= 360 and int(saturation) <= 100 and int(lightness) <= 100:
+                result["custom_accent_hsl"] = f"{int(hue)} {int(saturation)}% {int(lightness)}%"
+        mode = preferences.get("ai_provider_mode")
+        if mode in {"9router", "custom"}:
+            result["ai_provider_mode"] = mode
+        protocol = preferences.get("custom_provider_protocol")
+        if protocol in {"openai", "anthropic"}:
+            result["custom_provider_protocol"] = protocol
+        endpoint = preferences.get("custom_provider_endpoint")
+        if isinstance(endpoint, str):
+            result["custom_provider_endpoint"] = endpoint.strip()[:2048]
+        api_key = preferences.get("custom_provider_api_key")
+        if isinstance(api_key, str):
+            result["custom_provider_api_key"] = api_key.strip()[:4096]
+        return result
+
+    def update_preferences(self, user_id: str, preferences: dict) -> Optional[UserAccount]:
+        users = self._load_users()
+        user = users.get(user_id)
+        if not user:
+            return None
+        user.preferences = self._sanitize_preferences(preferences, user.preferences)
+        user.updated_at = datetime.now(timezone.utc)
+        users[user_id] = user
+        self._save_users(users)
+        return user
+
+    def reset_preferences(self, user_id: str) -> Optional[UserAccount]:
+        return self.update_preferences(user_id, default_preferences())
+
+    def export_preferences(self, user_ids: list[str] | None = None, include_secrets: bool = False) -> dict:
+        users = self._load_users()
+        selected = user_ids or list(users)
+        preferences = {}
+        for user_id in selected:
+            if user_id not in users:
+                continue
+            item = dict(users[user_id].preferences)
+            if not include_secrets:
+                item.pop("custom_provider_api_key", None)
+            preferences[user_id] = item
+        return {
+            "format": "elseware-account-preferences",
+            "version": 1,
+            "exported_at": datetime.now(timezone.utc).isoformat(),
+            "includes_secrets": include_secrets,
+            "preferences": preferences,
+        }
+
+    def import_preferences(self, payload: dict, allowed_user_ids: set[str] | None = None) -> int:
+        entries = payload.get("preferences") if isinstance(payload, dict) else None
+        if not isinstance(entries, dict):
+            raise ValueError("invalid preference backup")
+        users = self._load_users()
+        updated = 0
+        for user_id, preferences in entries.items():
+            if user_id not in users or (allowed_user_ids is not None and user_id not in allowed_user_ids) or not isinstance(preferences, dict):
+                continue
+            users[user_id].preferences = self._sanitize_preferences(preferences, users[user_id].preferences)
+            users[user_id].updated_at = datetime.now(timezone.utc)
+            updated += 1
+        self._save_users(users)
+        return updated
+
+    def reset_all_preferences(self) -> int:
+        users = self._load_users()
+        for user in users.values():
+            user.preferences = default_preferences()
+            user.updated_at = datetime.now(timezone.utc)
+        self._save_users(users)
+        return len(users)
 
     def delete_user(self, user_id: str) -> bool:
         users = self._load_users()

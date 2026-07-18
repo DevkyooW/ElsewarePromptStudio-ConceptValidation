@@ -67,3 +67,11 @@ class TokenIssueRequest(BaseModel):
 
 class NicknameUpdateRequest(BaseModel):
     nickname: str = Field(default="", max_length=120)
+
+
+class PreferencesUpdateRequest(BaseModel):
+    preferences: dict = Field(default_factory=dict)
+
+
+class PreferencesImportRequest(BaseModel):
+    backup: dict

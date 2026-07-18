@@ -60,3 +60,18 @@ export async function issueRegistrationToken(expiresAt?: string): Promise<Passwo
 export async function deleteUser(userId: string) {
   await api.delete(`/api/users/${userId}`)
 }
+
+export async function exportAllPreferences(includeSecrets = false) {
+  const response = await api.get('/api/users/preferences/export', { params: { include_secrets: includeSecrets } })
+  return response.data
+}
+
+export async function importAllPreferences(backup: unknown) {
+  const response = await api.post('/api/users/preferences/import', { backup })
+  return response.data as { updated: number }
+}
+
+export async function resetAllPreferences() {
+  const response = await api.delete('/api/users/preferences')
+  return response.data as { updated: number }
+}

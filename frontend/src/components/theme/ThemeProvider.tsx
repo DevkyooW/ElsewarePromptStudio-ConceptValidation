@@ -1,7 +1,10 @@
 import { createContext, useContext, useEffect, useMemo, useState, useCallback } from 'react'
+import { updateMyPreferences, type AccountPreferences } from '@/api/auth'
+import { useAuthStore } from '@/stores/authStore'
 
 export type Theme = 'light' | 'dark' | 'system'
 export type ResolvedTheme = 'light' | 'dark'
+export type AccentColor = AccountPreferences['accent_color']
 
 interface ThemeContextValue {
   /** User's preference: explicit (light/dark) or auto (system) */
@@ -10,9 +13,22 @@ interface ThemeContextValue {
   resolved: ResolvedTheme
   setTheme: (t: Theme) => void
   toggle: () => void
+  accentColor: AccentColor
+  customAccentHsl: string
+  setAccentColor: (color: AccentColor, customHsl?: string) => void
 }
 
 const STORAGE_KEY = 'elseware-theme'
+const ACCENT_STORAGE_KEY = 'elseware-accent'
+const DEFAULT_ACCENT = '8 82% 52%'
+
+const ACCENTS: Record<Exclude<AccentColor, 'custom'>, string> = {
+  clay: DEFAULT_ACCENT,
+  sage: '142 22% 42%',
+  mist: '204 30% 48%',
+  mauve: '326 24% 49%',
+  ochre: '38 48% 46%',
+}
 
 function getSystemTheme(): ResolvedTheme {
   if (typeof window === 'undefined') return 'light'
@@ -34,13 +50,27 @@ function applyThemeClass(resolved: ResolvedTheme) {
   root.style.colorScheme = resolved
 }
 
+function applyAccent(hsl: string) {
+  const [hue = '8', saturation = '82%', lightness = '52%'] = hsl.split(/\s+/)
+  const root = document.documentElement
+  const dark = root.classList.contains('dark')
+  root.style.setProperty('--primary', `${hue} ${saturation} ${dark ? `${Math.min(78, Number(lightness.replace('%', '')) + 10)}%` : lightness}`)
+  root.style.setProperty('--ring', root.style.getPropertyValue('--primary'))
+  root.style.setProperty('--accent', `${hue} ${Math.min(50, Number(saturation.replace('%', '')))}% ${dark ? '18%' : '96%'}`)
+  root.style.setProperty('--accent-foreground', `${hue} ${saturation} ${dark ? '78%' : '30%'}`)
+}
+
 const ThemeContext = createContext<ThemeContextValue | null>(null)
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
+  const user = useAuthStore((state) => state.user)
+  const setUser = useAuthStore((state) => state.setUser)
   // Start with the stored preference, default 'system'
   const [theme, setThemeState] = useState<Theme>(() => readStoredTheme())
   // Resolved value starts from system so the first paint matches the OS
   const [resolved, setResolved] = useState<ResolvedTheme>(() => getSystemTheme())
+  const [accentColor, setAccentColorState] = useState<AccentColor>(() => (localStorage.getItem(ACCENT_STORAGE_KEY) as AccentColor) || 'clay')
+  const [customAccentHsl, setCustomAccentHsl] = useState(DEFAULT_ACCENT)
 
   // Apply class on mount + whenever theme/resolved changes
   useEffect(() => {
@@ -48,6 +78,19 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     setResolved(next)
     applyThemeClass(next)
   }, [theme])
+
+  useEffect(() => {
+    const preferences = user?.preferences
+    if (!preferences) return
+    setThemeState(preferences.background_theme || 'system')
+    setAccentColorState(preferences.accent_color || 'clay')
+    setCustomAccentHsl(preferences.custom_accent_hsl || DEFAULT_ACCENT)
+  }, [user?.preferences])
+
+  useEffect(() => {
+    const hsl = accentColor === 'custom' ? customAccentHsl : ACCENTS[accentColor]
+    applyAccent(hsl || DEFAULT_ACCENT)
+  }, [accentColor, customAccentHsl, resolved])
 
   // Listen to OS color-scheme changes when in 'system' mode
   useEffect(() => {
@@ -69,7 +112,21 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // ignore quota / privacy errors
     }
-  }, [])
+    if (user) {
+      updateMyPreferences({ background_theme: t }).then(({ user: updated }) => setUser(updated)).catch(() => undefined)
+    }
+  }, [setUser, user])
+
+  const setAccentColor = useCallback((color: AccentColor, customHsl?: string) => {
+    const nextHsl = customHsl || customAccentHsl
+    setAccentColorState(color)
+    if (customHsl) setCustomAccentHsl(customHsl)
+    try { localStorage.setItem(ACCENT_STORAGE_KEY, color) } catch { /* ignore storage errors */ }
+    if (user) {
+      updateMyPreferences({ accent_color: color, ...(customHsl ? { custom_accent_hsl: customHsl } : {}) }).then(({ user: updated }) => setUser(updated)).catch(() => undefined)
+    }
+    applyAccent(color === 'custom' ? nextHsl : ACCENTS[color])
+  }, [customAccentHsl, setUser, user])
 
   const toggle = useCallback(() => {
     // Toggle to the *opposite of currently resolved*; reset to explicit mode
@@ -77,8 +134,8 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   }, [resolved, setTheme])
 
   const value = useMemo(
-    () => ({ theme, resolved, setTheme, toggle }),
-    [theme, resolved, setTheme, toggle],
+    () => ({ theme, resolved, setTheme, toggle, accentColor, customAccentHsl, setAccentColor }),
+    [theme, resolved, setTheme, toggle, accentColor, customAccentHsl, setAccentColor],
   )
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>

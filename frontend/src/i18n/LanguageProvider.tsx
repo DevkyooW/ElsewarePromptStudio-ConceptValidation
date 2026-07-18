@@ -17,6 +17,7 @@ const zhCN: Record<string, string> = {
   Accounts: '账户',
   Collapse: '收起',
   'System ready': '系统就绪',
+  'Performance limited': '性能受限',
   'Setup required': '需要初始化',
   'Sign out': '退出登录',
   Notifications: '通知',

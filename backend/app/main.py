@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 from .core.config import settings
 from .core.middleware import setup_middleware
 from .core.onboard_manager import onboard_manager
+from .services.system_monitor import system_monitor
 
 # Configure logging
 logging.basicConfig(
@@ -60,12 +61,14 @@ from .api.config import router as config_router
 from .api.onboard import router as onboard_router
 from .api.projects import router as projects_router
 from .api.users import router as users_router
+from .api.system import router as system_router
 
 app.include_router(auth_router)
 app.include_router(config_router)
 app.include_router(onboard_router)
 app.include_router(projects_router)
 app.include_router(users_router)
+app.include_router(system_router)
 
 # Annotation module
 from .api.annotations import router as annotations_router
@@ -160,6 +163,7 @@ async def health():
         "status": "healthy",
         "version": settings.APP_VERSION,
         "onboarded": onboard_manager.is_onboarded(),
+        "system_status": system_monitor.snapshot()["status"],
     }
 
 

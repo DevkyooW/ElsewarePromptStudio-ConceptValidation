@@ -45,6 +45,7 @@ pydantic-settings>=2.6.0
 aiofiles>=24.1.0
 python-magic>=0.4.27                # MIME type detection
 pyyaml>=6.0.2                       # YAML config file parsing
+psutil>=6.1.0                       # CPU, memory, disk, and I/O monitoring
 
 # ==================== Development ====================
 pytest>=8.3.0

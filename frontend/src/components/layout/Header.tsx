@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { useAppStore } from '@/stores/appStore'
 import { useAuthStore } from '@/stores/authStore'
 import { ThemeToggle } from '@/components/theme/ThemeToggle'
@@ -5,6 +6,7 @@ import { AccentColorPicker } from '@/components/theme/AccentColorPicker'
 import { LanguageToggle } from '@/components/i18n/LanguageToggle'
 import { useTheme } from '@/components/theme/ThemeProvider'
 import { useLanguage } from '@/i18n/LanguageProvider'
+import { getSystemResourceStatus, type SystemResourceStatus } from '@/api/system'
 import { Bell, LogOut, Sparkles, UserRound } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 
@@ -14,6 +16,33 @@ export function Header() {
   const { resolved } = useTheme()
   const { t } = useLanguage()
   const navigate = useNavigate()
+  const [resourceStatus, setResourceStatus] = useState<SystemResourceStatus | null>(null)
+
+  useEffect(() => {
+    if (!user) return
+    let active = true
+    const refresh = async () => {
+      try {
+        const status = await getSystemResourceStatus()
+        if (active) setResourceStatus(status)
+      } catch {
+        // Keep the last known status when a transient monitoring request fails.
+      }
+    }
+    refresh()
+    const timer = window.setInterval(refresh, 30_000)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
+  }, [user?.user_id])
+
+  const isPerformanceLimited = isOnboarded && resourceStatus?.status === 'performance_limited'
+  const statusLabel = !isOnboarded
+    ? t('Setup required')
+    : isPerformanceLimited
+      ? t('Performance limited')
+      : t('System ready')
 
   return (
     <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-border/60 bg-background/70 px-6 backdrop-blur-md transition-colors">
@@ -27,7 +56,7 @@ export function Header() {
               Elseware Prompt Studio
             </span>
             <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-              v0.1.5
+              v0.1.7
             </span>
           </div>
         </div>
@@ -36,18 +65,18 @@ export function Header() {
       <div className="flex items-center gap-2">
         <div className="hidden items-center gap-2 rounded-full border bg-card/60 px-3 py-1.5 text-xs shadow-sm backdrop-blur sm:flex">
           <span
-            className={`relative inline-flex h-2 w-2 rounded-full ${
-              isOnboarded ? 'bg-[hsl(var(--success))]' : 'bg-[hsl(var(--warning))]'
-            }`}
+            className={`relative inline-flex h-2 w-2 rounded-full ${isPerformanceLimited
+              ? 'system-performance-indicator'
+              : isOnboarded ? 'bg-[hsl(var(--success))]' : 'bg-[hsl(var(--warning))]'}`}
           >
-            <span
+            {!isPerformanceLimited && <span
               className={`absolute inset-0 animate-ping rounded-full ${
                 isOnboarded ? 'bg-[hsl(var(--success))]' : 'bg-[hsl(var(--warning))]'
               } opacity-75`}
-            />
+            />}
           </span>
           <span className="text-muted-foreground">
-            {isOnboarded ? t('System ready') : t('Setup required')}
+            {statusLabel}
           </span>
         </div>
 

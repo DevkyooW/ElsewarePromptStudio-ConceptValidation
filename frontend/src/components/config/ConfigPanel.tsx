@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
 import { useConfigStore } from '@/stores/configStore'
-import { getAllConfig, saveSection, testModelConnection, testModelPrompt, type ModelConnectionTestResult, type ModelPromptTestResult } from '@/api/config'
+import { getAllConfig, listModelOptions, saveSection, testModelConnection, testModelPrompt, type ModelConnectionTestResult, type ModelPromptTestResult } from '@/api/config'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
 import { Textarea } from '@/components/ui/Textarea'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
-import { ExternalLink, Folder, Layers, Loader2, PlugZap, Plus, Save, Trash2 } from 'lucide-react'
+import { ExternalLink, Folder, Layers, Loader2, PlugZap, Plus, RefreshCw, Save, Trash2 } from 'lucide-react'
 import { useLanguage } from '@/i18n/LanguageProvider'
 
 const GLOBAL_SECTIONS = [
@@ -185,12 +185,21 @@ function ConfigEditor({ section, isModule, sectionData, onSave }: ConfigEditorPr
   const [isSaving, setIsSaving] = useState(false)
   const [isTestingConnection, setIsTestingConnection] = useState(false)
   const [isTestingPrompt, setIsTestingPrompt] = useState(false)
+  const [isLoadingModels, setIsLoadingModels] = useState(false)
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
   const [connectionResult, setConnectionResult] = useState<ModelConnectionTestResult | null>(null)
   const [promptResult, setPromptResult] = useState<ModelPromptTestResult | null>(null)
+  const [availableModels, setAvailableModels] = useState<string[]>([])
+  const [modelListError, setModelListError] = useState<string | null>(null)
 
   useEffect(() => {
     setEditedData(sectionData as Record<string, unknown>)
+    setAvailableModels([])
+    setModelListError(null)
+  }, [section, isModule, sectionData])
+
+  useEffect(() => {
+    if (section === 'ai' && !isModule && Object.keys(sectionData).length > 0) loadModelOptions(sectionData)
   }, [section, isModule, sectionData])
 
   async function handleSave() {
@@ -234,6 +243,33 @@ function ConfigEditor({ section, isModule, sectionData, onSave }: ConfigEditorPr
       })
     } finally {
       setIsTestingConnection(false)
+    }
+  }
+
+  function modelListRequest(data = editedData) {
+    const connection = (data.model_connection || {}) as Record<string, unknown>
+    const tiers = (data.model_tiers || {}) as Record<string, Record<string, unknown>>
+    return {
+      mode: connection.mode === '9router' ? '9router' as const : 'custom' as const,
+      protocol: connection.protocol === 'anthropic' ? 'anthropic' as const : 'openai' as const,
+      endpoint: String(connection.endpoint || ''),
+      api_key: String(connection.api_key || ''),
+      models: Object.fromEntries(['tier_1', 'tier_2', 'tier_3'].map((tier) => [tier, String(tiers[tier]?.model || '')])),
+    }
+  }
+
+  async function loadModelOptions(data = editedData) {
+    setIsLoadingModels(true)
+    setModelListError(null)
+    try {
+      const result = await listModelOptions(modelListRequest(data))
+      if (!result.success) throw new Error(result.message || t('Unable to fetch model list'))
+      setAvailableModels(result.models)
+    } catch (err: any) {
+      setAvailableModels([])
+      setModelListError(connectionTestError(err, t('Unable to fetch model list')))
+    } finally {
+      setIsLoadingModels(false)
     }
   }
 
@@ -350,7 +386,9 @@ function ConfigEditor({ section, isModule, sectionData, onSave }: ConfigEditorPr
               {t('No configuration values for this section.')}
             </p>
           ) : (
-            Object.entries(editedData).map(([key, value]) => (
+            Object.entries(editedData).map(([key, value]) => key === 'model_tiers' && section === 'ai' && !isModule ? (
+              <ModelSelectionEditor key={key} value={value as Record<string, Record<string, unknown>>} models={availableModels} loading={isLoadingModels} error={modelListError} onRefresh={loadModelOptions} onChange={(next) => updateField(key, next)} />
+            ) : (
               <ConfigField
                 key={key}
                 fieldKey={key}
@@ -389,6 +427,11 @@ const ENUM_OPTIONS: Record<string, string[]> = {
   score_model_tier: ['tier_1', 'tier_2', 'tier_3'],
   mode: ['9router', 'custom'],
   protocol: ['openai', 'anthropic'],
+}
+
+function ModelSelectionEditor({ value, models, loading, error, onRefresh, onChange }: { value: Record<string, Record<string, unknown>>; models: string[]; loading: boolean; error: string | null; onRefresh: () => void; onChange: (value: Record<string, Record<string, unknown>>) => void }) {
+  const { t } = useLanguage()
+  return <div className="space-y-4 rounded-xl border bg-muted/20 p-4"><div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="text-sm font-semibold">{t('Model selection')}</h3>{error && <p className="mt-1 text-xs text-destructive">{t('Model list unavailable')}: {t(error)}</p>}</div><Button type="button" variant="outline" size="sm" onClick={onRefresh} disabled={loading}>{loading ? <Loader2 className="animate-spin" /> : <RefreshCw />}{t('Refresh model list')}</Button></div>{['tier_1', 'tier_2', 'tier_3'].map((tier) => { const current = value[tier] || {}; const model = String(current.model || ''); return <div key={tier} className="grid gap-3 border-t pt-4 md:grid-cols-[140px_1fr]"><div><p className="text-sm font-medium">{t(tier === 'tier_1' ? 'Fast model' : tier === 'tier_2' ? 'Default model' : 'Advanced model')}</p><p className="mt-1 text-xs text-muted-foreground">{String(current.description || '')}</p></div><div className="space-y-2">{models.length > 0 && <select className="h-10 w-full rounded-xl border bg-background px-3 text-sm" value={models.includes(model) ? model : ''} onChange={(event) => event.target.value && onChange({ ...value, [tier]: { ...current, model: event.target.value } })}><option value="">{t('Choose from available models')}</option>{models.map((item) => <option key={item} value={item}>{item}</option>)}</select>}<Input value={model} placeholder={t('Enter a model name manually')} onChange={(event) => onChange({ ...value, [tier]: { ...current, model: event.target.value } })} /></div></div>})}</div>
 }
 
 const NUMBER_LIMITS: Record<string, [number, number, number]> = {
@@ -432,7 +475,7 @@ function labelFor(fieldKey: string) {
     secret_key: 'Secret Key', access_token_expire_minutes: 'Access Token Expiry (Minutes)', refresh_token_expire_days: 'Refresh Token Expiry (Days)', origins: 'Allowed Origins', allow_credentials: 'Allow Credentials', allow_methods: 'Allowed Methods', allow_headers: 'Allowed Headers', expose_headers: 'Exposed Headers',
     rate_limiting: 'Rate Limiting', default: 'Default Limit', auth: 'Authentication Limit', ai: 'AI Limit', burst_api: 'API Burst', burst_auth: 'Authentication Burst', burst_ai: 'AI Burst', ssl: 'SSL', certfile: 'Certificate File', keyfile: 'Key File', headers: 'Security Headers', hsts_max_age: 'HSTS Max Age', csp_policy: 'Content Security Policy', trusted_hosts: 'Trusted Hosts',
     max_connections: 'Maximum Connections', socket_timeout: 'Socket Timeout', decode_responses: 'Decode Responses', batch: 'Batch', dialogue: 'Dialogue', camera: 'Camera', output: 'Output', validation: 'Validation', extraction: 'Extraction', chapters: 'Chapters', episode_scoping: 'Episode Scope', comparison: 'Comparison', scoring: 'Scoring', export: 'Export', storage: 'Storage', ui: 'Interface',
-    auto_trigger: 'Auto Trigger', auto_score: 'Auto Score', initial_criteria: 'Initial Criteria', include_original: 'Include Original', include_modified: 'Include Modified', include_comparison: 'Include Comparison', include_statistics: 'Include Statistics', auto_save: 'Auto Save', default_view: 'Default View', auto_extract_characters: 'Auto Extract Characters', auto_extract_relationships: 'Auto Extract Relationships', auto_extract_scenes: 'Auto Extract Scenes', auto_extract_worldview: 'Auto Extract Worldview', auto_extract_props: 'Auto Extract Props', auto_extract_abilities: 'Auto Extract Abilities',
+    auto_trigger: 'Auto Trigger', auto_score: 'Auto Score', initial_criteria: 'Initial Criteria', include_original: 'Include Original', include_modified: 'Include Modified', include_comparison: 'Include Comparison', include_statistics: 'Include Statistics', auto_save: 'Auto Save', default_view: 'Default View', auto_extract_characters: 'Auto Extract Characters', auto_extract_relationships: 'Auto Extract Relationships', auto_extract_scenes: 'Auto Extract Scenes', auto_extract_worldview: 'Auto Extract Worldview', auto_extract_props: 'Auto Extract Props', auto_extract_abilities: 'Auto Extract Abilities', model_tiers: 'Model selection',
   }
   return labels[fieldKey] || fieldKey.replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())
 }

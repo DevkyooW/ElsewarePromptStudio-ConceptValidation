@@ -52,6 +52,15 @@ export interface ModelPromptTestResult {
   message: string
 }
 
+export interface ModelListResult {
+  success: boolean
+  models: string[]
+  endpoint: string
+  status_code?: number
+  latency_ms?: number
+  message?: string
+}
+
 // Get all config
 export async function getAllConfig(): Promise<ConfigResponse> {
   const response = await api.get('/api/config/')
@@ -144,5 +153,16 @@ export async function testModelPrompt(data: {
   model: string
 }): Promise<ModelPromptTestResult> {
   const response = await api.post('/api/config/ai/test-prompt', data)
+  return response.data
+}
+
+export async function listModelOptions(data: {
+  mode: '9router' | 'custom'
+  protocol: 'openai' | 'anthropic'
+  endpoint: string
+  api_key: string
+  models: Record<string, string>
+}): Promise<ModelListResult> {
+  const response = await api.post('/api/config/ai/models', data)
   return response.data
 }

@@ -68,6 +68,25 @@ class ModelPromptTestRequest(ModelConnectionTestRequest):
     model: str = Field(min_length=1, max_length=256)
 
 
+def _effective_endpoint(request: ModelConnectionTestRequest) -> str:
+    return settings.ROUTER_ENDPOINT.rstrip("/") if request.mode == "9router" else request.endpoint
+
+
+def _models_url(endpoint: str) -> str:
+    return f"{endpoint}/models" if endpoint.endswith("/v1") else f"{endpoint}/v1/models"
+
+
+def _model_headers(request: ModelConnectionTestRequest) -> dict[str, str]:
+    headers = {"Accept": "application/json"}
+    if request.protocol == "anthropic":
+        if request.api_key:
+            headers["x-api-key"] = request.api_key
+        headers["anthropic-version"] = "2023-06-01"
+    elif request.api_key:
+        headers["Authorization"] = f"Bearer {request.api_key}"
+    return headers
+
+
 # ==================== Config CRUD ====================
 
 
@@ -201,15 +220,9 @@ async def test_ai_connection(
     _: CurrentUser = Depends(require_admin),
 ):
     """Validate endpoint, credentials, and configured model IDs without generation."""
-    endpoint = settings.ROUTER_ENDPOINT.rstrip("/") if request.mode == "9router" else request.endpoint
-    models_url = f"{endpoint}/models" if endpoint.endswith("/v1") else f"{endpoint}/v1/models"
-    headers = {"Accept": "application/json"}
-    if request.protocol == "anthropic":
-        if request.api_key:
-            headers["x-api-key"] = request.api_key
-        headers["anthropic-version"] = "2023-06-01"
-    elif request.api_key:
-        headers["Authorization"] = f"Bearer {request.api_key}"
+    endpoint = _effective_endpoint(request)
+    models_url = _models_url(endpoint)
+    headers = _model_headers(request)
 
     started = perf_counter()
     try:
@@ -255,13 +268,43 @@ async def test_ai_connection(
     }
 
 
+@router.post("/ai/models")
+async def list_ai_models(
+    request: ModelConnectionTestRequest,
+    _: CurrentUser = Depends(require_admin),
+):
+    """List models using the selected provider protocol without generating tokens."""
+    endpoint = _effective_endpoint(request)
+    url = _models_url(endpoint)
+    started = perf_counter()
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(15.0), follow_redirects=True) as client:
+            response = await client.get(url, headers=_model_headers(request))
+    except httpx.TimeoutException:
+        return {"success": False, "models": [], "endpoint": url, "message": "Model list request timed out"}
+    except httpx.HTTPError as error:
+        return {"success": False, "models": [], "endpoint": url, "message": f"Model list request failed: {error.__class__.__name__}"}
+
+    latency_ms = round((perf_counter() - started) * 1000)
+    if not response.is_success:
+        return {"success": False, "models": [], "endpoint": url, "status_code": response.status_code, "latency_ms": latency_ms, "message": "The model service did not return a model list"}
+    try:
+        payload = response.json()
+        models = sorted({str(item.get("id")) for item in payload.get("data", []) if isinstance(item, dict) and item.get("id")}, key=str.casefold)
+    except ValueError:
+        models = []
+    if not models:
+        return {"success": False, "models": [], "endpoint": url, "status_code": response.status_code, "latency_ms": latency_ms, "message": "The model service returned an empty model list"}
+    return {"success": True, "models": models, "endpoint": url, "status_code": response.status_code, "latency_ms": latency_ms}
+
+
 @router.post("/ai/test-prompt")
 async def test_ai_prompt(
     request: ModelPromptTestRequest,
     _: CurrentUser = Depends(require_admin),
 ):
     """Run one explicit, minimal hello request after zero-token verification is unavailable."""
-    endpoint = settings.ROUTER_ENDPOINT.rstrip("/") if request.mode == "9router" else request.endpoint
+    endpoint = _effective_endpoint(request)
     headers = {"Content-Type": "application/json", "Accept": "application/json"}
     if request.protocol == "anthropic":
         if request.api_key:

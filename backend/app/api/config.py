@@ -21,6 +21,20 @@ router = APIRouter(
     dependencies=[Depends(get_current_user)],
 )
 
+ADMIN_ONLY_SECTIONS = {"database", "redis", "security", "storage"}
+
+
+def _require_section_access(section: str, current_user: CurrentUser, module: Optional[str] = None) -> None:
+    if module is None and section in ADMIN_ONLY_SECTIONS and not current_user.is_admin():
+        raise HTTPException(status_code=403, detail="Administrator access required for this configuration section")
+
+
+def _visible_config_files(current_user: CurrentUser) -> list[dict]:
+    files = config_manager.list_files()
+    if current_user.is_admin():
+        return files
+    return [item for item in files if item.get("type") == "module" or item.get("name") not in ADMIN_ONLY_SECTIONS]
+
 
 class ConfigSaveRequest(BaseModel):
     """Request body for saving config."""
@@ -91,22 +105,24 @@ def _model_headers(request: ModelConnectionTestRequest) -> dict[str, str]:
 
 
 @router.get("/")
-async def get_all_config():
+async def get_all_config(current_user: CurrentUser = Depends(get_current_user)):
     """Get all configuration (merged)."""
     try:
         all_config = config_manager.load_all()
+        if not current_user.is_admin():
+            all_config = {section: data for section, data in all_config.items() if section not in ADMIN_ONLY_SECTIONS}
         return {
             "sections": all_config,
-            "files": config_manager.list_files(),
+            "files": _visible_config_files(current_user),
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 
 @router.get("/files")
-async def list_config_files():
+async def list_config_files(current_user: CurrentUser = Depends(get_current_user)):
     """List all config files with metadata."""
-    return {"files": config_manager.list_files()}
+    return {"files": _visible_config_files(current_user)}
 
 
 @router.get("/guide")
@@ -119,7 +135,8 @@ async def get_config_guide():
 
 
 @router.get("/{section}")
-async def get_section(section: str, module: Optional[str] = None):
+async def get_section(section: str, module: Optional[str] = None, current_user: CurrentUser = Depends(get_current_user)):
+    _require_section_access(section, current_user, module)
     """Get a single config section."""
     data = config_manager.load_section(section, module)
     if not data:
@@ -190,7 +207,8 @@ async def save_section(
 
 
 @router.get("/{section}/schema")
-async def get_section_schema(section: str, module: Optional[str] = None):
+async def get_section_schema(section: str, module: Optional[str] = None, current_user: CurrentUser = Depends(get_current_user)):
+    _require_section_access(section, current_user, module)
     """Get JSON schema for a config section (for GUI form generation)."""
     schema = config_manager.get_schema(section, module)
     if not schema:
@@ -205,8 +223,9 @@ async def get_section_schema(section: str, module: Optional[str] = None):
 
 
 @router.post("/validate")
-async def validate_config(request: ValidationRequest):
+async def validate_config(request: ValidationRequest, current_user: CurrentUser = Depends(get_current_user)):
     """Dry-run validation of config data."""
+    _require_section_access(request.section, current_user, request.module)
     errors = config_manager.validate(request.section, request.data, request.module)
     return {
         "valid": len(errors) == 0,

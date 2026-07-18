@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useConfigStore } from '@/stores/configStore'
+import { useAuthStore } from '@/stores/authStore'
 import { getAllConfig, listModelOptions, saveSection, testModelConnection, testModelPrompt, type ModelConnectionTestResult, type ModelPromptTestResult } from '@/api/config'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/Button'
@@ -27,6 +28,7 @@ const MODULE_SECTIONS = [
 
 export function ConfigPanel() {
   const { t } = useLanguage()
+  const user = useAuthStore((state) => state.user)
   const {
     activeSection,
     activeModule,
@@ -36,6 +38,9 @@ export function ConfigPanel() {
     isLoading,
     setLoading,
   } = useConfigStore()
+  const globalSections = user?.role === 'admin'
+    ? GLOBAL_SECTIONS
+    : GLOBAL_SECTIONS.filter((section) => !['database', 'redis', 'security', 'storage'].includes(section.id))
 
   useEffect(() => {
     loadConfig()
@@ -61,7 +66,7 @@ export function ConfigPanel() {
         <SectionGroup
           title={t('Global')}
           icon={<Folder className="h-3.5 w-3.5" />}
-          sections={GLOBAL_SECTIONS}
+          sections={globalSections}
           activeSection={activeSection}
           activeModule={activeModule}
           onSelect={(id) => setActiveSection(id, false)}

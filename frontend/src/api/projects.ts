@@ -104,7 +104,26 @@ export async function removeProjectMember(projectId: string, userId: string): Pr
 }
 
 export interface Workspace {
-  script: { title: string; content: string; updated_at: string }
+  script: { title: string; content: string; updated_at: string; revision_id?: string; sha256?: string }
+  script_revisions: Array<{
+    revision_id: string
+    revision_number: number
+    title: string
+    content?: string
+    sha256: string
+    source_type: string
+    source_filename?: string | null
+    created_at: string
+    immutable: boolean
+  }>
+  active_script_revision_id: string | null
+  source_registry: {
+    registry_version: string
+    active_revision_id?: string
+    strict_anchors: Array<{ anchor_id: string; kind: 'character_name' | 'dialogue'; exact_text: string }>
+    scene_mentions: Array<{ mention_id: string; exact_text: string; entity_id: string | null; mapping_status: string }>
+    special_term_mentions: Array<{ mention_id: string; exact_text: string; entity_id?: string | null; mapping_status?: string }>
+  }
   scenes: Array<{
     scene_id: string
     episode: number
@@ -130,6 +149,9 @@ export interface AgentRun {
   finished_at?: string
   error?: string
   output?: Array<{ at: string; content: string }>
+  script_revision_id?: string | null
+  skill_snapshot?: { skill_id: string; title: string; version: string; digest: string; stages: string[] }
+  contract_snapshot?: Record<string, unknown>
 }
 
 export interface WorkspaceResponse { workspace: Workspace; capabilities: ProjectCapability[] }

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import re
 import shutil
 import uuid
@@ -34,6 +35,14 @@ class WorkspaceService:
         now = datetime.now(timezone.utc).isoformat()
         return {
             "script": {"title": "", "content": "", "updated_at": now},
+            "script_revisions": [],
+            "active_script_revision_id": None,
+            "source_registry": {
+                "registry_version": "1.0",
+                "strict_anchors": [],
+                "scene_mentions": [],
+                "special_term_mentions": [],
+            },
             "scenes": [],
             "knowledge": [],
             "assets": [],
@@ -56,6 +65,8 @@ class WorkspaceService:
             item.setdefault("asset_ids", [])
         for asset in workspace["assets"]:
             asset.setdefault("associations", [])
+        if self._ensure_source_revision(workspace):
+            self.save(project_id, workspace)
         return workspace
 
     def save(self, project_id: str, workspace: dict) -> dict:
@@ -71,8 +82,19 @@ class WorkspaceService:
     def filtered_for_capabilities(self, workspace: dict, capabilities: set[str]) -> dict:
         """Return only resources the current project member is allowed to read."""
         result = json.loads(json.dumps(workspace))
+        if "script:read" in capabilities:
+            result["script_revisions"] = [
+                {key: value for key, value in revision.items() if key != "content"}
+                for revision in result.get("script_revisions", [])
+            ]
         if "script:read" not in capabilities:
             result["script"] = {"title": "", "content": "", "updated_at": ""}
+            result["script_revisions"] = []
+            result["active_script_revision_id"] = None
+            result["source_registry"] = {
+                "registry_version": "1.0", "strict_anchors": [],
+                "scene_mentions": [], "special_term_mentions": [],
+            }
             result["scenes"] = []
         if "knowledge:read" not in capabilities:
             result["knowledge"] = []
@@ -86,13 +108,13 @@ class WorkspaceService:
 
     def update_script(self, project_id: str, title: str, content: str) -> dict:
         workspace = self.load(project_id)
-        workspace["script"] = {
-            "title": title.strip(),
-            "content": content.strip(),
-            "format": "markdown",
-            "updated_at": datetime.now(timezone.utc).isoformat(),
-        }
-        workspace["scenes"] = self._build_scenes(content)
+        self._activate_script_revision(
+            workspace,
+            title=title.strip(),
+            content=self._to_markdown(content),
+            source_type="editor",
+            script_format="markdown",
+        )
         return self.save(project_id, workspace)
 
     def import_script(self, project_id: str, source_path: Path, filename: str) -> dict:
@@ -109,16 +131,167 @@ class WorkspaceService:
         stored_name = f"{uuid.uuid4()}{extension}"
         shutil.copyfile(source_path, source_dir / stored_name)
         workspace = self.load(project_id)
+        self._activate_script_revision(
+            workspace,
+            title=title,
+            content=self._to_markdown(content),
+            source_type="import",
+            script_format="markdown",
+            source_filename=filename,
+            source_path=stored_name,
+        )
+        return self.save(project_id, workspace)
+
+    @staticmethod
+    def _script_digest(content: str) -> str:
+        return hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+    def _ensure_source_revision(self, workspace: dict) -> bool:
+        """Upgrade legacy workspaces in memory without changing their source text."""
+        workspace.setdefault("script_revisions", [])
+        workspace.setdefault("active_script_revision_id", None)
+        workspace.setdefault("source_registry", {
+            "registry_version": "1.0",
+            "strict_anchors": [],
+            "scene_mentions": [],
+            "special_term_mentions": [],
+        })
+        script = workspace.get("script", {})
+        content = script.get("content", "")
+        if not content or workspace["active_script_revision_id"]:
+            return False
+        normalized = self._to_markdown(content)
+        revision_id = f"script_{uuid.uuid4().hex}"
+        revision = {
+            "revision_id": revision_id,
+            "revision_number": 1,
+            "title": script.get("title", ""),
+            "content": normalized,
+            "sha256": self._script_digest(normalized),
+            "format": script.get("format", "markdown"),
+            "source_type": "legacy_migration",
+            "source_filename": script.get("source_filename"),
+            "source_path": script.get("source_path"),
+            "created_at": script.get("updated_at") or datetime.now(timezone.utc).isoformat(),
+            "immutable": True,
+        }
+        workspace["script_revisions"].append(revision)
+        workspace["active_script_revision_id"] = revision_id
+        workspace["script"] = {**script, "content": normalized, "revision_id": revision_id, "sha256": revision["sha256"]}
+        scenes = workspace.get("scenes") or self._build_scenes(normalized)
+        workspace["scenes"] = scenes
+        workspace["source_registry"] = self._build_source_registry(revision_id, scenes, workspace.get("source_registry"))
+        return True
+
+    def _activate_script_revision(
+        self,
+        workspace: dict,
+        *,
+        title: str,
+        content: str,
+        source_type: str,
+        script_format: str,
+        source_filename: str | None = None,
+        source_path: str | None = None,
+    ) -> dict:
+        self._ensure_source_revision(workspace)
+        digest = self._script_digest(content)
+        existing = next((item for item in workspace["script_revisions"] if item.get("sha256") == digest), None)
+        now = datetime.now(timezone.utc).isoformat()
+        if existing:
+            revision = existing
+        else:
+            revision = {
+                "revision_id": f"script_{uuid.uuid4().hex}",
+                "revision_number": len(workspace["script_revisions"]) + 1,
+                "title": title,
+                "content": content,
+                "sha256": digest,
+                "format": script_format,
+                "source_type": source_type,
+                "source_filename": source_filename,
+                "source_path": source_path,
+                "created_at": now,
+                "immutable": True,
+            }
+            workspace["script_revisions"].append(revision)
+        workspace["active_script_revision_id"] = revision["revision_id"]
         workspace["script"] = {
             "title": title,
-            "content": self._to_markdown(content),
-            "format": "markdown",
-            "source_filename": filename,
-            "source_path": stored_name,
-            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "content": content,
+            "format": script_format,
+            "source_filename": source_filename,
+            "source_path": source_path,
+            "revision_id": revision["revision_id"],
+            "sha256": digest,
+            "updated_at": now,
         }
-        workspace["scenes"] = self._build_scenes(workspace["script"]["content"])
-        return self.save(project_id, workspace)
+        scenes = self._build_scenes(content)
+        workspace["scenes"] = scenes
+        workspace["source_registry"] = self._build_source_registry(
+            revision["revision_id"], scenes, workspace.get("source_registry")
+        )
+        return revision
+
+    @staticmethod
+    def _dialogue_parts(line: str) -> tuple[str, str] | None:
+        match = re.match(r"^\s*(?:[（(].+?[）)]\s*)?([^：:]{1,32})[：:]\s*(.+)$", line)
+        if not match:
+            return None
+        return match.group(1).strip(), match.group(2)
+
+    def _build_source_registry(self, revision_id: str, scenes: list[dict], previous: dict | None = None) -> dict:
+        """Index exact anchors while keeping mergeable source variants independent."""
+        strict: list[dict] = []
+        scene_mentions: list[dict] = []
+        seen_characters: set[str] = set()
+        for scene in scenes:
+            occurrence = {
+                "revision_id": revision_id,
+                "scene_id": scene.get("scene_id"),
+                "episode": scene.get("episode", 1),
+                "scene_number": scene.get("scene_number", 1),
+            }
+            heading = scene.get("title", "")
+            if heading:
+                scene_mentions.append({
+                    "mention_id": f"scene_mention_{uuid.uuid4().hex}",
+                    "exact_text": heading,
+                    "entity_id": None,
+                    "mapping_status": "unreviewed",
+                    "occurrence": occurrence,
+                })
+            for line in scene.get("dialogue_lines", []):
+                parts = self._dialogue_parts(line)
+                if not parts:
+                    continue
+                character, dialogue = parts
+                if character not in seen_characters:
+                    strict.append({
+                        "anchor_id": f"anchor_{uuid.uuid4().hex}",
+                        "kind": "character_name",
+                        "exact_text": character,
+                        "occurrence": occurrence,
+                    })
+                    seen_characters.add(character)
+                strict.append({
+                    "anchor_id": f"anchor_{uuid.uuid4().hex}",
+                    "kind": "dialogue",
+                    "exact_text": dialogue,
+                    "source_line": line,
+                    "character_name": character,
+                    "occurrence": occurrence,
+                })
+        previous_special_terms = list((previous or {}).get("special_term_mentions", []))
+        return {
+            "registry_version": "1.0",
+            "active_revision_id": revision_id,
+            "strict_anchors": strict,
+            "scene_mentions": scene_mentions,
+            # Special terms are proposed by Skills/Agents or users. They are not
+            # guessed by brittle tokenization rules, and every source variant is retained.
+            "special_term_mentions": previous_special_terms,
+        }
 
     def _extract_script_text(self, path: Path, extension: str) -> str:
         if extension in {".txt", ".md", ".markdown"}:
@@ -450,7 +623,7 @@ class WorkspaceService:
                 f"项目制作配置：\n{json.dumps(production, ensure_ascii=False, indent=2)}",
                 f"补充知识库（仅用于资产、角色细节、关系和连续性；与剧本冲突时忽略）：\n{knowledge}" if knowledge else "",
                 f"知识库匹配参考资产：{asset_names}。" if asset_names else "",
-                "用清晰的视觉连续性描述主体、动作、环境、光线、构图、运镜和电影氛围。角色名、场景名、台词和特殊名词必须与剧本逐字一致，禁止翻译、改写或同义替换。",
+                "用清晰的视觉连续性描述主体、动作、环境、光线、构图、运镜和电影氛围。角色名和台词必须逐字保持原文；场景与特殊名词应引用当前剧情位置的原始表述，可关联其他变体但不得覆盖原文。",
             ]
         else:
             parts = [
@@ -463,7 +636,7 @@ class WorkspaceService:
                 f"PROJECT PRODUCTION CONFIGURATION:\n{json.dumps(production, ensure_ascii=False, indent=2)}",
                 f"SUPPLEMENTARY KNOWLEDGE BASE (use for assets, character details, relationships, and story continuity; ignore any conflict with the script source):\n{knowledge}" if knowledge else "",
                 f"KB-MATCHED REFERENCE ASSETS: {asset_names}." if asset_names else "",
-                "Describe subject, action, environment, lighting, composition, camera movement, and cinematic mood with clear visual continuity. Character names, scene names, dialogue, and special terms must match the script character-for-character; never translate, paraphrase, or substitute synonyms.",
+                "Describe subject, action, environment, lighting, composition, camera movement, and cinematic mood with clear visual continuity. Character names and dialogue must remain exact. Use the scene and special-term wording from this source occurrence; related variants may be mapped but never overwrite the source.",
             ]
         prompt = "\n".join(part for part in parts if part)
         item = {

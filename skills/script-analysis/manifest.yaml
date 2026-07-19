@@ -1,0 +1,17 @@
+id: script-analysis
+title: Script Analysis
+version: 1.0.0
+stages:
+  - script_breakdown
+inputs:
+  - active_script_revision
+  - project_contract
+  - source_registry
+  - knowledge
+  - linked_assets
+outputs:
+  - scene_breakdown_draft
+  - knowledge_draft
+  - entity_mapping_proposal
+apply_mode: review_required
+references: []

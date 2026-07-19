@@ -206,10 +206,17 @@ async def get_workspace(project_id: str, current_user: CurrentUser = Depends(get
     capabilities = project_service.capabilities_for(project, current_user.user_id, _role(current_user))
     workspace = workspace_service.filtered_for_capabilities(workspace_service.load(project_id), capabilities)
     workspace["agent_runs"] = [
-        run for run in workspace.get("agent_runs", [])
+        run for run in project_agent_service._all_runs(project_id)
         if project_agent_service.can_view_run(run, current_user.user_id, current_user.is_admin())
-    ]
+    ] if ProjectCapability.AGENT_RUN.value in capabilities else []
     return {"workspace": workspace, "capabilities": sorted(capabilities)}
+
+
+@router.get("/{project_id}/contract")
+async def get_project_contract(project_id: str, current_user: CurrentUser = Depends(get_current_user)):
+    _require_capability(project_id, current_user, ProjectCapability.SCRIPT_READ)
+    from ..services.project_contract_service import project_contract_service
+    return {"contract": project_contract_service.build(project_id)}
 
 
 @router.put("/{project_id}/script")
@@ -432,6 +439,10 @@ async def run_script_analysis_agent(project_id: str, current_user: CurrentUser =
             result = await project_agent_service.run_script_analysis(
                 project_id,
                 on_output=lambda content: project_agent_service.append_output(project_id, run["run_id"], content),
+                script_revision_id=run.get("script_revision_id"),
+                skill_context=run.get("skill_context_snapshot"),
+                contract_text=run.get("contract_text_snapshot"),
+                working_language=run.get("contract_snapshot", {}).get("working_language"),
             )
             project_agent_service.finish_run(project_id, run["run_id"], result=result["result"])
         except (ValueError, AgentProviderError, httpx.HTTPError) as error:

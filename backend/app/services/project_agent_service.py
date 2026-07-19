@@ -15,9 +15,11 @@ import httpx
 
 from ..core.config import settings
 from ..core.config_manager import config_manager
-from ..core.project_presets import project_working_language
 from ..models.user import UserRole
+from .agent_run_store import agent_run_store
+from .project_contract_service import project_contract_service
 from .project_service import project_service
+from .skill_runtime_service import skill_runtime_service
 from .user_service import user_service
 from .workspace_service import workspace_service
 
@@ -36,32 +38,14 @@ class ProjectAgentService:
 
     @staticmethod
     def _project_contract(project_id: str) -> tuple[str, str]:
-        project = project_service.get_project(project_id)
-        config = project.config if project else {}
-        language = project_working_language(config)
-        language_name = "Simplified Chinese" if language == "zh-CN" else "English"
-        production = json.dumps(config.get("production", {}), ensure_ascii=False, indent=2)
-        contract = (
-            f"PROJECT WORKING LANGUAGE: {language_name}. Write every derived explanation, summary, "
-            "knowledge description, shot description, camera note, and final prompt in that language.\n"
-            "SOURCE-FIDELITY RED LINE: Treat character names, scene names/headings, dialogue, and "
-            "story-specific or special terms as immutable source tokens. Copy them character-for-character "
-            "from the script. Never translate, transliterate, normalize, abbreviate, paraphrase, or replace "
-            "them with synonyms, even when the surrounding output uses another language. If unsure, quote "
-            "the source spelling exactly or omit the claim.\n"
-            f"PROJECT PRODUCTION CONFIGURATION:\n{production}"
-        )
+        language, contract, _structured = project_contract_service.render(project_id)
         return language, contract
 
-    def list_skills(self) -> list[dict[str, str]]:
-        skills = []
-        if not self.skills_dir.exists():
-            return skills
-        for path in sorted(self.skills_dir.glob("*/SKILL.md")):
-            text = path.read_text(encoding="utf-8")
-            title = next((line[2:].strip() for line in text.splitlines() if line.startswith("# ")), path.parent.name)
-            skills.append({"id": path.parent.name, "title": title, "path": str(path)})
-        return skills
+    def list_skills(self) -> list[dict[str, Any]]:
+        return [
+            {"id": item["skill_id"], "title": item["title"], "version": item["version"], "digest": item["digest"], "stages": item["stages"]}
+            for item in skill_runtime_service.list()
+        ]
 
     def _model_connection(self) -> dict[str, str]:
         """Return the only model connection Agent engines are allowed to use."""
@@ -105,22 +89,36 @@ class ProjectAgentService:
     def start_run(self, project_id: str, created_by: str) -> dict[str, Any]:
         engine = self.selected_engine()
         provider = self._model_connection()
-        language, _contract = self._project_contract(project_id)
+        language, contract_text, contract = project_contract_service.render(project_id)
+        skill = skill_runtime_service.load("script-analysis", stage="script_breakdown")
         run = {
             "run_id": f"agent_{uuid.uuid4().hex}",
             "skill_id": "script-analysis",
             "provider_id": provider["id"],
             "engine": engine,
             "model": provider["model"],
+            "skill_snapshot": skill.snapshot(),
+            "skill_context_snapshot": skill.prompt_context(),
+            "contract_snapshot": contract,
+            "contract_text_snapshot": contract_text,
+            "script_revision_id": contract.get("active_script_revision_id"),
             "created_by": created_by,
             "status": "running",
             "created_at": datetime.now(timezone.utc).isoformat(),
             "output": [{"at": datetime.now(timezone.utc).isoformat(), "content": "[system] 正在等待 Agent 引擎…" if language == "zh-CN" else "[system] Waiting for Agent engine..."}],
         }
-        workspace = workspace_service.load(project_id)
-        workspace.setdefault("agent_runs", []).append(run)
-        workspace_service.save(project_id, workspace)
+        agent_run_store.save(project_id, run)
         return run
+
+    @staticmethod
+    def _all_runs(project_id: str) -> list[dict[str, Any]]:
+        stored = agent_run_store.list(project_id)
+        known = {item.get("run_id") for item in stored}
+        legacy = [
+            item for item in workspace_service.load(project_id).get("agent_runs", [])
+            if item.get("run_id") not in known
+        ]
+        return sorted([*stored, *legacy], key=lambda item: item.get("created_at", ""), reverse=True)
 
     @staticmethod
     def can_view_run(run: dict[str, Any], user_id: str, is_admin: bool) -> bool:
@@ -142,11 +140,13 @@ class ProjectAgentService:
         projects = project_service.list_for_user(user_id, UserRole.ADMIN if is_admin else UserRole.MEMBER)
         items: list[dict[str, Any]] = []
         for project in projects:
-            workspace = workspace_service.load(project.project_id)
-            for stored_run in workspace.get("agent_runs", []):
+            for stored_run in self._all_runs(project.project_id):
                 if not self.can_view_run(stored_run, user_id, is_admin):
                     continue
-                run = {key: value for key, value in stored_run.items() if key not in {"output", "result"}}
+                run = {
+                    key: value for key, value in stored_run.items()
+                    if key not in {"output", "result", "skill_context_snapshot", "contract_text_snapshot", "contract_snapshot"}
+                }
                 run["project_id"] = project.project_id
                 run["project_name"] = project.name
                 run["output_count"] = len(stored_run.get("output", []))
@@ -171,14 +171,15 @@ class ProjectAgentService:
         return result
 
     def get_run(self, project_id: str, run_id: str) -> dict[str, Any] | None:
-        workspace = workspace_service.load(project_id)
-        return next((run for run in workspace.get("agent_runs", []) if run.get("run_id") == run_id), None)
+        stored = agent_run_store.get(project_id, run_id)
+        if stored:
+            return stored
+        return next((run for run in workspace_service.load(project_id).get("agent_runs", []) if run.get("run_id") == run_id), None)
 
     def append_output(self, project_id: str, run_id: str, content: str) -> None:
         if not content:
             return
-        workspace = workspace_service.load(project_id)
-        run = next((item for item in workspace.get("agent_runs", []) if item.get("run_id") == run_id), None)
+        run = self.get_run(project_id, run_id)
         if not run:
             return
         output = run.setdefault("output", [])
@@ -186,11 +187,10 @@ class ProjectAgentService:
         # Keep stored terminal output useful without allowing an unbounded file.
         if len(output) > 2000:
             del output[:-2000]
-        workspace_service.save(project_id, workspace)
+        agent_run_store.save(project_id, run)
 
     def finish_run(self, project_id: str, run_id: str, *, result: dict[str, Any] | None = None, error: str | None = None) -> None:
-        workspace = workspace_service.load(project_id)
-        run = next((item for item in workspace.get("agent_runs", []) if item.get("run_id") == run_id), None)
+        run = self.get_run(project_id, run_id)
         if not run:
             return
         run["status"] = "failed" if error else "completed"
@@ -204,15 +204,46 @@ class ProjectAgentService:
             language, _contract = self._project_contract(project_id)
             message = "[system] 运行已完成。" if language == "zh-CN" else "[system] Run completed."
             run.setdefault("output", []).append({"at": datetime.now(timezone.utc).isoformat(), "content": message})
-        workspace_service.save(project_id, workspace)
+        agent_run_store.save(project_id, run)
 
-    async def run_script_analysis(self, project_id: str, engine: str | None = None, on_output: Callable[[str], None] | None = None) -> dict[str, Any]:
+    def recover_interrupted_runs(self) -> int:
+        """Mark pre-restart in-flight jobs as recoverable failures instead of leaving phantom runs."""
+        recovered = 0
+        for project_id in agent_run_store.project_ids():
+            for run in agent_run_store.list(project_id):
+                if run.get("status") != "running":
+                    continue
+                run["status"] = "failed"
+                run["finished_at"] = datetime.now(timezone.utc).isoformat()
+                run["error"] = "Agent process was interrupted by a service restart. The persisted conversation is available; start a new run to retry."
+                run.setdefault("output", []).append({"at": run["finished_at"], "content": f"[error] {run['error']}"})
+                agent_run_store.save(project_id, run)
+                recovered += 1
+        return recovered
+
+    async def run_script_analysis(
+        self,
+        project_id: str,
+        engine: str | None = None,
+        on_output: Callable[[str], None] | None = None,
+        *,
+        script_revision_id: str | None = None,
+        skill_context: str | None = None,
+        contract_text: str | None = None,
+        working_language: str | None = None,
+    ) -> dict[str, Any]:
         engine = engine or self.selected_engine()
         emit = on_output or (lambda _content: None)
-        language, project_contract = self._project_contract(project_id)
+        current_language, current_contract, _contract_snapshot = project_contract_service.render(project_id)
+        language = working_language or current_language
+        project_contract = contract_text or current_contract
         emit("[system] 正在加载剧本、知识库和关联资产…" if language == "zh-CN" else "[system] Loading script, knowledge base, and linked assets...")
         workspace = workspace_service.load(project_id)
-        script = workspace["script"].get("content", "").strip()
+        revision = next(
+            (item for item in workspace.get("script_revisions", []) if item.get("revision_id") == script_revision_id),
+            None,
+        ) if script_revision_id else None
+        script = (revision or workspace["script"]).get("content", "").strip()
         if not script:
             raise ValueError("Save a script before starting the Script Analysis skill")
         provider = self._model_connection()
@@ -224,8 +255,8 @@ class ProjectAgentService:
 
         emit(f"[system] 已连接 {provider['id']}，使用模型 {provider['model']}。" if language == "zh-CN" else f"[system] Connected to {provider['id']} using model {provider['model']}.")
 
-        skill_path = self.skills_dir / "script-analysis" / "SKILL.md"
-        skill = skill_path.read_text(encoding="utf-8") if skill_path.exists() else ""
+        skill = skill_runtime_service.load("script-analysis", stage="script_breakdown")
+        resolved_skill_context = skill_context or skill.prompt_context()
         knowledge_entries, linked_assets = workspace_service.knowledge_context(project_id, script)
         knowledge_context = "\n\n".join(
             f"[{item.get('kind', 'general')}] {item['title']}\nTags: {', '.join(item['tags']) or 'none'}\n{item['content']}"
@@ -234,20 +265,28 @@ class ProjectAgentService:
         asset_context = ", ".join(asset["filename"] for asset in linked_assets)
         system = (
             "You are Elseware's script analysis agent. Return JSON only with keys "
-            "scenes (array) and knowledge (array). Each scene needs source_scene_number, title, summary, "
+            "scenes (array), knowledge (array), and entity_mapping_proposals (array). Each scene needs source_scene_number, title, summary, "
             "and shots (array of description, camera, duration_seconds). Each knowledge "
-            "item needs title, content, tags. The project script is authoritative. Use the "
+            "item needs title, content, tags. Each mapping proposal identifies a scene or special_term, "
+            "lists exact source variants, and explains why they may represent one entity; proposals never rewrite source text. "
+            "The project script is authoritative. Use the "
             "knowledge base only to resolve assets, character details, relationships, and "
             "continuity; if it conflicts with or is uncertain against the script, follow the "
             "script and do not invent facts.\n\n"
             f"PROJECT KNOWLEDGE BASE:\n{knowledge_context or 'No knowledge entries.'}\n\n"
-            f"KB-LINKED ASSETS: {asset_context or 'None'}\n\n{project_contract}\n\n{skill}"
+            f"KB-LINKED ASSETS: {asset_context or 'None'}\n\n{project_contract}\n\n{resolved_skill_context}"
         )
+        source_scenes = workspace_service._build_scenes(script) if revision else workspace.get("scenes", [])
         source_map = "\n\n".join(
             f"SOURCE SCENE {index}\n{scene.get('source_text', '')}"
-            for index, scene in enumerate(workspace.get("scenes", []), start=1)
+            for index, scene in enumerate(source_scenes, start=1)
         )
-        user_prompt = f"Project script:\n{script}\n\nAUTHORITATIVE SOURCE SCENE MAP:\n{source_map}"
+        source_registry = workspace_service._build_source_registry(script_revision_id, source_scenes) if revision else workspace.get("source_registry", {})
+        source_registry_text = json.dumps(source_registry, ensure_ascii=False, indent=2)
+        user_prompt = (
+            f"Project script:\n{script}\n\nAUTHORITATIVE SOURCE SCENE MAP:\n{source_map}\n\n"
+            f"SOURCE FIDELITY REGISTRY (exact anchors and variant-preserving mentions):\n{source_registry_text}"
+        )
         payload = {
             "model": provider["model"],
             "temperature": 0.2,
@@ -351,8 +390,23 @@ class ProjectAgentService:
                         "additionalProperties": False,
                     },
                 },
+                "entity_mapping_proposals": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "entity_type": {"type": "string", "enum": ["scene", "special_term"]},
+                            "proposed_entity_label": {"type": "string"},
+                            "variants": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+                            "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+                            "rationale": {"type": "string"},
+                        },
+                        "required": ["entity_type", "proposed_entity_label", "variants", "confidence", "rationale"],
+                        "additionalProperties": False,
+                    },
+                },
             },
-            "required": ["scenes", "knowledge"],
+            "required": ["scenes", "knowledge", "entity_mapping_proposals"],
             "additionalProperties": False,
         } if structured else None
         body = {

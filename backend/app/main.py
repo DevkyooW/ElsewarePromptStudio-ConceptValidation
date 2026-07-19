@@ -105,6 +105,14 @@ async def startup_event():
     else:
         logger.info("Onboarding completed. Application ready.")
 
+    try:
+        from .services.project_agent_service import project_agent_service
+        recovered = project_agent_service.recover_interrupted_runs()
+        if recovered:
+            logger.warning("Recovered %d interrupted project Agent run(s)", recovered)
+    except Exception as e:
+        logger.warning(f"Failed to recover persisted project Agent runs: {e}")
+
     # Start background comparison task manager
     try:
         from .tasks.comparison_task import task_manager

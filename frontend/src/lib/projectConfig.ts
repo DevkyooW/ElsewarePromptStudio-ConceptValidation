@@ -69,10 +69,20 @@ export const PROJECT_PRESETS: Record<string, ProductionConfig> = {
   short: { ...SKILL_BASELINE, preset_id: 'cinematic_short', aspect_ratio: '16:9' },
 }
 
-export function productionConfigFrom(value: Record<string, unknown> | undefined): ProductionConfig {
+export function projectPreset(projectType: string, preserve?: ProductionConfig): ProductionConfig {
+  const source = PROJECT_PRESETS[projectType] || PROJECT_PRESETS.vertical_drama
+  return {
+    ...source,
+    genres: preserve ? [...preserve.genres] : [...source.genres],
+    reference_works: preserve ? [...preserve.reference_works] : [...source.reference_works],
+    negative_directions: [...source.negative_directions],
+  }
+}
+
+export function productionConfigFrom(value: Record<string, unknown> | undefined, projectType?: string): ProductionConfig {
   const source = ((value as ProjectConfig | undefined)?.production || {}) as Partial<ProductionConfig>
   return {
-    ...emptyProductionConfig(),
+    ...(projectType ? projectPreset(projectType) : emptyProductionConfig()),
     ...source,
     genres: Array.isArray(source.genres) ? source.genres : [],
     reference_works: Array.isArray(source.reference_works) ? source.reference_works : [],
@@ -81,11 +91,14 @@ export function productionConfigFrom(value: Record<string, unknown> | undefined)
 }
 
 export function compactProjectConfig(existing: Record<string, unknown> | undefined, production: ProductionConfig): ProjectConfig {
-  const clean = Object.fromEntries(
-    Object.entries(production).filter(([, value]) => Array.isArray(value) ? value.length > 0 : Boolean(value)),
-  )
   const base = { ...(existing || {}) }
-  if (Object.keys(clean).length > 0) return { ...base, production: clean }
-  delete base.production
-  return base
+  return {
+    ...base,
+    production: {
+      ...production,
+      genres: [...production.genres],
+      reference_works: [...production.reference_works],
+      negative_directions: [...production.negative_directions],
+    },
+  }
 }

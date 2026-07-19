@@ -456,6 +456,8 @@ const zhCN: Record<string, string> = {
   'These settings become project context for Skills and Agents. Leave any field blank when it should not constrain the project.': '这些配置会成为 Skill 和 Agent 的项目上下文。不希望形成约束的字段可以留空。',
   'Apply recommended {type} preset': '应用推荐的{type}预设',
   'Clear optional settings': '清空可选配置',
+  'Recommended values are applied from the project type and built-in Skills. Adjust them when needed; fields that should not constrain the project may still be left blank.': '系统已根据内容类型和内置 Skill 应用推荐值。需要时可以调整；不应形成项目约束的单项仍可留空。',
+  'Restore recommended {type} preset': '恢复推荐的{type}预设',
   Genres: '题材',
   'Genre: fantasy': '玄幻', 'Genre: urban': '都市', 'Genre: family': '家庭', 'Genre: palace': '宫斗', 'Genre: mythology': '神话',
   'Genre: oddity': '猎奇', 'Genre: historical': '古装', 'Genre: suspense': '悬疑', 'Genre: science_fiction': '科幻', 'Genre: comedy': '喜剧',

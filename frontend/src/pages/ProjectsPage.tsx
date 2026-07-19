@@ -15,8 +15,8 @@ import { CalendarDays, FolderKanban, HardDrive, Pencil, Plus, Trash2, UserPlus, 
 import { useLanguage } from '@/i18n/LanguageProvider'
 import { getSection } from '@/api/config'
 import {
-  compactProjectConfig, emptyProductionConfig, GENRE_OPTIONS, PROJECT_PRESETS,
-  productionConfigFrom, type ProductionConfig,
+  compactProjectConfig, GENRE_OPTIONS, productionConfigFrom, projectPreset,
+  type ProductionConfig,
 } from '@/lib/projectConfig'
 
 const CAPABILITIES: Array<[ProjectCapability, string]> = [
@@ -36,7 +36,7 @@ type ProjectDraft = {
 
 const emptyDraft = (): ProjectDraft => ({
   name: '', project_type: 'vertical_drama', description: '', start_date: '', target_end_date: '',
-  config: {}, production: emptyProductionConfig(),
+  config: {}, production: projectPreset('vertical_drama'),
 })
 const DEFAULT_FRONTEND_PROJECT_LIMIT = 10
 
@@ -177,7 +177,7 @@ function ProjectModal({ title, submitLabel, initial, onClose, onSubmit }: { titl
     start_date: initial.start_date || '',
     target_end_date: initial.target_end_date || '',
     config: initial.config || {},
-    production: productionConfigFrom(initial.config),
+    production: productionConfigFrom(initial.config, initial.project_type),
   } : emptyDraft())
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -186,20 +186,19 @@ function ProjectModal({ title, submitLabel, initial, onClose, onSubmit }: { titl
     try { await onSubmit(draft) } catch (err: any) { setError(projectErrorMessage(err, t('Failed to save project'))) } finally { setSaving(false) }
   }
   const setProduction = (patch: Partial<ProductionConfig>) => setDraft((value) => ({ ...value, production: { ...value.production, ...patch, preset_id: patch.preset_id ?? '' } }))
-  const applyRecommendedPreset = () => setDraft((value) => ({ ...value, production: { ...(PROJECT_PRESETS[value.project_type] || emptyProductionConfig()), genres: value.production.genres, reference_works: value.production.reference_works } }))
+  const applyRecommendedPreset = () => setDraft((value) => ({ ...value, production: projectPreset(value.project_type, value.production) }))
   const toggleGenre = (genre: string, checked: boolean) => setProduction({ genres: checked ? [...draft.production.genres, genre] : draft.production.genres.filter((item) => item !== genre) })
   return <Modal title={title} onClose={onClose}><form className="space-y-4" onSubmit={submit}>
     {error && <p className="text-sm text-destructive">{error}</p>}
     <Field label={t('Project name')}><Input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} required /></Field>
-    <Field label={t('Content type')}><select className="h-10 w-full rounded-xl border bg-background px-3 text-sm" value={draft.project_type} onChange={(e) => setDraft({ ...draft, project_type: e.target.value })}><option value="vertical_drama">{t('Vertical drama')}</option><option value="horizontal_drama">{t('Horizontal drama')}</option><option value="film">{t('Film')}</option><option value="short">{t('Short')}</option></select></Field>
+    <Field label={t('Content type')}><select className="h-10 w-full rounded-xl border bg-background px-3 text-sm" value={draft.project_type} onChange={(e) => { const projectType = e.target.value; setDraft((value) => ({ ...value, project_type: projectType, production: projectPreset(projectType, value.production) })) }}><option value="vertical_drama">{t('Vertical drama')}</option><option value="horizontal_drama">{t('Horizontal drama')}</option><option value="film">{t('Film')}</option><option value="short">{t('Short')}</option></select></Field>
     <Field label={t('Description')}><Textarea value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} /></Field>
     <div className="grid gap-4 sm:grid-cols-2"><Field label={t('Start date')}><Input type="date" value={draft.start_date} onChange={(e) => setDraft({ ...draft, start_date: e.target.value })} /></Field><Field label={t('Target end date')}><Input type="date" value={draft.target_end_date} onChange={(e) => setDraft({ ...draft, target_end_date: e.target.value })} /></Field></div>
-    <details className="rounded-xl border bg-muted/10 p-4" open={Boolean(initial && Object.keys(initial.config?.production || {}).length)}>
-      <summary className="cursor-pointer select-none font-medium">{t('Optional production settings')}</summary>
-      <p className="mt-2 text-xs text-muted-foreground">{t('These settings become project context for Skills and Agents. Leave any field blank when it should not constrain the project.')}</p>
+    <section className="rounded-xl border bg-muted/10 p-4">
+      <h3 className="font-medium">{t('Production settings')}</h3>
+      <p className="mt-2 text-xs text-muted-foreground">{t('Recommended values are applied from the project type and built-in Skills. Adjust them when needed; fields that should not constrain the project may still be left blank.')}</p>
       <div className="mt-4 flex flex-wrap gap-2">
-        <Button type="button" size="sm" variant="outline" onClick={applyRecommendedPreset}>{t('Apply recommended {type} preset', { type: t(projectTypeLabel(draft.project_type)) })}</Button>
-        <Button type="button" size="sm" variant="ghost" onClick={() => setDraft((value) => ({ ...value, production: emptyProductionConfig() }))}>{t('Clear optional settings')}</Button>
+        <Button type="button" size="sm" variant="outline" onClick={applyRecommendedPreset}>{t('Restore recommended {type} preset', { type: t(projectTypeLabel(draft.project_type)) })}</Button>
       </div>
       <div className="mt-5 space-y-5">
         <fieldset><legend className="mb-2 text-sm font-medium">{t('Genres')}</legend><div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{GENRE_OPTIONS.map((genre) => <label className="flex items-center gap-2 text-sm" key={genre}><input type="checkbox" checked={draft.production.genres.includes(genre)} onChange={(event) => toggleGenre(genre, event.target.checked)} />{t(`Genre: ${genre}`)}</label>)}</div></fieldset>
@@ -218,7 +217,7 @@ function ProjectModal({ title, submitLabel, initial, onClose, onSubmit }: { titl
         <Field label={t('Reference works')}><Textarea className="min-h-20" value={draft.production.reference_works.join('\n')} onChange={(e) => setProduction({ reference_works: lines(e.target.value) })} placeholder={t('Optional, one work per line')} /></Field>
         <Field label={t('Negative directions')}><Textarea className="min-h-24" value={draft.production.negative_directions.join('\n')} onChange={(e) => setProduction({ negative_directions: lines(e.target.value) })} placeholder={t('One constraint per line')} /></Field>
       </div>
-    </details>
+    </section>
     {initial && <p className="text-xs text-muted-foreground">{t('Created on {date}', { date: new Date(initial.created_at).toLocaleDateString() })}</p>}
     <div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={onClose} disabled={saving}>{t('Cancel')}</Button><Button type="submit" disabled={saving}>{saving ? t('Saving…') : submitLabel}</Button></div>
   </form></Modal>

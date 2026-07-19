@@ -5,6 +5,8 @@ from datetime import date, datetime, timezone
 from enum import Enum
 import uuid
 
+from ..core.project_presets import project_config_with_defaults
+
 
 class ProjectMemberRole(str, Enum):
     OWNER = "owner"
@@ -114,7 +116,7 @@ class Project:
                 uid: ProjectMember.from_dict(member)
                 for uid, member in data.get("members", {}).items()
             },
-            config=data.get("config", {}),
+            config=project_config_with_defaults(data.get("config"), data.get("project_type", "vertical_drama")),
             created_at=datetime.fromisoformat(data["created_at"])
             if data.get("created_at")
             else datetime.now(timezone.utc),

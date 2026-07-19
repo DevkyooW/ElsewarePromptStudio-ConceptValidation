@@ -279,7 +279,7 @@ function ProjectDetails({ project }: { project: Project }) {
   const { t } = useLanguage()
   const owner = project.member_profiles[project.owner_id]
   const collaborators = Object.values(project.members).filter((member) => member.user_id !== project.owner_id)
-  const production = productionConfigFrom(project.config)
+  const production = productionConfigFrom(project.config, project.project_type)
   const productionItems = [
     ['Seedance version', production.seedance_version],
     ['Aspect ratio', production.aspect_ratio],

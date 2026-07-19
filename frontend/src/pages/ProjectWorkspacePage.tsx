@@ -2,6 +2,7 @@ import { ChangeEvent, FormEvent, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, Bot, BookOpen, Download, FileText, FolderOpen, ImagePlus, Info, Link2, Monitor, Sparkles, Terminal, Trash2, Upload, Users, WandSparkles, X } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
+import { Badge } from '@/components/ui/Badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
 import { Input } from '@/components/ui/Input'
 import { Textarea } from '@/components/ui/Textarea'
@@ -37,6 +38,7 @@ import {
 } from '@/api/projects'
 import { useAppStore } from '@/stores/appStore'
 import { useLanguage } from '@/i18n/LanguageProvider'
+import { productionConfigFrom } from '@/lib/projectConfig'
 
 type Tab = 'details' | 'script' | 'breakdown' | 'knowledge' | 'assets' | 'prompts'
 
@@ -277,13 +279,29 @@ function ProjectDetails({ project }: { project: Project }) {
   const { t } = useLanguage()
   const owner = project.member_profiles[project.owner_id]
   const collaborators = Object.values(project.members).filter((member) => member.user_id !== project.owner_id)
+  const production = productionConfigFrom(project.config)
+  const productionItems = [
+    ['Seedance version', production.seedance_version],
+    ['Aspect ratio', production.aspect_ratio],
+    ['Frame rate', production.frame_rate],
+    ['Dialogue language', production.dialogue_language],
+    ['Media type', production.media_type ? t(production.media_type) : ''],
+    ['Camera body', production.camera_body],
+    ['Lens package', production.lens_package],
+    ['Color style', production.color_style],
+    ['Tonal style', production.tonal_style],
+    ['Sound direction', production.sound_direction],
+    ['Reference works', production.reference_works.join(' · ')],
+    ['Negative directions', production.negative_directions.join(' · ')],
+  ].filter(([, value]) => value)
   const displayName = (userId: string) => {
     const profile = project.member_profiles[userId]
     return profile?.nickname || profile?.username || profile?.email || t('Unknown collaborator')
   }
   const formatDate = (value: string | null) => value ? new Date(value).toLocaleDateString() : t('Not set')
   return <div className="space-y-4">
-    <Card><CardHeader><CardTitle>{t('Project details')}</CardTitle></CardHeader><CardContent className="grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4"><div><p className="text-xs text-muted-foreground">{t('Project type')}</p><p className="mt-1 font-medium">{t(project.project_type)}</p></div><div><p className="text-xs text-muted-foreground">{t('Created at')}</p><p className="mt-1 font-medium">{formatDate(project.created_at)}</p></div><div><p className="text-xs text-muted-foreground">{t('Start date')}</p><p className="mt-1 font-medium">{formatDate(project.start_date)}</p></div><div><p className="text-xs text-muted-foreground">{t('Target end date')}</p><p className="mt-1 font-medium">{formatDate(project.target_end_date)}</p></div>{project.description && <div className="sm:col-span-2 lg:col-span-4"><p className="text-xs text-muted-foreground">{t('Description')}</p><p className="mt-1 whitespace-pre-wrap">{project.description}</p></div>}</CardContent></Card>
+    <Card><CardHeader><CardTitle>{t('Project details')}</CardTitle></CardHeader><CardContent className="grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4"><div><p className="text-xs text-muted-foreground">{t('Project type')}</p><p className="mt-1 font-medium">{t(({ vertical_drama: 'Vertical drama', horizontal_drama: 'Horizontal drama', film: 'Film', short: 'Short' } as Record<string, string>)[project.project_type] || project.project_type)}</p></div><div><p className="text-xs text-muted-foreground">{t('Created at')}</p><p className="mt-1 font-medium">{formatDate(project.created_at)}</p></div><div><p className="text-xs text-muted-foreground">{t('Start date')}</p><p className="mt-1 font-medium">{formatDate(project.start_date)}</p></div><div><p className="text-xs text-muted-foreground">{t('Target end date')}</p><p className="mt-1 font-medium">{formatDate(project.target_end_date)}</p></div>{project.description && <div className="sm:col-span-2 lg:col-span-4"><p className="text-xs text-muted-foreground">{t('Description')}</p><p className="mt-1 whitespace-pre-wrap">{project.description}</p></div>}</CardContent></Card>
+    {(production.genres.length > 0 || productionItems.length > 0) && <Card><CardHeader><CardTitle>{t('Production settings')}</CardTitle></CardHeader><CardContent className="space-y-4">{production.genres.length > 0 && <div><p className="text-xs text-muted-foreground">{t('Genres')}</p><div className="mt-2 flex flex-wrap gap-2">{production.genres.map((genre) => <Badge key={genre} variant="secondary">{t(`Genre: ${genre}`)}</Badge>)}</div></div>}<div className="grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-3">{productionItems.map(([label, value]) => <div key={label}><p className="text-xs text-muted-foreground">{t(label)}</p><p className="mt-1 whitespace-pre-wrap font-medium">{value}</p></div>)}</div></CardContent></Card>}
     <div className="grid gap-4 lg:grid-cols-2"><Card><CardHeader><CardTitle>{t('Project creator')}</CardTitle></CardHeader><CardContent><div className="flex items-center gap-3"><div className="grid h-9 w-9 place-items-center rounded-full bg-primary/10 text-primary"><Users className="h-4 w-4" /></div><div><p className="font-medium">{owner?.nickname || owner?.username || owner?.email || displayName(project.owner_id)}</p>{owner?.username && <p className="text-xs text-muted-foreground">@{owner.username}</p>}</div></div></CardContent></Card><Card><CardHeader><CardTitle>{t('Collaborators')}</CardTitle></CardHeader><CardContent>{collaborators.length === 0 ? <p className="text-sm text-muted-foreground">{t('No collaborators')}</p> : <div className="space-y-3">{collaborators.map((member) => <div className="flex items-center justify-between gap-3 text-sm" key={member.user_id}><span className="font-medium">{displayName(member.user_id)}</span><span className="text-xs text-muted-foreground">{t(member.role)}</span></div>)}</div>}</CardContent></Card></div>
   </div>
 }

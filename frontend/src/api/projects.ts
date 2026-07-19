@@ -1,4 +1,5 @@
 import { api } from './client'
+import type { ProjectConfig } from '@/lib/projectConfig'
 
 export interface ProjectMember {
   user_id: string
@@ -20,7 +21,7 @@ export interface Project {
   owner_id: string
   members: Record<string, ProjectMember>
   member_profiles: Record<string, { username: string; nickname: string; email: string }>
-  config: Record<string, unknown>
+  config: ProjectConfig
   created_at: string
   start_date: string | null
   target_end_date: string | null
@@ -44,6 +45,7 @@ export async function createProject(data: {
   description: string
   start_date?: string
   target_end_date?: string
+  config: ProjectConfig
 }): Promise<Project> {
   const response = await api.post('/api/projects/', projectPayload(data))
   return response.data.project
@@ -55,6 +57,7 @@ export async function updateProject(projectId: string, data: {
   description: string
   start_date?: string
   target_end_date?: string
+  config: ProjectConfig
 }): Promise<Project> {
   const response = await api.put(`/api/projects/${projectId}`, projectPayload(data))
   return response.data.project
@@ -66,6 +69,7 @@ function projectPayload(data: {
   description: string
   start_date?: string
   target_end_date?: string
+  config: ProjectConfig
 }) {
   return {
     ...data,

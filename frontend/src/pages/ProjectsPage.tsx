@@ -14,6 +14,10 @@ import { useAuthStore } from '@/stores/authStore'
 import { CalendarDays, FolderKanban, HardDrive, Pencil, Plus, Trash2, UserPlus, Users, X } from 'lucide-react'
 import { useLanguage } from '@/i18n/LanguageProvider'
 import { getSection } from '@/api/config'
+import {
+  compactProjectConfig, emptyProductionConfig, GENRE_OPTIONS, PROJECT_PRESETS,
+  productionConfigFrom, type ProductionConfig,
+} from '@/lib/projectConfig'
 
 const CAPABILITIES: Array<[ProjectCapability, string]> = [
   ['script:write', 'Script'], ['knowledge:write', 'Knowledge'], ['assets:write', 'Assets'],
@@ -26,9 +30,14 @@ type ProjectDraft = {
   description: string
   start_date: string
   target_end_date: string
+  config: Record<string, unknown>
+  production: ProductionConfig
 }
 
-const emptyDraft = (): ProjectDraft => ({ name: '', project_type: 'vertical_drama', description: '', start_date: '', target_end_date: '' })
+const emptyDraft = (): ProjectDraft => ({
+  name: '', project_type: 'vertical_drama', description: '', start_date: '', target_end_date: '',
+  config: {}, production: emptyProductionConfig(),
+})
 const DEFAULT_FRONTEND_PROJECT_LIMIT = 10
 
 export function ProjectsPage() {
@@ -127,14 +136,14 @@ export function ProjectsPage() {
 
       {createOpen && <ProjectModal title={t('Create project')} submitLabel={t('Create project')} onClose={() => setCreateOpen(false)} onSubmit={async (draft) => {
         if (user?.role !== 'admin' && projects.length >= projectLimit) throw new Error(t('Project participation limit reached'))
-        const project = await createProject(draft)
+        const project = await createProject({ ...draft, config: compactProjectConfig(draft.config, draft.production) })
         setCurrentProject(project.project_id)
         setCreateOpen(false)
         setProjects((items) => [...items, project])
         setError(null)
       }} />}
       {editing && <ProjectModal title={t('Edit project')} submitLabel={t('Save changes')} initial={editing} onClose={() => setEditing(null)} onSubmit={async (draft) => {
-        await updateProject(editing.project_id, draft)
+        await updateProject(editing.project_id, { ...draft, config: compactProjectConfig(draft.config, draft.production) })
         setEditing(null)
         await load()
       }} />}
@@ -161,22 +170,66 @@ function formatBytes(bytes: number | undefined) {
 
 function ProjectModal({ title, submitLabel, initial, onClose, onSubmit }: { title: string; submitLabel: string; initial?: Project; onClose: () => void; onSubmit: (draft: ProjectDraft) => Promise<void> }) {
   const { t } = useLanguage()
-  const [draft, setDraft] = useState<ProjectDraft>(initial ? { name: initial.name, project_type: initial.project_type, description: initial.description, start_date: initial.start_date || '', target_end_date: initial.target_end_date || '' } : emptyDraft())
+  const [draft, setDraft] = useState<ProjectDraft>(initial ? {
+    name: initial.name,
+    project_type: initial.project_type,
+    description: initial.description,
+    start_date: initial.start_date || '',
+    target_end_date: initial.target_end_date || '',
+    config: initial.config || {},
+    production: productionConfigFrom(initial.config),
+  } : emptyDraft())
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   async function submit(event: FormEvent) {
     event.preventDefault(); setSaving(true); setError(null)
     try { await onSubmit(draft) } catch (err: any) { setError(projectErrorMessage(err, t('Failed to save project'))) } finally { setSaving(false) }
   }
+  const setProduction = (patch: Partial<ProductionConfig>) => setDraft((value) => ({ ...value, production: { ...value.production, ...patch, preset_id: patch.preset_id ?? '' } }))
+  const applyRecommendedPreset = () => setDraft((value) => ({ ...value, production: { ...(PROJECT_PRESETS[value.project_type] || emptyProductionConfig()), genres: value.production.genres, reference_works: value.production.reference_works } }))
+  const toggleGenre = (genre: string, checked: boolean) => setProduction({ genres: checked ? [...draft.production.genres, genre] : draft.production.genres.filter((item) => item !== genre) })
   return <Modal title={title} onClose={onClose}><form className="space-y-4" onSubmit={submit}>
     {error && <p className="text-sm text-destructive">{error}</p>}
     <Field label={t('Project name')}><Input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} required /></Field>
-    <Field label={t('Project type')}><select className="h-10 w-full rounded-xl border bg-background px-3 text-sm" value={draft.project_type} onChange={(e) => setDraft({ ...draft, project_type: e.target.value })}><option value="vertical_drama">{t('Vertical drama')}</option><option value="horizontal_drama">{t('Horizontal drama')}</option><option value="film">{t('Film')}</option><option value="short">{t('Short')}</option></select></Field>
+    <Field label={t('Content type')}><select className="h-10 w-full rounded-xl border bg-background px-3 text-sm" value={draft.project_type} onChange={(e) => setDraft({ ...draft, project_type: e.target.value })}><option value="vertical_drama">{t('Vertical drama')}</option><option value="horizontal_drama">{t('Horizontal drama')}</option><option value="film">{t('Film')}</option><option value="short">{t('Short')}</option></select></Field>
     <Field label={t('Description')}><Textarea value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} /></Field>
     <div className="grid gap-4 sm:grid-cols-2"><Field label={t('Start date')}><Input type="date" value={draft.start_date} onChange={(e) => setDraft({ ...draft, start_date: e.target.value })} /></Field><Field label={t('Target end date')}><Input type="date" value={draft.target_end_date} onChange={(e) => setDraft({ ...draft, target_end_date: e.target.value })} /></Field></div>
+    <details className="rounded-xl border bg-muted/10 p-4" open={Boolean(initial && Object.keys(initial.config?.production || {}).length)}>
+      <summary className="cursor-pointer select-none font-medium">{t('Optional production settings')}</summary>
+      <p className="mt-2 text-xs text-muted-foreground">{t('These settings become project context for Skills and Agents. Leave any field blank when it should not constrain the project.')}</p>
+      <div className="mt-4 flex flex-wrap gap-2">
+        <Button type="button" size="sm" variant="outline" onClick={applyRecommendedPreset}>{t('Apply recommended {type} preset', { type: t(projectTypeLabel(draft.project_type)) })}</Button>
+        <Button type="button" size="sm" variant="ghost" onClick={() => setDraft((value) => ({ ...value, production: emptyProductionConfig() }))}>{t('Clear optional settings')}</Button>
+      </div>
+      <div className="mt-5 space-y-5">
+        <fieldset><legend className="mb-2 text-sm font-medium">{t('Genres')}</legend><div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{GENRE_OPTIONS.map((genre) => <label className="flex items-center gap-2 text-sm" key={genre}><input type="checkbox" checked={draft.production.genres.includes(genre)} onChange={(event) => toggleGenre(genre, event.target.checked)} />{t(`Genre: ${genre}`)}</label>)}</div></fieldset>
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <Field label={t('Seedance version')}><select className="h-10 w-full rounded-xl border bg-background px-3 text-sm" value={draft.production.seedance_version} onChange={(e) => setProduction({ seedance_version: e.target.value })}><option value="">{t('Not set')}</option><option value="2.0">Seedance 2.0</option><option value="2.5">Seedance 2.5</option></select></Field>
+          <Field label={t('Aspect ratio')}><select className="h-10 w-full rounded-xl border bg-background px-3 text-sm" value={draft.production.aspect_ratio} onChange={(e) => setProduction({ aspect_ratio: e.target.value })}><option value="">{t('Not set')}</option>{['9:16', '16:9', '2.39:1', '1:1'].map((value) => <option key={value} value={value}>{value}</option>)}</select></Field>
+          <Field label={t('Frame rate')}><select className="h-10 w-full rounded-xl border bg-background px-3 text-sm" value={draft.production.frame_rate} onChange={(e) => setProduction({ frame_rate: e.target.value })}><option value="">{t('Not set')}</option>{['24fps', '30fps', '60fps'].map((value) => <option key={value} value={value}>{value}</option>)}</select></Field>
+          <Field label={t('Media type')}><select className="h-10 w-full rounded-xl border bg-background px-3 text-sm" value={draft.production.media_type} onChange={(e) => setProduction({ media_type: e.target.value as ProductionConfig['media_type'] })}><option value="">{t('Not set')}</option><option value="live_action">{t('Live action')}</option><option value="animation">{t('Animation')}</option><option value="3d">3D</option><option value="hand_drawn">{t('Hand-drawn')}</option></select></Field>
+          <Field label={t('Dialogue language')}><Input value={draft.production.dialogue_language} onChange={(e) => setProduction({ dialogue_language: e.target.value })} placeholder={t('Optional, e.g. Chinese or English')} /></Field>
+          <Field label={t('Camera body')}><Input value={draft.production.camera_body} onChange={(e) => setProduction({ camera_body: e.target.value })} placeholder={t('Optional camera')} /></Field>
+          <Field label={t('Lens package')}><Input value={draft.production.lens_package} onChange={(e) => setProduction({ lens_package: e.target.value })} placeholder={t('Optional lens package')} /></Field>
+          <Field label={t('Color style')}><Input value={draft.production.color_style} onChange={(e) => setProduction({ color_style: e.target.value })} placeholder={t('Optional color direction')} /></Field>
+          <Field label={t('Tonal style')}><Input value={draft.production.tonal_style} onChange={(e) => setProduction({ tonal_style: e.target.value })} placeholder={t('Optional tonal direction')} /></Field>
+        </div>
+        <Field label={t('Sound direction')}><Textarea className="min-h-20" value={draft.production.sound_direction} onChange={(e) => setProduction({ sound_direction: e.target.value })} placeholder={t('Optional music, ambience, voice, and sound-effect direction')} /></Field>
+        <Field label={t('Reference works')}><Textarea className="min-h-20" value={draft.production.reference_works.join('\n')} onChange={(e) => setProduction({ reference_works: lines(e.target.value) })} placeholder={t('Optional, one work per line')} /></Field>
+        <Field label={t('Negative directions')}><Textarea className="min-h-24" value={draft.production.negative_directions.join('\n')} onChange={(e) => setProduction({ negative_directions: lines(e.target.value) })} placeholder={t('One constraint per line')} /></Field>
+      </div>
+    </details>
     {initial && <p className="text-xs text-muted-foreground">{t('Created on {date}', { date: new Date(initial.created_at).toLocaleDateString() })}</p>}
     <div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={onClose} disabled={saving}>{t('Cancel')}</Button><Button type="submit" disabled={saving}>{saving ? t('Saving…') : submitLabel}</Button></div>
   </form></Modal>
+}
+
+function lines(value: string) {
+  return value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean)
+}
+
+function projectTypeLabel(value: string) {
+  return ({ vertical_drama: 'Vertical drama', horizontal_drama: 'Horizontal drama', film: 'Film', short: 'Short' } as Record<string, string>)[value] || value
 }
 
 function projectErrorMessage(error: any, fallback: string) {
@@ -213,4 +266,4 @@ function MemberRow({ member, profile, onUpdate, onRemove }: { member: ProjectMem
 function RoleSelect({ value, onChange }: { value: 'editor' | 'viewer'; onChange: (value: 'editor' | 'viewer') => void }) { const { t } = useLanguage(); return <select className="h-9 w-full rounded-lg border bg-background px-3 text-sm" value={value} onChange={(e) => onChange(e.target.value as 'editor' | 'viewer')}><option value="editor">{t('Editor')}</option><option value="viewer">{t('Viewer')}</option></select> }
 function CapabilityChecks({ values, onChange }: { values: ProjectCapability[]; onChange: (capability: ProjectCapability, checked: boolean) => void }) { const { t } = useLanguage(); return <fieldset className="grid grid-cols-2 gap-2 text-xs">{CAPABILITIES.map(([capability, label]) => <label key={capability} className="flex items-center gap-1.5"><input type="checkbox" checked={values.includes(capability)} onChange={(e) => onChange(capability, e.target.checked)} />{t(label)}</label>)}</fieldset> }
 function Field({ label, children }: { label: string; children: ReactNode }) { return <label className="block space-y-1.5"><span className="text-sm font-medium">{label}</span>{children}</label> }
-function Modal({ title, children, onClose }: { title: string; children: ReactNode; onClose: () => void }) { return <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm" role="dialog" aria-modal="true"><div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-lg border bg-background p-5 shadow-xl"><div className="mb-5 flex items-center justify-between gap-3"><h2 className="text-lg font-semibold">{title}</h2><Button variant="ghost" size="icon" onClick={onClose} aria-label="Close"><X /></Button></div>{children}</div></div> }
+function Modal({ title, children, onClose }: { title: string; children: ReactNode; onClose: () => void }) { return <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm" role="dialog" aria-modal="true"><div className="max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-lg border bg-background p-5 shadow-xl"><div className="mb-5 flex items-center justify-between gap-3"><h2 className="text-lg font-semibold">{title}</h2><Button variant="ghost" size="icon" onClick={onClose} aria-label="Close"><X /></Button></div>{children}</div></div> }

@@ -94,7 +94,7 @@ async def create_project(
             description=request.description,
             owner_id=current_user.user_id,
             owner_role=_role(current_user),
-            config=request.config,
+            config=request.config.model_dump(exclude_none=True),
             start_date=request.start_date,
             target_end_date=request.target_end_date,
         )
@@ -118,6 +118,7 @@ async def update_project(
             name=request.name,
             project_type=request.project_type,
             description=request.description,
+            config=request.config.model_dump(exclude_none=True),
             start_date=request.start_date,
             target_end_date=request.target_end_date,
         )

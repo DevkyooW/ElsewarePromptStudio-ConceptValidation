@@ -174,6 +174,7 @@ class ProjectService:
         name: str,
         project_type: str,
         description: str,
+        config: dict | None,
         start_date: date | None,
         target_end_date: date | None,
     ) -> Optional[Project]:
@@ -188,6 +189,7 @@ class ProjectService:
         project.name = name.strip()
         project.project_type = project_type
         project.description = description.strip()
+        project.config = config or {}
         project.start_date = start_date
         project.target_end_date = target_end_date
         project.updated_at = datetime.now(timezone.utc)

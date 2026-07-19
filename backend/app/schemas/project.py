@@ -2,16 +2,45 @@
 
 from datetime import date
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ..models.project import ProjectCapability, ProjectMemberRole
+
+
+class ProjectProductionConfig(BaseModel):
+    """Optional creative constraints exposed to project Skills and Agents."""
+
+    model_config = ConfigDict(extra="allow")
+
+    preset_id: str = Field(default="", max_length=80)
+    genres: list[str] = Field(default_factory=list, max_length=30)
+    seedance_version: str = Field(default="", max_length=40)
+    aspect_ratio: str = Field(default="", max_length=40)
+    frame_rate: str = Field(default="", max_length=40)
+    dialogue_language: str = Field(default="", max_length=80)
+    camera_body: str = Field(default="", max_length=180)
+    lens_package: str = Field(default="", max_length=180)
+    media_type: str = Field(default="", max_length=80)
+    color_style: str = Field(default="", max_length=500)
+    tonal_style: str = Field(default="", max_length=500)
+    sound_direction: str = Field(default="", max_length=500)
+    reference_works: list[str] = Field(default_factory=list, max_length=30)
+    negative_directions: list[str] = Field(default_factory=list, max_length=100)
+
+
+class ProjectConfig(BaseModel):
+    """Flexible project config envelope; production settings remain optional."""
+
+    model_config = ConfigDict(extra="allow")
+
+    production: ProjectProductionConfig | None = None
 
 
 class ProjectCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=180)
     project_type: str = Field(default="vertical_drama", max_length=80)
     description: str = Field(default="", max_length=2000)
-    config: dict = {}
+    config: ProjectConfig = Field(default_factory=ProjectConfig)
     start_date: date | None = None
     target_end_date: date | None = None
 
@@ -25,6 +54,7 @@ class ProjectUpdateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=180)
     project_type: str = Field(default="vertical_drama", max_length=80)
     description: str = Field(default="", max_length=2000)
+    config: ProjectConfig = Field(default_factory=ProjectConfig)
     start_date: date | None = None
     target_end_date: date | None = None
 

@@ -1,0 +1,20 @@
+import { api } from './client'
+import type { AgentRun } from './projects'
+
+export interface GlobalAgentRun extends AgentRun {
+  project_id: string
+  project_name: string
+  created_by?: string
+  creator?: { user_id: string; email: string; username: string; nickname: string } | null
+  output_count?: number
+}
+
+export async function listGlobalAgentRuns(limit = 100): Promise<GlobalAgentRun[]> {
+  const response = await api.get('/api/agent-runs', { params: { limit } })
+  return response.data.runs
+}
+
+export async function getGlobalAgentRun(projectId: string, runId: string): Promise<GlobalAgentRun> {
+  const response = await api.get(`/api/agent-runs/${projectId}/${runId}`)
+  return response.data.run
+}

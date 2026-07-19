@@ -16,7 +16,9 @@ import httpx
 from ..core.config import settings
 from ..core.config_manager import config_manager
 from ..core.project_presets import project_working_language
+from ..models.user import UserRole
 from .project_service import project_service
+from .user_service import user_service
 from .workspace_service import workspace_service
 
 logger = logging.getLogger(__name__)
@@ -100,7 +102,7 @@ class ProjectAgentService:
             raise AgentProviderError(f"The preferred Agent engine '{engine}' is disabled in system settings")
         return engine
 
-    def start_run(self, project_id: str) -> dict[str, Any]:
+    def start_run(self, project_id: str, created_by: str) -> dict[str, Any]:
         engine = self.selected_engine()
         provider = self._model_connection()
         language, _contract = self._project_contract(project_id)
@@ -110,6 +112,7 @@ class ProjectAgentService:
             "provider_id": provider["id"],
             "engine": engine,
             "model": provider["model"],
+            "created_by": created_by,
             "status": "running",
             "created_at": datetime.now(timezone.utc).isoformat(),
             "output": [{"at": datetime.now(timezone.utc).isoformat(), "content": "[system] 正在等待 Agent 引擎…" if language == "zh-CN" else "[system] Waiting for Agent engine..."}],
@@ -118,6 +121,54 @@ class ProjectAgentService:
         workspace.setdefault("agent_runs", []).append(run)
         workspace_service.save(project_id, workspace)
         return run
+
+    @staticmethod
+    def can_view_run(run: dict[str, Any], user_id: str, is_admin: bool) -> bool:
+        return is_admin or bool(run.get("created_by") and run.get("created_by") == user_id)
+
+    @staticmethod
+    def _creator_summary(user_id: str) -> dict[str, str] | None:
+        creator = user_service.get_by_id(user_id)
+        if not creator:
+            return None
+        return {
+            "user_id": creator.user_id,
+            "email": creator.email,
+            "username": creator.username,
+            "nickname": creator.nickname,
+        }
+
+    def list_runs_for_user(self, user_id: str, is_admin: bool, *, limit: int = 200) -> list[dict[str, Any]]:
+        projects = project_service.list_for_user(user_id, UserRole.ADMIN if is_admin else UserRole.MEMBER)
+        items: list[dict[str, Any]] = []
+        for project in projects:
+            workspace = workspace_service.load(project.project_id)
+            for stored_run in workspace.get("agent_runs", []):
+                if not self.can_view_run(stored_run, user_id, is_admin):
+                    continue
+                run = {key: value for key, value in stored_run.items() if key not in {"output", "result"}}
+                run["project_id"] = project.project_id
+                run["project_name"] = project.name
+                run["output_count"] = len(stored_run.get("output", []))
+                if is_admin:
+                    run["creator"] = self._creator_summary(str(stored_run.get("created_by", "")))
+                items.append(run)
+        items.sort(key=lambda item: item.get("created_at", ""), reverse=True)
+        return items[:limit]
+
+    def get_run_for_user(self, project_id: str, run_id: str, user_id: str, is_admin: bool) -> dict[str, Any] | None:
+        project = project_service.get_project(project_id)
+        if not project or (not is_admin and user_id not in project.members):
+            return None
+        run = self.get_run(project_id, run_id)
+        if not run or not self.can_view_run(run, user_id, is_admin):
+            return None
+        result = dict(run)
+        result["project_id"] = project_id
+        result["project_name"] = project.name
+        if is_admin:
+            result["creator"] = self._creator_summary(str(run.get("created_by", "")))
+        return result
 
     def get_run(self, project_id: str, run_id: str) -> dict[str, Any] | None:
         workspace = workspace_service.load(project_id)

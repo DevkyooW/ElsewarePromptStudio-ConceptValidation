@@ -62,6 +62,7 @@ from .api.onboard import router as onboard_router
 from .api.projects import router as projects_router
 from .api.users import router as users_router
 from .api.system import router as system_router
+from .api.agent_runs import router as agent_runs_router
 
 app.include_router(auth_router)
 app.include_router(config_router)
@@ -69,6 +70,7 @@ app.include_router(onboard_router)
 app.include_router(projects_router)
 app.include_router(users_router)
 app.include_router(system_router)
+app.include_router(agent_runs_router)
 
 # Annotation module
 from .api.annotations import router as annotations_router

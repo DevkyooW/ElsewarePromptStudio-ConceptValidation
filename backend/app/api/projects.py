@@ -205,6 +205,10 @@ async def get_workspace(project_id: str, current_user: CurrentUser = Depends(get
     project = _get_visible_project(project_id, current_user)
     capabilities = project_service.capabilities_for(project, current_user.user_id, _role(current_user))
     workspace = workspace_service.filtered_for_capabilities(workspace_service.load(project_id), capabilities)
+    workspace["agent_runs"] = [
+        run for run in workspace.get("agent_runs", [])
+        if project_agent_service.can_view_run(run, current_user.user_id, current_user.is_admin())
+    ]
     return {"workspace": workspace, "capabilities": sorted(capabilities)}
 
 
@@ -419,7 +423,7 @@ async def run_script_analysis_agent(project_id: str, current_user: CurrentUser =
     _require_capability(project_id, current_user, ProjectCapability.AGENT_RUN)
     _require_capability(project_id, current_user, ProjectCapability.SCRIPT_READ)
     try:
-        run = project_agent_service.start_run(project_id)
+        run = project_agent_service.start_run(project_id, current_user.user_id)
     except AgentProviderError as error:
         raise HTTPException(status_code=503, detail=str(error))
 
@@ -440,7 +444,12 @@ async def run_script_analysis_agent(project_id: str, current_user: CurrentUser =
 @router.get("/{project_id}/agents/runs/{run_id}")
 async def get_agent_run(project_id: str, run_id: str, current_user: CurrentUser = Depends(get_current_user)):
     _require_capability(project_id, current_user, ProjectCapability.AGENT_RUN)
-    run = project_agent_service.get_run(project_id, run_id)
+    run = project_agent_service.get_run_for_user(
+        project_id,
+        run_id,
+        current_user.user_id,
+        current_user.is_admin(),
+    )
     if not run:
         raise HTTPException(status_code=404, detail="Agent run not found")
     return {"run": run}

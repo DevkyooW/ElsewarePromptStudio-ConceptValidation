@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -35,6 +36,7 @@ class ProjectAgentService:
 
     def __init__(self) -> None:
         self.skills_dir = Path("skills")
+        self._tasks: dict[tuple[str, str], asyncio.Task] = {}
 
     @staticmethod
     def _project_contract(project_id: str) -> tuple[str, str]:
@@ -86,7 +88,15 @@ class ProjectAgentService:
             raise AgentProviderError(f"The preferred Agent engine '{engine}' is disabled in system settings")
         return engine
 
-    def start_run(self, project_id: str, created_by: str) -> dict[str, Any]:
+    def start_run(
+        self,
+        project_id: str,
+        created_by: str,
+        *,
+        scene_numbers: list[int] | None = None,
+        manual_conversation: bool = False,
+        prompt: str = "",
+    ) -> dict[str, Any]:
         engine = self.selected_engine()
         provider = self._model_connection()
         language, contract_text, contract = project_contract_service.render(project_id)
@@ -103,12 +113,69 @@ class ProjectAgentService:
             "contract_text_snapshot": contract_text,
             "script_revision_id": contract.get("active_script_revision_id"),
             "created_by": created_by,
+            "run_type": "manual_scene_refinement" if manual_conversation else "scene_analysis",
+            "scene_numbers": sorted(set(scene_numbers or [])),
+            "conversation_messages": ([{"role": "user", "content": prompt.strip(), "at": datetime.now(timezone.utc).isoformat()}] if prompt.strip() else []),
             "status": "running",
             "created_at": datetime.now(timezone.utc).isoformat(),
-            "output": [{"at": datetime.now(timezone.utc).isoformat(), "content": "[system] 正在等待 Agent 引擎…" if language == "zh-CN" else "[system] Waiting for Agent engine..."}],
+            "output": [
+                {"at": datetime.now(timezone.utc).isoformat(), "content": "[system] 正在等待 Agent 引擎…" if language == "zh-CN" else "[system] Waiting for Agent engine..."},
+                *([{"at": datetime.now(timezone.utc).isoformat(), "content": f"\n[user]\n{prompt.strip()}\n"}] if prompt.strip() else []),
+            ],
         }
         agent_run_store.save(project_id, run)
         return run
+
+    def register_task(self, project_id: str, run_id: str, task: asyncio.Task) -> None:
+        key = (project_id, run_id)
+        self._tasks[key] = task
+        task.add_done_callback(lambda _task: self._tasks.pop(key, None))
+
+    def continue_conversation(self, project_id: str, run_id: str, prompt: str) -> dict[str, Any]:
+        run = self.get_run(project_id, run_id)
+        if not run:
+            raise ValueError("Agent run not found")
+        if run.get("run_type") != "manual_scene_refinement":
+            raise ValueError("Only a manual refinement conversation accepts messages")
+        if run.get("status") == "running":
+            raise ValueError("Wait for the current Agent turn to finish")
+        now = datetime.now(timezone.utc).isoformat()
+        run.setdefault("conversation_messages", []).append({"role": "user", "content": prompt.strip(), "at": now})
+        run.setdefault("output", []).append({"at": now, "content": f"\n[user]\n{prompt.strip()}\n"})
+        run["status"] = "running"
+        run.pop("finished_at", None)
+        run.pop("error", None)
+        agent_run_store.save(project_id, run)
+        return run
+
+    def cancel_run(self, project_id: str, run_id: str) -> dict[str, Any] | None:
+        run = self.get_run(project_id, run_id)
+        if not run:
+            return None
+        task = self._tasks.get((project_id, run_id))
+        if task and not task.done():
+            task.cancel()
+        if run.get("engine") == "opencode":
+            try:
+                asyncio.get_running_loop().create_task(self._cancel_opencode_run(run_id))
+            except RuntimeError:
+                logger.warning("No running event loop available to notify OpenCode Runner about %s", run_id)
+        if run.get("status") == "running":
+            now = datetime.now(timezone.utc).isoformat()
+            run["status"] = "cancelled"
+            run["finished_at"] = now
+            run.setdefault("output", []).append({"at": now, "content": "[system] Agent run terminated."})
+            agent_run_store.save(project_id, run)
+        return run
+
+    def delete_run(self, project_id: str, run_id: str) -> bool:
+        self.cancel_run(project_id, run_id)
+        return agent_run_store.delete(project_id, run_id)
+
+    @staticmethod
+    def purge_expired_runs() -> int:
+        months = int(config_manager.load_section("agents").get("conversation_retention_months", 1))
+        return agent_run_store.purge_expired(months)
 
     @staticmethod
     def _all_runs(project_id: str) -> list[dict[str, Any]]:
@@ -137,6 +204,7 @@ class ProjectAgentService:
         }
 
     def list_runs_for_user(self, user_id: str, is_admin: bool, *, limit: int = 200) -> list[dict[str, Any]]:
+        self.purge_expired_runs()
         projects = project_service.list_for_user(user_id, UserRole.ADMIN if is_admin else UserRole.MEMBER)
         items: list[dict[str, Any]] = []
         for project in projects:
@@ -145,7 +213,7 @@ class ProjectAgentService:
                     continue
                 run = {
                     key: value for key, value in stored_run.items()
-                    if key not in {"output", "result", "skill_context_snapshot", "contract_text_snapshot", "contract_snapshot"}
+                    if key not in {"output", "result", "conversation_messages", "skill_context_snapshot", "contract_text_snapshot", "contract_snapshot"}
                 }
                 run["project_id"] = project.project_id
                 run["project_name"] = project.name
@@ -193,10 +261,23 @@ class ProjectAgentService:
         run = self.get_run(project_id, run_id)
         if not run:
             return
+        if run.get("status") == "cancelled":
+            return
         run["status"] = "failed" if error else "completed"
         run["finished_at"] = datetime.now(timezone.utc).isoformat()
         if result is not None:
             run["result"] = result
+            if run.get("run_type") == "manual_scene_refinement":
+                assistant_content = json.dumps(result, ensure_ascii=False, indent=2)
+                run.setdefault("conversation_messages", []).append({
+                    "role": "assistant",
+                    "content": assistant_content,
+                    "at": datetime.now(timezone.utc).isoformat(),
+                })
+                run.setdefault("output", []).append({
+                    "at": datetime.now(timezone.utc).isoformat(),
+                    "content": f"\n[assistant]\n{assistant_content}\n",
+                })
         if error:
             run["error"] = error
             run.setdefault("output", []).append({"at": datetime.now(timezone.utc).isoformat(), "content": f"[error] {error}"})
@@ -205,6 +286,15 @@ class ProjectAgentService:
             message = "[system] 运行已完成。" if language == "zh-CN" else "[system] Run completed."
             run.setdefault("output", []).append({"at": datetime.now(timezone.utc).isoformat(), "content": message})
         agent_run_store.save(project_id, run)
+
+    def mark_applied(self, project_id: str, run_id: str, applied_by: str) -> dict[str, Any] | None:
+        run = self.get_run(project_id, run_id)
+        if not run:
+            return None
+        run["applied_at"] = datetime.now(timezone.utc).isoformat()
+        run["applied_by"] = applied_by
+        agent_run_store.save(project_id, run)
+        return run
 
     def recover_interrupted_runs(self) -> int:
         """Mark pre-restart in-flight jobs as recoverable failures instead of leaving phantom runs."""
@@ -231,6 +321,10 @@ class ProjectAgentService:
         skill_context: str | None = None,
         contract_text: str | None = None,
         working_language: str | None = None,
+        scene_numbers: list[int] | None = None,
+        user_instruction: str = "",
+        conversation_history: list[dict[str, Any]] | None = None,
+        run_id: str | None = None,
     ) -> dict[str, Any]:
         engine = engine or self.selected_engine()
         emit = on_output or (lambda _content: None)
@@ -266,7 +360,9 @@ class ProjectAgentService:
         system = (
             "You are Elseware's script analysis agent. Return JSON only with keys "
             "scenes (array), knowledge (array), and entity_mapping_proposals (array). Each scene needs source_scene_number, title, summary, "
-            "and shots (array of description, camera, duration_seconds). Each knowledge "
+            "narrative_goal, conflict, emotional_shift, continuity_notes, characters, props, and special_terms. "
+            "Do not design shots in this workflow. If a source title means 'continue from above', 'same as previous', "
+            "or an equivalent expression, keep that exact title and resolve resolved_scene_title from the preceding source scene. Each knowledge "
             "item needs title, content, tags. Each mapping proposal identifies a scene or special_term, "
             "lists exact source variants, and explains why they may represent one entity; proposals never rewrite source text. "
             "The project script is authoritative. Use the "
@@ -277,9 +373,11 @@ class ProjectAgentService:
             f"KB-LINKED ASSETS: {asset_context or 'None'}\n\n{project_contract}\n\n{resolved_skill_context}"
         )
         source_scenes = workspace_service._build_scenes(script) if revision else workspace.get("scenes", [])
+        target_numbers = {int(item) for item in (scene_numbers or []) if int(item) > 0}
         source_map = "\n\n".join(
             f"SOURCE SCENE {index}\n{scene.get('source_text', '')}"
             for index, scene in enumerate(source_scenes, start=1)
+            if not target_numbers or index in target_numbers
         )
         source_registry = workspace_service._build_source_registry(script_revision_id, source_scenes) if revision else workspace.get("source_registry", {})
         source_registry_text = json.dumps(source_registry, ensure_ascii=False, indent=2)
@@ -287,6 +385,16 @@ class ProjectAgentService:
             f"Project script:\n{script}\n\nAUTHORITATIVE SOURCE SCENE MAP:\n{source_map}\n\n"
             f"SOURCE FIDELITY REGISTRY (exact anchors and variant-preserving mentions):\n{source_registry_text}"
         )
+        if target_numbers:
+            user_prompt += f"\n\nAnalyze only source scene numbers: {sorted(target_numbers)}. Return no other scenes."
+        if conversation_history:
+            history_text = "\n\n".join(
+                f"{item.get('role', 'user').upper()}: {item.get('content', '')}"
+                for item in conversation_history[-12:]
+            )
+            user_prompt += f"\n\nPRIOR REFINEMENT CONVERSATION:\n{history_text}"
+        if user_instruction.strip():
+            user_prompt += f"\n\nUSER REFINEMENT INSTRUCTION (follow it within the source-fidelity red lines):\n{user_instruction.strip()}"
         payload = {
             "model": provider["model"],
             "temperature": 0.2,
@@ -298,7 +406,7 @@ class ProjectAgentService:
         try:
             if engine == "opencode":
                 emit("[system] OpenCode 会话已启动。" if language == "zh-CN" else "[system] OpenCode session started.")
-                result = await self._run_opencode(provider, system, user_prompt)
+                result = await self._run_opencode(provider, system, user_prompt, external_run_id=run_id)
             elif engine == "claude-code":
                 raise AgentProviderError(
                     "Claude Code engine requires its isolated runner integration before it can execute project Skills"
@@ -339,7 +447,7 @@ class ProjectAgentService:
             content = await self._complete(provider, system, prompt, {"model": provider["model"], "temperature": 0.2, "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}, lambda _chunk: None)
         return content, provider["model"]
 
-    async def _run_opencode(self, provider: dict[str, str], system: str, prompt: str, *, structured: bool = True) -> dict[str, Any] | str:
+    async def _run_opencode(self, provider: dict[str, str], system: str, prompt: str, *, structured: bool = True, external_run_id: str | None = None) -> dict[str, Any] | str:
         """Execute a task through the isolated official OpenCode SDK Runner."""
         agents = config_manager.load_section("agents")
         opencode = agents.get("opencode", {})
@@ -357,22 +465,28 @@ class ProjectAgentService:
                         "properties": {
                             "source_scene_number": {"type": "integer", "minimum": 1},
                             "title": {"type": "string"},
-                            "summary": {"type": "string"},
-                            "shots": {
-                                "type": "array",
-                                "items": {
-                                    "type": "object",
-                                    "properties": {
-                                        "description": {"type": "string"},
-                                        "camera": {"type": "string"},
-                                        "duration_seconds": {"type": "number", "minimum": 1},
-                                    },
-                                    "required": ["description", "camera", "duration_seconds"],
-                                    "additionalProperties": False,
-                                },
+                            "resolved_scene_title": {"type": "string"},
+                            "continuation_of_source_scene_number": {
+                                "anyOf": [
+                                    {"type": "integer", "minimum": 1},
+                                    {"type": "null"},
+                                ]
                             },
+                            "summary": {"type": "string"},
+                            "narrative_goal": {"type": "string"},
+                            "conflict": {"type": "string"},
+                            "emotional_shift": {"type": "string"},
+                            "continuity_notes": {"type": "string"},
+                            "characters": {"type": "array", "items": {"type": "string"}},
+                            "props": {"type": "array", "items": {"type": "string"}},
+                            "special_terms": {"type": "array", "items": {"type": "string"}},
                         },
-                        "required": ["source_scene_number", "title", "summary", "shots"],
+                        "required": [
+                            "source_scene_number", "title", "resolved_scene_title",
+                            "continuation_of_source_scene_number", "summary", "narrative_goal",
+                            "conflict", "emotional_shift", "continuity_notes", "characters",
+                            "props", "special_terms"
+                        ],
                         "additionalProperties": False,
                     },
                 },
@@ -411,10 +525,11 @@ class ProjectAgentService:
         } if structured else None
         body = {
             "provider": provider,
-            "title": "Elseware Script Analysis" if structured else "Elseware Prompt Refinement",
+            "title": "Elseware Scene Analysis" if structured else "Elseware Prompt Refinement",
             "system": system,
             "prompt": prompt,
             "schema": schema,
+            "external_run_id": external_run_id,
         }
         try:
             async with httpx.AsyncClient(timeout=timeout) as client:
@@ -430,6 +545,15 @@ class ProjectAgentService:
         if not structured and not isinstance(result, str):
             raise AgentProviderError("OpenCode did not return text output")
         return result
+
+    async def _cancel_opencode_run(self, run_id: str) -> None:
+        agents = config_manager.load_section("agents")
+        runner_url = str(agents.get("opencode", {}).get("runner_url", "http://opencode-runner:4095")).rstrip("/")
+        try:
+            async with httpx.AsyncClient(timeout=10) as client:
+                await client.delete(f"{runner_url}/runs/{run_id}")
+        except httpx.HTTPError:
+            logger.warning("Unable to notify OpenCode Runner about cancellation for %s", run_id)
 
     async def _complete(self, provider: dict[str, str], system: str, script: str, openai_payload: dict[str, Any], on_chunk: Callable[[str], None]) -> str:
         headers = {"Content-Type": "application/json"}

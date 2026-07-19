@@ -12,7 +12,7 @@ class GlobalConfig(BaseModel):
     """Global application settings."""
 
     app_name: str = "Elseware Prompt Studio"
-    version: str = "0.1.12"
+    version: str = "0.1.13"
     debug: bool = False
     log_level: str = Field(default="INFO", pattern="^(DEBUG|INFO|WARNING|ERROR|CRITICAL)$")
     # Maximum projects a non-admin account may create or join as a collaborator.
@@ -164,6 +164,7 @@ class AgentsConfig(BaseModel):
     """Agent execution engines. They never own model credentials."""
 
     preferred_engine: Literal["opencode", "claude-code", "native"] = "opencode"
+    conversation_retention_months: int = Field(default=1, ge=1, le=6)
     native: NativeAgentEngineConfig = NativeAgentEngineConfig()
     opencode: OpenCodeAgentEngineConfig = OpenCodeAgentEngineConfig()
     claude_code: ClaudeCodeAgentEngineConfig = ClaudeCodeAgentEngineConfig()

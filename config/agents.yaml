@@ -1,6 +1,7 @@
 # Agent engines execute Skills using the one model connection in ai.yaml.
 # Do not add provider endpoints or API keys to this file.
 preferred_engine: opencode
+conversation_retention_months: 1
 
 native:
   enabled: true

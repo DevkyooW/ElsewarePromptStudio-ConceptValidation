@@ -123,13 +123,25 @@ export interface Workspace {
     strict_anchors: Array<{ anchor_id: string; kind: 'character_name' | 'dialogue'; exact_text: string }>
     scene_mentions: Array<{ mention_id: string; exact_text: string; entity_id: string | null; mapping_status: string }>
     special_term_mentions: Array<{ mention_id: string; exact_text: string; entity_id?: string | null; mapping_status?: string }>
+    entity_mapping_proposals: Array<{ proposal_id: string; entity_type: string; proposed_entity_label: string; variants: string[]; confidence: number; rationale: string; status: string; source_run_id?: string }>
   }
   scenes: Array<{
     scene_id: string
     episode: number
     scene_number: number
     title: string
+    source_title?: string
+    resolved_title?: string
+    location_resolution_status?: string
+    continuation_of_source_scene_number?: number | null
     summary: string
+    narrative_goal?: string
+    conflict?: string
+    emotional_shift?: string
+    continuity_notes?: string
+    characters?: string[]
+    props?: string[]
+    special_terms?: string[]
     shots: Array<{ shot_id: string; order: number; description: string; camera: string; duration_seconds: number }>
   }>
   knowledge: Array<{ knowledge_id: string; title: string; content: string; kind: string; tags: string[]; asset_ids: string[] }>
@@ -144,7 +156,10 @@ export interface AgentRun {
   provider_id: string
   engine: string
   model: string
-  status: 'running' | 'completed' | 'failed'
+  status: 'running' | 'completed' | 'failed' | 'cancelled'
+  run_type?: 'scene_analysis' | 'manual_scene_refinement'
+  scene_numbers?: number[]
+  conversation_messages?: Array<{ role: 'user' | 'assistant'; content: string; at: string }>
   created_at: string
   finished_at?: string
   error?: string
@@ -152,6 +167,32 @@ export interface AgentRun {
   script_revision_id?: string | null
   skill_snapshot?: { skill_id: string; title: string; version: string; digest: string; stages: string[] }
   contract_snapshot?: Record<string, unknown>
+  result?: {
+    scenes: Array<{
+      source_scene_number: number
+      title: string
+      resolved_scene_title: string
+      continuation_of_source_scene_number: number | null
+      summary: string
+      narrative_goal: string
+      conflict: string
+      emotional_shift: string
+      continuity_notes: string
+      characters: string[]
+      props: string[]
+      special_terms: string[]
+    }>
+    knowledge: Array<{ title: string; content: string; kind: string; tags: string[] }>
+    entity_mapping_proposals: Array<{
+      entity_type: 'scene' | 'special_term'
+      proposed_entity_label: string
+      variants: string[]
+      confidence: number
+      rationale: string
+    }>
+  }
+  applied_at?: string
+  applied_by?: string
 }
 
 export interface WorkspaceResponse { workspace: Workspace; capabilities: ProjectCapability[] }
@@ -175,6 +216,16 @@ export async function importScript(projectId: string, file: File): Promise<Works
 
 export async function analyzeScript(projectId: string, useAi = true): Promise<Workspace> {
   const response = await api.post(`/api/projects/${projectId}/script/analyze`, { use_ai: useAi })
+  return response.data.workspace
+}
+
+export async function clearSceneAnalysis(projectId: string): Promise<Workspace> {
+  const response = await api.delete(`/api/projects/${projectId}/script/analysis`)
+  return response.data.workspace
+}
+
+export async function updateSceneAnalysis(projectId: string, sceneId: string, data: Partial<Workspace['scenes'][number]>): Promise<Workspace> {
+  const response = await api.put(`/api/projects/${projectId}/scenes/${sceneId}/analysis`, data)
   return response.data.workspace
 }
 
@@ -275,7 +326,22 @@ export async function runScriptAnalysisAgent(projectId: string): Promise<AgentRu
   return response.data.run
 }
 
+export async function runSceneAnalysisAgent(projectId: string, sceneNumbers: number[] = [], prompt = '', manualConversation = false): Promise<AgentRun> {
+  const response = await api.post(`/api/projects/${projectId}/agents/scene-analysis`, { scene_numbers: sceneNumbers, prompt, manual_conversation: manualConversation })
+  return response.data.run
+}
+
+export async function sendAgentMessage(projectId: string, runId: string, prompt: string): Promise<AgentRun> {
+  const response = await api.post(`/api/projects/${projectId}/agents/runs/${runId}/messages`, { prompt })
+  return response.data.run
+}
+
 export async function getAgentRun(projectId: string, runId: string): Promise<AgentRun> {
   const response = await api.get(`/api/projects/${projectId}/agents/runs/${runId}`)
   return response.data.run
+}
+
+export async function applyAgentRun(projectId: string, runId: string): Promise<{ workspace: Workspace; run: AgentRun }> {
+  const response = await api.post(`/api/projects/${projectId}/agents/runs/${runId}/apply`)
+  return response.data
 }

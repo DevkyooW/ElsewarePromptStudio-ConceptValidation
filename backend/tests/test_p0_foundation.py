@@ -41,6 +41,50 @@ class SourceRevisionTests(unittest.TestCase):
         workspace = self.service.update_script("project-1", "剧本", "场景1 房间\n甲：你好")
         self.assertEqual(len(workspace["script_revisions"]), 1)
 
+    def test_continuation_heading_preserves_source_title_and_resolves_previous_scene(self) -> None:
+        script = "场景1 客厅 夜\n甲：先坐下\n\n场景2 接上文\n乙：我不坐"
+        workspace = self.service.update_script("project-1", "剧本", script)
+        first, second = workspace["scenes"]
+
+        self.assertEqual(second["title"], "场景2 接上文")
+        self.assertEqual(second["source_title"], "场景2 接上文")
+        self.assertEqual(second["resolved_title"], first["resolved_title"])
+        self.assertEqual(second["location_resolution_status"], "resolved_from_previous")
+        self.assertEqual(second["continuation_of_source_scene_number"], 1)
+        self.assertEqual(second["shots"], [])
+
+    def test_single_scene_agent_result_merges_and_clear_keeps_source_scenes(self) -> None:
+        script = "场景1 客厅 夜\n甲：先坐下\n\n场景2 接上文\n乙：我不坐"
+        self.service.update_script("project-1", "剧本", script)
+        result = {
+            "scenes": [{
+                "source_scene_number": 2,
+                "title": "场景2 接上文",
+                "resolved_scene_title": "不应覆盖本地解析",
+                "continuation_of_source_scene_number": 1,
+                "summary": "乙拒绝坐下。",
+                "narrative_goal": "升级对立",
+                "conflict": "服从与拒绝",
+                "emotional_shift": "克制转强硬",
+                "continuity_notes": "承接上一场",
+                "characters": ["乙"],
+                "props": [],
+                "special_terms": [],
+            }],
+            "knowledge": [],
+            "entity_mapping_proposals": [],
+        }
+        workspace = self.service.apply_ai_analysis("project-1", result, source_run_id="run-1")
+
+        self.assertEqual(len(workspace["scenes"]), 2)
+        self.assertEqual(workspace["scenes"][0]["summary"], "")
+        self.assertEqual(workspace["scenes"][1]["summary"], "乙拒绝坐下。")
+        self.assertEqual(workspace["scenes"][1]["resolved_title"], workspace["scenes"][0]["resolved_title"])
+        cleared = self.service.clear_scene_analysis("project-1")
+        self.assertEqual(len(cleared["scenes"]), 2)
+        self.assertEqual(cleared["scenes"][1]["summary"], "")
+        self.assertEqual(cleared["scenes"][1]["title"], "场景2 接上文")
+
 
 class SkillRuntimeTests(unittest.TestCase):
     def test_manifest_version_stage_and_digest_are_loaded(self) -> None:

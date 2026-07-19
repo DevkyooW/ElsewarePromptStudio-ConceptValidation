@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import threading
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -65,6 +66,29 @@ class AgentRunStore:
                 return None
             update(run)
             return self.save(project_id, run)
+
+    def delete(self, project_id: str, run_id: str) -> bool:
+        with self._lock:
+            path = self._path(project_id, run_id)
+            if not path.exists():
+                return False
+            path.unlink()
+            return True
+
+    def purge_expired(self, retention_months: int) -> int:
+        cutoff = datetime.now(timezone.utc) - timedelta(days=30 * max(1, min(retention_months, 6)))
+        removed = 0
+        for project_id in self.project_ids():
+            for run in self.list(project_id):
+                if run.get("status") == "running":
+                    continue
+                try:
+                    created_at = datetime.fromisoformat(str(run.get("created_at", "")).replace("Z", "+00:00"))
+                except ValueError:
+                    continue
+                if created_at < cutoff and self.delete(project_id, str(run.get("run_id", ""))):
+                    removed += 1
+        return removed
 
     def project_ids(self) -> list[str]:
         root = self.data_dir / "projects"

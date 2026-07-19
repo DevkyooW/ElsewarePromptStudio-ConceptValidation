@@ -4,6 +4,8 @@ import Ajv from 'ajv'
 
 const port = Number.parseInt(process.env.PORT || '4095', 10)
 const maxBodyBytes = 2 * 1024 * 1024
+const activeRuns = new Map()
+const cancelledRuns = new Set()
 
 function sendJson(response, status, body) {
   response.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
@@ -82,6 +84,8 @@ function extractResult(message, schema) {
 
 async function executeRun(body) {
   validateRun(body)
+  const externalRunId = typeof body.external_run_id === 'string' ? body.external_run_id : ''
+  if (externalRunId && cancelledRuns.has(externalRunId)) throw new Error('OpenCode run was terminated')
   const providerId = 'elseware-9router'
   const modelId = body.provider.model
   const npm = body.provider.protocol === 'anthropic' ? '@ai-sdk/anthropic' : '@ai-sdk/openai-compatible'
@@ -120,6 +124,13 @@ async function executeRun(body) {
       title: String(body.title || 'Elseware Agent Run').slice(0, 160),
     }))
     if (!session?.id) throw new Error('OpenCode did not create a session')
+    if (externalRunId) {
+      activeRuns.set(externalRunId, { opencode, sessionID: session.id })
+      if (cancelledRuns.has(externalRunId)) {
+        await opencode.client.session.abort({ sessionID: session.id })
+        throw new Error('OpenCode run was terminated')
+      }
+    }
     const promptBody = {
       model: { providerID: providerId, modelID: modelId },
       system: body.system,
@@ -133,6 +144,7 @@ async function executeRun(body) {
     })
     return extractResult(message, body.schema || null)
   } finally {
+    if (externalRunId) activeRuns.delete(externalRunId)
     opencode.server.close()
   }
 }
@@ -149,6 +161,18 @@ function enqueue(body) {
 const server = createServer(async (request, response) => {
   if (request.method === 'GET' && request.url === '/health') {
     sendJson(response, 200, { status: 'ok', sdk: '@opencode-ai/sdk' })
+    return
+  }
+  const cancelMatch = request.url?.match(/^\/runs\/([A-Za-z0-9_-]+)$/)
+  if (request.method === 'DELETE' && cancelMatch) {
+    const externalRunId = cancelMatch[1]
+    cancelledRuns.add(externalRunId)
+    setTimeout(() => cancelledRuns.delete(externalRunId), 60 * 60 * 1000).unref()
+    const active = activeRuns.get(externalRunId)
+    if (active) {
+      try { await active.opencode.client.session.abort({ sessionID: active.sessionID }) } catch { /* The session may already be ending. */ }
+    }
+    sendJson(response, 200, { status: 'terminated', active: Boolean(active) })
     return
   }
   if (request.method !== 'POST' || request.url !== '/runs') {

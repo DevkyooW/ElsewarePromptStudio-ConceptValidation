@@ -42,8 +42,10 @@ class WorkspaceService:
                 "strict_anchors": [],
                 "scene_mentions": [],
                 "special_term_mentions": [],
+                "entity_mapping_proposals": [],
             },
             "scenes": [],
+            "analysis_history": [],
             "knowledge": [],
             "assets": [],
             "generated_prompts": [],
@@ -65,6 +67,7 @@ class WorkspaceService:
             item.setdefault("asset_ids", [])
         for asset in workspace["assets"]:
             asset.setdefault("associations", [])
+        workspace["source_registry"].setdefault("entity_mapping_proposals", [])
         if self._ensure_source_revision(workspace):
             self.save(project_id, workspace)
         return workspace
@@ -93,7 +96,7 @@ class WorkspaceService:
             result["active_script_revision_id"] = None
             result["source_registry"] = {
                 "registry_version": "1.0", "strict_anchors": [],
-                "scene_mentions": [], "special_term_mentions": [],
+                "scene_mentions": [], "special_term_mentions": [], "entity_mapping_proposals": [],
             }
             result["scenes"] = []
         if "knowledge:read" not in capabilities:
@@ -155,6 +158,7 @@ class WorkspaceService:
             "strict_anchors": [],
             "scene_mentions": [],
             "special_term_mentions": [],
+            "entity_mapping_proposals": [],
         })
         script = workspace.get("script", {})
         content = script.get("content", "")
@@ -283,6 +287,7 @@ class WorkspaceService:
                     "occurrence": occurrence,
                 })
         previous_special_terms = list((previous or {}).get("special_term_mentions", []))
+        previous_mapping_proposals = list((previous or {}).get("entity_mapping_proposals", []))
         return {
             "registry_version": "1.0",
             "active_revision_id": revision_id,
@@ -291,6 +296,7 @@ class WorkspaceService:
             # Special terms are proposed by Skills/Agents or users. They are not
             # guessed by brittle tokenization rules, and every source variant is retained.
             "special_term_mentions": previous_special_terms,
+            "entity_mapping_proposals": previous_mapping_proposals,
         }
 
     def _extract_script_text(self, path: Path, extension: str) -> str:
@@ -327,6 +333,16 @@ class WorkspaceService:
                 lines.append(line)
         return lines
 
+    @staticmethod
+    def _is_continuation_heading(title: str) -> bool:
+        """Conservative fallback; the Script Skill handles broader semantic cases."""
+        return bool(re.search(
+            r"(?:接\s*上(?:文|场)?|续\s*上(?:文|场)?|承\s*接\s*上(?:文|场)?|同\s*上|"
+            r"continuous|continuing|same\s+(?:location|scene))",
+            title,
+            re.IGNORECASE,
+        ))
+
     def _build_scenes(self, content: str) -> list[dict]:
         episode = 1
         scene_number = 0
@@ -341,21 +357,30 @@ class WorkspaceService:
             scene_number += 1
             first_line = next((line.strip("# ").strip() for line in block.splitlines() if line.strip()), "")
             dialogue = self._dialogue_lines(block)
+            previous = scenes[-1] if scenes else None
+            continuation = self._is_continuation_heading(first_line)
+            resolved_title = (
+                (previous.get("resolved_title") or previous.get("title", ""))
+                if continuation and previous else first_line
+            )
             scenes.append({
                 "scene_id": str(uuid.uuid4()),
                 "episode": episode,
                 "scene_number": scene_number,
                 "title": first_line or f"Scene {scene_number}",
-                "summary": block[:500],
+                "source_title": first_line or f"Scene {scene_number}",
+                "resolved_title": resolved_title or first_line or f"Scene {scene_number}",
+                "location_resolution_status": (
+                    "resolved_from_previous" if continuation and previous
+                    else "unresolved_continuation" if continuation
+                    else "explicit"
+                ),
+                "continuation_of_scene_id": previous.get("scene_id") if continuation and previous else None,
+                "continuation_of_source_scene_number": previous.get("scene_number") if continuation and previous else None,
+                "summary": "",
                 "source_text": block,
                 "dialogue_lines": dialogue,
-                "shots": [{
-                    "shot_id": str(uuid.uuid4()),
-                    "order": 1,
-                    "description": block[:500],
-                    "camera": "medium shot",
-                    "duration_seconds": 5,
-                }],
+                "shots": [],
             })
             current = []
 
@@ -386,32 +411,116 @@ class WorkspaceService:
         workspace["scenes"] = self._build_scenes(content)
         return self.save(project_id, workspace)
 
-    def apply_ai_analysis(self, project_id: str, result: dict) -> dict:
+    def clear_scene_analysis(self, project_id: str) -> dict:
+        """Remove derived scene analysis while retaining authoritative source segmentation."""
+        workspace = self.load(project_id)
+        for scene in workspace.get("scenes", []):
+            for field in ("summary", "narrative_goal", "conflict", "emotional_shift", "continuity_notes"):
+                scene[field] = ""
+            for field in ("characters", "props", "special_terms", "shots"):
+                scene[field] = []
+        workspace["analysis_history"] = []
+        workspace.setdefault("source_registry", {})["entity_mapping_proposals"] = []
+        return self.save(project_id, workspace)
+
+    def update_scene_analysis(self, project_id: str, scene_id: str, changes: dict) -> dict:
+        workspace = self.load(project_id)
+        scene = next((item for item in workspace.get("scenes", []) if item.get("scene_id") == scene_id), None)
+        if not scene:
+            raise ValueError("Scene not found")
+        allowed = {
+            "resolved_title", "summary", "narrative_goal", "conflict", "emotional_shift",
+            "continuity_notes", "characters", "props", "special_terms",
+        }
+        for key in allowed:
+            if key in changes:
+                scene[key] = changes[key]
+        scene["analysis_updated_at"] = datetime.now(timezone.utc).isoformat()
+        return self.save(project_id, workspace)
+
+    def apply_ai_analysis(self, project_id: str, result: dict, *, source_run_id: str | None = None) -> dict:
         """Normalize agent JSON into workspace records with stable local IDs."""
         workspace = self.load(project_id)
+        if source_run_id and any(item.get("source_run_id") == source_run_id for item in workspace.get("analysis_history", [])):
+            return workspace
         source_scenes = workspace.get("scenes", [])
-        scenes = []
+        scenes_by_number = {
+            int(scene.get("scene_number", index)): dict(scene)
+            for index, scene in enumerate(source_scenes, start=1)
+        }
         for index, source in enumerate(result.get("scenes", []), start=1):
             source_number = source.get("source_scene_number", index)
             try:
                 authoritative = source_scenes[int(source_number) - 1]
             except (TypeError, ValueError, IndexError):
                 continue
-            shots = [{"shot_id": str(uuid.uuid4()), "order": order, "description": shot.get("description", ""), "camera": shot.get("camera", "medium shot"), "duration_seconds": shot.get("duration_seconds", 5)} for order, shot in enumerate(source.get("shots", []), start=1)]
-            scenes.append({
+            resolved_title = authoritative.get("resolved_title") or authoritative.get("title", f"Scene {index}")
+            resolution_status = authoritative.get("location_resolution_status", "explicit")
+            continuation_scene_id = authoritative.get("continuation_of_scene_id")
+            continuation_number = authoritative.get("continuation_of_source_scene_number")
+            agent_continuation_number = source.get("continuation_of_source_scene_number")
+            if agent_continuation_number is not None:
+                try:
+                    previous = source_scenes[int(agent_continuation_number) - 1]
+                    if int(agent_continuation_number) < int(authoritative.get("scene_number", index)):
+                        resolved_title = previous.get("resolved_title") or previous.get("title", resolved_title)
+                        resolution_status = "resolved_from_previous"
+                        continuation_scene_id = previous.get("scene_id")
+                        continuation_number = previous.get("scene_number", agent_continuation_number)
+                except (TypeError, ValueError, IndexError):
+                    pass
+            elif resolution_status == "unresolved_continuation" and source.get("resolved_scene_title"):
+                resolved_title = source["resolved_scene_title"]
+            scenes_by_number[int(authoritative.get("scene_number", index))] = {
                 "scene_id": authoritative.get("scene_id", str(uuid.uuid4())),
                 "episode": authoritative.get("episode", 1),
                 "scene_number": authoritative.get("scene_number", index),
                 "title": authoritative.get("title", f"Scene {index}"),
+                "source_title": authoritative.get("source_title", authoritative.get("title", f"Scene {index}")),
+                "resolved_title": resolved_title,
+                "location_resolution_status": resolution_status,
+                "continuation_of_scene_id": continuation_scene_id,
+                "continuation_of_source_scene_number": continuation_number,
                 "summary": source.get("summary", ""),
+                "narrative_goal": source.get("narrative_goal", ""),
+                "conflict": source.get("conflict", ""),
+                "emotional_shift": source.get("emotional_shift", ""),
+                "continuity_notes": source.get("continuity_notes", ""),
+                "characters": source.get("characters", []),
+                "props": source.get("props", []),
+                "special_terms": source.get("special_terms", []),
                 "source_text": authoritative.get("source_text", ""),
                 "dialogue_lines": authoritative.get("dialogue_lines", []),
-                "shots": shots or authoritative.get("shots", []),
-            })
-        if scenes:
+                # Shot design is a separate downstream workflow.
+                "shots": [],
+            }
+        scenes = [scenes_by_number[number] for number in sorted(scenes_by_number)]
+        if source_scenes:
             workspace["scenes"] = scenes
         for item in result.get("knowledge", []):
-            workspace["knowledge"].append({"knowledge_id": str(uuid.uuid4()), "title": item.get("title", "AI analysis"), "content": item.get("content", ""), "kind": item.get("kind", "general"), "tags": item.get("tags", []), "asset_ids": []})
+            workspace["knowledge"].append({"knowledge_id": str(uuid.uuid4()), "title": item.get("title", "AI analysis"), "content": item.get("content", ""), "kind": item.get("kind", "general"), "tags": item.get("tags", []), "asset_ids": [], "source_run_id": source_run_id})
+        registry = workspace.setdefault("source_registry", {})
+        proposals = registry.setdefault("entity_mapping_proposals", [])
+        for item in result.get("entity_mapping_proposals", []):
+            proposals.append({
+                "proposal_id": f"mapping_{uuid.uuid4().hex}",
+                "entity_type": item.get("entity_type"),
+                "proposed_entity_label": item.get("proposed_entity_label", ""),
+                "variants": item.get("variants", []),
+                "confidence": item.get("confidence", 0),
+                "rationale": item.get("rationale", ""),
+                "status": "accepted_with_analysis",
+                "source_run_id": source_run_id,
+            })
+        workspace.setdefault("analysis_history", []).append({
+            "analysis_id": f"analysis_{uuid.uuid4().hex}",
+            "source_run_id": source_run_id,
+            "script_revision_id": workspace.get("active_script_revision_id"),
+            "applied_at": datetime.now(timezone.utc).isoformat(),
+            "scene_count": len(result.get("scenes", [])),
+            "knowledge_count": len(result.get("knowledge", [])),
+            "mapping_count": len(result.get("entity_mapping_proposals", [])),
+        })
         return self.save(project_id, workspace)
 
     def replace_prompt_content(self, project_id: str, prompt_id: str, content: str, model: str) -> dict:
@@ -596,6 +705,8 @@ class WorkspaceService:
         scene = next((item for item in workspace["scenes"] if item["scene_id"] == scene_id), None)
         if not scene:
             raise ValueError("Scene not found")
+        if not scene.get("shots"):
+            raise ValueError("Run shot design before generating prompts")
         shot = next((item for item in scene["shots"] if item["shot_id"] == shot_id), None) if shot_id else scene["shots"][0]
         if not shot:
             raise ValueError("Shot not found")

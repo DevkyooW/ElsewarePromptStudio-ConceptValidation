@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { Bell, Bot, CheckCircle2, CircleAlert, Clock3, ExternalLink, Loader2, Terminal, X } from 'lucide-react'
-import { getGlobalAgentRun, listGlobalAgentRuns, type GlobalAgentRun } from '@/api/agentRuns'
+import { Bell, Bot, CheckCircle2, CircleAlert, Clock3, ExternalLink, Loader2, OctagonX, Terminal, Trash2, X } from 'lucide-react'
+import { cancelGlobalAgentRun, deleteGlobalAgentRun, getGlobalAgentRun, listGlobalAgentRuns, type GlobalAgentRun } from '@/api/agentRuns'
+import { sendAgentMessage } from '@/api/projects'
 import { useAuthStore } from '@/stores/authStore'
 import { useLanguage } from '@/i18n/LanguageProvider'
 import { Button } from '@/components/ui/Button'
@@ -120,6 +121,23 @@ export function AgentCenterProvider({ children }: { children: ReactNode }) {
     setCenterOpen(false)
   }, [seenKey])
 
+  const cancelRun = useCallback(async (run: GlobalAgentRun) => {
+    setSelected(await cancelGlobalAgentRun(run.project_id, run.run_id))
+    await refresh()
+  }, [refresh])
+
+  const deleteRun = useCallback(async (run: GlobalAgentRun) => {
+    if (!window.confirm(t('Delete this Agent conversation?'))) return
+    await deleteGlobalAgentRun(run.project_id, run.run_id)
+    setSelected(null)
+    await refresh()
+  }, [refresh, t])
+
+  const sendMessage = useCallback(async (run: GlobalAgentRun, prompt: string) => {
+    setSelected({ ...run, ...(await sendAgentMessage(run.project_id, run.run_id, prompt)) })
+    await refresh()
+  }, [refresh])
+
   const runningCount = runs.filter((run) => run.status === 'running').length
   const unreadFinished = runs.filter((run) => run.status !== 'running' && Date.parse(run.finished_at || run.created_at) > lastSeenAt).length
   const notificationCount = runningCount + unreadFinished
@@ -147,7 +165,7 @@ export function AgentCenterProvider({ children }: { children: ReactNode }) {
       <div className="flex items-center justify-between border-b px-5 py-4"><div><div className="flex items-center gap-2"><Bot className="h-5 w-5 text-primary" /><h2 className="text-lg font-semibold">{t('Agent task center')}</h2>{runningCount > 0 && <Badge variant="secondary">{t('{count} running', { count: runningCount })}</Badge>}</div><p className="mt-1 text-xs text-muted-foreground">{user?.role === 'admin' ? t('Administrator view: all server Agent tasks') : t('Only Agent tasks created by you are shown')}</p></div><Button variant="ghost" size="icon" onClick={() => setCenterOpen(false)}><X /></Button></div>
       <div className="grid min-h-0 flex-1 md:grid-cols-[360px_1fr]">
         <div className="max-h-[38vh] overflow-auto border-b p-2 md:max-h-none md:border-b-0 md:border-r">{runs.length === 0 ? <p className="p-8 text-center text-sm text-muted-foreground">{t('No Agent tasks yet.')}</p> : runs.map((run) => <RunRow key={run.run_id} run={run} admin={Boolean(user?.role === 'admin')} active={selected?.run_id === run.run_id} onClick={() => selectRun(run)} />)}</div>
-        <AgentConversation run={selected} />
+        <AgentConversation run={selected} onCancel={cancelRun} onDelete={deleteRun} onMessage={sendMessage} />
       </div>
     </div></div>}
   </AgentCenterContext.Provider>
@@ -164,13 +182,15 @@ function RunRow({ run, admin, active, compact, onClick }: { run: GlobalAgentRun;
   </button>
 }
 
-function AgentConversation({ run }: { run: GlobalAgentRun | null }) {
+function AgentConversation({ run, onCancel, onDelete, onMessage }: { run: GlobalAgentRun | null; onCancel: (run: GlobalAgentRun) => Promise<void>; onDelete: (run: GlobalAgentRun) => Promise<void>; onMessage: (run: GlobalAgentRun, prompt: string) => Promise<void> }) {
   const { t } = useLanguage()
+  const [message, setMessage] = useState('')
   if (!run) return <div className="grid min-h-0 place-items-center p-8 text-center text-sm text-muted-foreground"><div><Terminal className="mx-auto mb-3 h-8 w-8" /><p>{t('Select an Agent task to view its conversation.')}</p></div></div>
   const output = run.output?.map((item) => item.content).join('') || t('Waiting for Agent output...')
   return <div className="flex min-h-0 flex-col">
-    <div className="flex flex-wrap items-center justify-between gap-3 border-b px-5 py-3"><div><div className="flex items-center gap-2 font-medium">{statusIcon(run.status)}{run.project_name}<Badge variant="secondary">{t(run.status)}</Badge></div><p className="mt-1 text-xs text-muted-foreground">{run.model} · {run.provider_id}</p></div><Link to={`/projects/${run.project_id}`}><Button variant="outline" size="sm"><ExternalLink className="h-3.5 w-3.5" />{t('Open project')}</Button></Link></div>
+    <div className="flex flex-wrap items-center justify-between gap-3 border-b px-5 py-3"><div><div className="flex items-center gap-2 font-medium">{statusIcon(run.status)}{run.project_name}<Badge variant="secondary">{t(run.status)}</Badge></div><p className="mt-1 text-xs text-muted-foreground">{run.model} · {run.provider_id}</p></div><div className="flex gap-2">{run.status === 'running' && <Button variant="outline" size="sm" onClick={() => onCancel(run)}><OctagonX />{t('Terminate')}</Button>}<Button variant="outline" size="sm" onClick={() => onDelete(run)}><Trash2 />{t('Delete')}</Button><Link to={`/projects/${run.project_id}`}><Button variant="outline" size="sm"><ExternalLink className="h-3.5 w-3.5" />{t('Open project')}</Button></Link></div></div>
     <pre className="min-h-0 flex-1 overflow-auto bg-zinc-950 p-5 font-mono text-xs leading-5 text-zinc-100 whitespace-pre-wrap">{output}</pre>
+    {run.run_type === 'manual_scene_refinement' && <div className="flex gap-2 border-t p-3"><textarea className="min-h-12 flex-1 rounded-xl border bg-background px-3 py-2 text-sm" value={message} onChange={(event) => setMessage(event.target.value)} placeholder={t('Continue refining this scene...')} disabled={run.status === 'running'} /><Button onClick={async () => { await onMessage(run, message); setMessage('') }} disabled={run.status === 'running' || !message.trim()}>{t('Send')}</Button></div>}
     {run.error && <div className="border-t border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive">{run.error}</div>}
     <div className="flex items-center gap-2 border-t px-5 py-2 text-xs text-muted-foreground"><Clock3 className="h-3.5 w-3.5" />{new Date(run.created_at).toLocaleString()}{run.finished_at ? ` — ${new Date(run.finished_at).toLocaleString()}` : ''}</div>
   </div>

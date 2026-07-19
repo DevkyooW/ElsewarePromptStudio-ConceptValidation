@@ -10,7 +10,7 @@ inputs:
   - knowledge
   - linked_assets
 outputs:
-  - scene_breakdown_draft
+  - scene_analysis_draft
   - knowledge_draft
   - entity_mapping_proposal
 apply_mode: review_required

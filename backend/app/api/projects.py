@@ -18,6 +18,9 @@ from ..schemas.project import (
     ProjectMemberUpdateRequest,
     ScriptUpdateRequest,
     ScriptAnalysisRequest,
+    SceneAnalysisUpdateRequest,
+    AgentSceneRunRequest,
+    AgentMessageRequest,
     KnowledgeCreateRequest,
     PromptGenerateRequest,
     AssetDownloadRequest,
@@ -262,13 +265,32 @@ async def analyze_script(project_id: str, request: ScriptAnalysisRequest, curren
     _require_capability(project_id, current_user, ProjectCapability.SCRIPT_WRITE)
     try:
         if request.use_ai:
-            run = await project_agent_service.run_script_analysis(project_id)
-            return {"workspace": workspace_service.apply_ai_analysis(project_id, run["result"]), "model_used": run["model"]}
+            raise ValueError("AI analysis now creates a reviewable Agent draft. Use the Script Analysis Agent workflow.")
         return {"workspace": workspace_service.analyze_script(project_id), "model_used": "local-rules"}
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error))
     except AgentProviderError as error:
         raise HTTPException(status_code=503, detail=str(error))
+
+
+@router.delete("/{project_id}/script/analysis")
+async def clear_script_analysis(project_id: str, current_user: CurrentUser = Depends(get_current_user)):
+    _require_capability(project_id, current_user, ProjectCapability.SCRIPT_WRITE)
+    return {"workspace": workspace_service.clear_scene_analysis(project_id)}
+
+
+@router.put("/{project_id}/scenes/{scene_id}/analysis")
+async def update_scene_analysis(
+    project_id: str,
+    scene_id: str,
+    request: SceneAnalysisUpdateRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    _require_capability(project_id, current_user, ProjectCapability.SCRIPT_WRITE)
+    try:
+        return {"workspace": workspace_service.update_scene_analysis(project_id, scene_id, request.model_dump())}
+    except ValueError as error:
+        raise HTTPException(status_code=404, detail=str(error))
 
 
 @router.post("/{project_id}/knowledge")
@@ -443,12 +465,99 @@ async def run_script_analysis_agent(project_id: str, current_user: CurrentUser =
                 skill_context=run.get("skill_context_snapshot"),
                 contract_text=run.get("contract_text_snapshot"),
                 working_language=run.get("contract_snapshot", {}).get("working_language"),
+                run_id=run["run_id"],
             )
             project_agent_service.finish_run(project_id, run["run_id"], result=result["result"])
         except (ValueError, AgentProviderError, httpx.HTTPError) as error:
             project_agent_service.finish_run(project_id, run["run_id"], error=str(error))
 
-    asyncio.create_task(execute())
+    task = asyncio.create_task(execute())
+    project_agent_service.register_task(project_id, run["run_id"], task)
+    return {"run": run}
+
+
+@router.post("/{project_id}/agents/scene-analysis")
+async def run_scene_analysis_agent(
+    project_id: str,
+    request: AgentSceneRunRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    _require_capability(project_id, current_user, ProjectCapability.AGENT_RUN)
+    _require_capability(project_id, current_user, ProjectCapability.SCRIPT_READ)
+    try:
+        run = project_agent_service.start_run(
+            project_id,
+            current_user.user_id,
+            scene_numbers=request.scene_numbers,
+            manual_conversation=request.manual_conversation,
+            prompt=request.prompt,
+        )
+    except AgentProviderError as error:
+        raise HTTPException(status_code=503, detail=str(error))
+
+    async def execute() -> None:
+        try:
+            result = await project_agent_service.run_script_analysis(
+                project_id,
+                on_output=lambda content: project_agent_service.append_output(project_id, run["run_id"], content),
+                script_revision_id=run.get("script_revision_id"),
+                skill_context=run.get("skill_context_snapshot"),
+                contract_text=run.get("contract_text_snapshot"),
+                working_language=run.get("contract_snapshot", {}).get("working_language"),
+                scene_numbers=run.get("scene_numbers"),
+                user_instruction=request.prompt,
+                run_id=run["run_id"],
+            )
+            project_agent_service.finish_run(project_id, run["run_id"], result=result["result"])
+        except asyncio.CancelledError:
+            return
+        except (ValueError, AgentProviderError, httpx.HTTPError) as error:
+            project_agent_service.finish_run(project_id, run["run_id"], error=str(error))
+
+    task = asyncio.create_task(execute())
+    project_agent_service.register_task(project_id, run["run_id"], task)
+    return {"run": run}
+
+
+@router.post("/{project_id}/agents/runs/{run_id}/messages")
+async def continue_agent_conversation(
+    project_id: str,
+    run_id: str,
+    request: AgentMessageRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    _require_capability(project_id, current_user, ProjectCapability.AGENT_RUN)
+    run = project_agent_service.get_run_for_user(project_id, run_id, current_user.user_id, current_user.is_admin())
+    if not run:
+        raise HTTPException(status_code=404, detail="Agent run not found")
+    try:
+        run = project_agent_service.continue_conversation(project_id, run_id, request.prompt)
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error))
+
+    async def execute() -> None:
+        try:
+            history = run.get("conversation_messages", [])[:-1]
+            result = await project_agent_service.run_script_analysis(
+                project_id,
+                on_output=lambda content: project_agent_service.append_output(project_id, run_id, content),
+                script_revision_id=run.get("script_revision_id"),
+                skill_context=run.get("skill_context_snapshot"),
+                contract_text=run.get("contract_text_snapshot"),
+                working_language=run.get("contract_snapshot", {}).get("working_language"),
+                scene_numbers=run.get("scene_numbers"),
+                user_instruction=request.prompt,
+                conversation_history=history,
+                run_id=run_id,
+            )
+            project_agent_service.finish_run(project_id, run_id, result=result["result"])
+        except asyncio.CancelledError:
+            return
+        except (ValueError, AgentProviderError, httpx.HTTPError) as error:
+            project_agent_service.finish_run(project_id, run_id, error=str(error))
+
+    task = asyncio.create_task(execute())
+    project_agent_service.register_task(project_id, run_id, task)
     return {"run": run}
 
 
@@ -464,3 +573,31 @@ async def get_agent_run(project_id: str, run_id: str, current_user: CurrentUser 
     if not run:
         raise HTTPException(status_code=404, detail="Agent run not found")
     return {"run": run}
+
+
+@router.post("/{project_id}/agents/runs/{run_id}/apply")
+async def apply_agent_run(project_id: str, run_id: str, current_user: CurrentUser = Depends(get_current_user)):
+    _require_capability(project_id, current_user, ProjectCapability.AGENT_RUN)
+    _require_capability(project_id, current_user, ProjectCapability.SCRIPT_WRITE)
+    run = project_agent_service.get_run_for_user(
+        project_id, run_id, current_user.user_id, current_user.is_admin()
+    )
+    if not run:
+        raise HTTPException(status_code=404, detail="Agent run not found")
+    if run.get("status") != "completed" or not isinstance(run.get("result"), dict):
+        raise HTTPException(status_code=409, detail="Only a completed Agent draft can be applied")
+    if run.get("applied_at"):
+        return {"status": "already_applied", "workspace": workspace_service.load(project_id), "run": run}
+    workspace = workspace_service.load(project_id)
+    if run.get("script_revision_id") and run["script_revision_id"] != workspace.get("active_script_revision_id"):
+        raise HTTPException(
+            status_code=409,
+            detail="The active script changed after this draft was created. Start a new analysis run.",
+        )
+    if run["result"].get("knowledge"):
+        _require_capability(project_id, current_user, ProjectCapability.KNOWLEDGE_WRITE)
+    workspace = workspace_service.apply_ai_analysis(
+        project_id, run["result"], source_run_id=run_id
+    )
+    applied_run = project_agent_service.mark_applied(project_id, run_id, current_user.user_id) or run
+    return {"status": "applied", "workspace": workspace, "run": applied_run}

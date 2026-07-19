@@ -75,6 +75,8 @@ class ProjectAgentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, {"scenes": [], "knowledge": []})
         self.assertEqual(captured["provider"], provider)
         self.assertEqual(captured["schema"]["required"], ["scenes", "knowledge", "entity_mapping_proposals"])
+        scene_schema = captured["schema"]["properties"]["scenes"]["items"]["properties"]
+        self.assertNotIn("shots", scene_schema)
 
     def test_regular_user_global_list_contains_only_owned_runs(self) -> None:
         project = SimpleNamespace(project_id="project-1", name="Drama")

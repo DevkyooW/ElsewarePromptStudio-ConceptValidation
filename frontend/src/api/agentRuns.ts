@@ -18,3 +18,12 @@ export async function getGlobalAgentRun(projectId: string, runId: string): Promi
   const response = await api.get(`/api/agent-runs/${projectId}/${runId}`)
   return response.data.run
 }
+
+export async function cancelGlobalAgentRun(projectId: string, runId: string): Promise<GlobalAgentRun> {
+  const response = await api.post(`/api/agent-runs/${projectId}/${runId}/cancel`)
+  return response.data.run
+}
+
+export async function deleteGlobalAgentRun(projectId: string, runId: string): Promise<void> {
+  await api.delete(`/api/agent-runs/${projectId}/${runId}`)
+}

@@ -85,6 +85,28 @@ class ScriptAnalysisRequest(BaseModel):
     use_ai: bool = True
 
 
+class SceneAnalysisUpdateRequest(BaseModel):
+    resolved_title: str = Field(default="", max_length=300)
+    summary: str = Field(default="", max_length=10000)
+    narrative_goal: str = Field(default="", max_length=5000)
+    conflict: str = Field(default="", max_length=5000)
+    emotional_shift: str = Field(default="", max_length=5000)
+    continuity_notes: str = Field(default="", max_length=10000)
+    characters: list[str] = Field(default_factory=list, max_length=200)
+    props: list[str] = Field(default_factory=list, max_length=200)
+    special_terms: list[str] = Field(default_factory=list, max_length=200)
+
+
+class AgentSceneRunRequest(BaseModel):
+    scene_numbers: list[int] = Field(default_factory=list, max_length=100)
+    prompt: str = Field(default="", max_length=20000)
+    manual_conversation: bool = False
+
+
+class AgentMessageRequest(BaseModel):
+    prompt: str = Field(min_length=1, max_length=20000)
+
+
 class KnowledgeCreateRequest(BaseModel):
     title: str = Field(min_length=1, max_length=180)
     content: str = Field(min_length=1, max_length=20000)

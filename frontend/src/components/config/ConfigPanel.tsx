@@ -40,7 +40,7 @@ export function ConfigPanel() {
   } = useConfigStore()
   const globalSections = user?.role === 'admin'
     ? GLOBAL_SECTIONS
-    : GLOBAL_SECTIONS.filter((section) => !['database', 'redis', 'security', 'storage'].includes(section.id))
+    : GLOBAL_SECTIONS.filter((section) => !['database', 'redis', 'security', 'agents', 'storage'].includes(section.id))
 
   useEffect(() => {
     loadConfig()
@@ -450,6 +450,7 @@ const NUMBER_LIMITS: Record<string, [number, number, number]> = {
   timeout: [1, 3600, 1],
   timeout_seconds: [30, 600, 1],
   per_session_timeout_seconds: [30, 3600, 1],
+  conversation_retention_months: [1, 6, 1],
   max_size_mb: [1, 500, 1],
 }
 
@@ -481,7 +482,7 @@ function labelFor(fieldKey: string) {
     secret_key: 'Secret Key', access_token_expire_minutes: 'Access Token Expiry (Minutes)', refresh_token_expire_days: 'Refresh Token Expiry (Days)', origins: 'Allowed Origins', allow_credentials: 'Allow Credentials', allow_methods: 'Allowed Methods', allow_headers: 'Allowed Headers', expose_headers: 'Exposed Headers',
     rate_limiting: 'Rate Limiting', default: 'Default Limit', auth: 'Authentication Limit', ai: 'AI Limit', burst_api: 'API Burst', burst_auth: 'Authentication Burst', burst_ai: 'AI Burst', ssl: 'SSL', certfile: 'Certificate File', keyfile: 'Key File', headers: 'Security Headers', hsts_max_age: 'HSTS Max Age', csp_policy: 'Content Security Policy', trusted_hosts: 'Trusted Hosts',
     max_connections: 'Maximum Connections', socket_timeout: 'Socket Timeout', decode_responses: 'Decode Responses', batch: 'Batch', dialogue: 'Dialogue', camera: 'Camera', output: 'Output', validation: 'Validation', extraction: 'Extraction', chapters: 'Chapters', episode_scoping: 'Episode Scope', comparison: 'Comparison', scoring: 'Scoring', export: 'Export', storage: 'Storage', ui: 'Interface',
-    auto_trigger: 'Auto Trigger', auto_score: 'Auto Score', initial_criteria: 'Initial Criteria', include_original: 'Include Original', include_modified: 'Include Modified', include_comparison: 'Include Comparison', include_statistics: 'Include Statistics', auto_save: 'Auto Save', default_view: 'Default View', auto_extract_characters: 'Auto Extract Characters', auto_extract_relationships: 'Auto Extract Relationships', auto_extract_scenes: 'Auto Extract Scenes', auto_extract_worldview: 'Auto Extract Worldview', auto_extract_props: 'Auto Extract Props', auto_extract_abilities: 'Auto Extract Abilities', model_tiers: 'Model selection', preferred_engine: 'Preferred Agent Engine', runner_url: 'Runner URL', request_timeout_seconds: 'Request Timeout (Seconds)',
+    auto_trigger: 'Auto Trigger', auto_score: 'Auto Score', initial_criteria: 'Initial Criteria', include_original: 'Include Original', include_modified: 'Include Modified', include_comparison: 'Include Comparison', include_statistics: 'Include Statistics', auto_save: 'Auto Save', default_view: 'Default View', auto_extract_characters: 'Auto Extract Characters', auto_extract_relationships: 'Auto Extract Relationships', auto_extract_scenes: 'Auto Extract Scenes', auto_extract_worldview: 'Auto Extract Worldview', auto_extract_props: 'Auto Extract Props', auto_extract_abilities: 'Auto Extract Abilities', model_tiers: 'Model selection', preferred_engine: 'Preferred Agent Engine', conversation_retention_months: 'Agent conversation retention (months)', runner_url: 'Runner URL', request_timeout_seconds: 'Request Timeout (Seconds)',
   }
   return labels[fieldKey] || fieldKey.replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())
 }

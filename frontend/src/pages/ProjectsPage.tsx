@@ -15,8 +15,8 @@ import { CalendarDays, FolderKanban, HardDrive, Pencil, Plus, Trash2, UserPlus, 
 import { useLanguage } from '@/i18n/LanguageProvider'
 import { getSection } from '@/api/config'
 import {
-  compactProjectConfig, GENRE_OPTIONS, productionConfigFrom, projectPreset,
-  type ProductionConfig,
+  compactProjectConfig, GENRE_OPTIONS, productionConfigFrom, projectPreset, projectWorkingLanguage,
+  type ProductionConfig, type ProjectWorkingLanguage,
 } from '@/lib/projectConfig'
 
 const CAPABILITIES: Array<[ProjectCapability, string]> = [
@@ -32,11 +32,12 @@ type ProjectDraft = {
   target_end_date: string
   config: Record<string, unknown>
   production: ProductionConfig
+  working_language: ProjectWorkingLanguage
 }
 
-const emptyDraft = (): ProjectDraft => ({
+const emptyDraft = (language: ProjectWorkingLanguage): ProjectDraft => ({
   name: '', project_type: 'vertical_drama', description: '', start_date: '', target_end_date: '',
-  config: {}, production: projectPreset('vertical_drama'),
+  config: {}, working_language: language, production: projectPreset('vertical_drama', language),
 })
 const DEFAULT_FRONTEND_PROJECT_LIMIT = 10
 
@@ -136,14 +137,14 @@ export function ProjectsPage() {
 
       {createOpen && <ProjectModal title={t('Create project')} submitLabel={t('Create project')} onClose={() => setCreateOpen(false)} onSubmit={async (draft) => {
         if (user?.role !== 'admin' && projects.length >= projectLimit) throw new Error(t('Project participation limit reached'))
-        const project = await createProject({ ...draft, config: compactProjectConfig(draft.config, draft.production) })
+        const project = await createProject({ ...draft, config: compactProjectConfig(draft.config, draft.production, draft.working_language) })
         setCurrentProject(project.project_id)
         setCreateOpen(false)
         setProjects((items) => [...items, project])
         setError(null)
       }} />}
       {editing && <ProjectModal title={t('Edit project')} submitLabel={t('Save changes')} initial={editing} onClose={() => setEditing(null)} onSubmit={async (draft) => {
-        await updateProject(editing.project_id, { ...draft, config: compactProjectConfig(draft.config, draft.production) })
+        await updateProject(editing.project_id, { ...draft, config: compactProjectConfig(draft.config, draft.production, draft.working_language) })
         setEditing(null)
         await load()
       }} />}
@@ -169,7 +170,8 @@ function formatBytes(bytes: number | undefined) {
 }
 
 function ProjectModal({ title, submitLabel, initial, onClose, onSubmit }: { title: string; submitLabel: string; initial?: Project; onClose: () => void; onSubmit: (draft: ProjectDraft) => Promise<void> }) {
-  const { t } = useLanguage()
+  const { t, language } = useLanguage()
+  const interfaceLanguage: ProjectWorkingLanguage = language === 'zh-CN' ? 'zh-CN' : 'en'
   const [draft, setDraft] = useState<ProjectDraft>(initial ? {
     name: initial.name,
     project_type: initial.project_type,
@@ -177,8 +179,9 @@ function ProjectModal({ title, submitLabel, initial, onClose, onSubmit }: { titl
     start_date: initial.start_date || '',
     target_end_date: initial.target_end_date || '',
     config: initial.config || {},
+    working_language: projectWorkingLanguage(initial.config, interfaceLanguage),
     production: productionConfigFrom(initial.config, initial.project_type),
-  } : emptyDraft())
+  } : emptyDraft(interfaceLanguage))
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   async function submit(event: FormEvent) {
@@ -186,12 +189,13 @@ function ProjectModal({ title, submitLabel, initial, onClose, onSubmit }: { titl
     try { await onSubmit(draft) } catch (err: any) { setError(projectErrorMessage(err, t('Failed to save project'))) } finally { setSaving(false) }
   }
   const setProduction = (patch: Partial<ProductionConfig>) => setDraft((value) => ({ ...value, production: { ...value.production, ...patch, preset_id: patch.preset_id ?? '' } }))
-  const applyRecommendedPreset = () => setDraft((value) => ({ ...value, production: projectPreset(value.project_type, value.production) }))
+  const applyRecommendedPreset = () => setDraft((value) => ({ ...value, production: projectPreset(value.project_type, value.working_language, value.production) }))
   const toggleGenre = (genre: string, checked: boolean) => setProduction({ genres: checked ? [...draft.production.genres, genre] : draft.production.genres.filter((item) => item !== genre) })
   return <Modal title={title} onClose={onClose}><form className="space-y-4" onSubmit={submit}>
     {error && <p className="text-sm text-destructive">{error}</p>}
     <Field label={t('Project name')}><Input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} required /></Field>
-    <Field label={t('Content type')}><select className="h-10 w-full rounded-xl border bg-background px-3 text-sm" value={draft.project_type} onChange={(e) => { const projectType = e.target.value; setDraft((value) => ({ ...value, project_type: projectType, production: projectPreset(projectType, value.production) })) }}><option value="vertical_drama">{t('Vertical drama')}</option><option value="horizontal_drama">{t('Horizontal drama')}</option><option value="film">{t('Film')}</option><option value="short">{t('Short')}</option></select></Field>
+    <Field label={t('Content type')}><select className="h-10 w-full rounded-xl border bg-background px-3 text-sm" value={draft.project_type} onChange={(e) => { const projectType = e.target.value; setDraft((value) => ({ ...value, project_type: projectType, production: projectPreset(projectType, value.working_language, value.production) })) }}><option value="vertical_drama">{t('Vertical drama')}</option><option value="horizontal_drama">{t('Horizontal drama')}</option><option value="film">{t('Film')}</option><option value="short">{t('Short')}</option></select></Field>
+    <Field label={t('Project working language')}><select className="h-10 w-full rounded-xl border bg-background px-3 text-sm" value={draft.working_language} onChange={(e) => { const workingLanguage = e.target.value as ProjectWorkingLanguage; setDraft((value) => ({ ...value, working_language: workingLanguage, production: projectPreset(value.project_type, workingLanguage, value.production) })) }}><option value="zh-CN">{t('Chinese')}</option><option value="en">{t('English')}</option></select><p className="text-xs text-muted-foreground">{t('Controls the language of breakdowns, knowledge, prompts, and generated project documents. Script names, scene names, dialogue, and special terms always remain verbatim.')}</p></Field>
     <Field label={t('Description')}><Textarea value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} /></Field>
     <div className="grid gap-4 sm:grid-cols-2"><Field label={t('Start date')}><Input type="date" value={draft.start_date} onChange={(e) => setDraft({ ...draft, start_date: e.target.value })} /></Field><Field label={t('Target end date')}><Input type="date" value={draft.target_end_date} onChange={(e) => setDraft({ ...draft, target_end_date: e.target.value })} /></Field></div>
     <section className="rounded-xl border bg-muted/10 p-4">

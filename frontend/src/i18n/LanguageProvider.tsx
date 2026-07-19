@@ -452,6 +452,8 @@ const zhCN: Record<string, string> = {
   'Delete project {name}? This permanently deletes its workspace files.': '删除项目“{name}”？这将永久删除其工作区文件。',
   'Failed to delete project': '删除项目失败', 'Failed to save project': '保存项目失败',
   'Content type': '内容类型',
+  'Project working language': '项目工作语言', Chinese: '中文',
+  'Controls the language of breakdowns, knowledge, prompts, and generated project documents. Script names, scene names, dialogue, and special terms always remain verbatim.': '控制拆解、知识库、提示词和项目文档的生成语言。角色名、场景名、台词和特殊名词始终逐字保留原文。',
   'Optional production settings': '可选制作配置',
   'These settings become project context for Skills and Agents. Leave any field blank when it should not constrain the project.': '这些配置会成为 Skill 和 Agent 的项目上下文。不希望形成约束的字段可以留空。',
   'Apply recommended {type} preset': '应用推荐的{type}预设',

@@ -14,6 +14,8 @@ import httpx
 
 from ..core.config import settings
 from ..core.config_manager import config_manager
+from ..core.project_presets import project_working_language
+from .project_service import project_service
 from .workspace_service import workspace_service
 
 logger = logging.getLogger(__name__)
@@ -28,6 +30,25 @@ class ProjectAgentService:
 
     def __init__(self) -> None:
         self.skills_dir = Path("skills")
+
+    @staticmethod
+    def _project_contract(project_id: str) -> tuple[str, str]:
+        project = project_service.get_project(project_id)
+        config = project.config if project else {}
+        language = project_working_language(config)
+        language_name = "Simplified Chinese" if language == "zh-CN" else "English"
+        production = json.dumps(config.get("production", {}), ensure_ascii=False, indent=2)
+        contract = (
+            f"PROJECT WORKING LANGUAGE: {language_name}. Write every derived explanation, summary, "
+            "knowledge description, shot description, camera note, and final prompt in that language.\n"
+            "SOURCE-FIDELITY RED LINE: Treat character names, scene names/headings, dialogue, and "
+            "story-specific or special terms as immutable source tokens. Copy them character-for-character "
+            "from the script. Never translate, transliterate, normalize, abbreviate, paraphrase, or replace "
+            "them with synonyms, even when the surrounding output uses another language. If unsure, quote "
+            "the source spelling exactly or omit the claim.\n"
+            f"PROJECT PRODUCTION CONFIGURATION:\n{production}"
+        )
+        return language, contract
 
     def list_skills(self) -> list[dict[str, str]]:
         skills = []
@@ -64,6 +85,7 @@ class ProjectAgentService:
 
     def start_run(self, project_id: str, engine: str) -> dict[str, Any]:
         provider = self._model_connection()
+        language, _contract = self._project_contract(project_id)
         run = {
             "run_id": f"agent_{uuid.uuid4().hex}",
             "skill_id": "script-analysis",
@@ -72,7 +94,7 @@ class ProjectAgentService:
             "model": provider["model"],
             "status": "running",
             "created_at": datetime.now(timezone.utc).isoformat(),
-            "output": [{"at": datetime.now(timezone.utc).isoformat(), "content": "[system] Waiting for Agent engine..."}],
+            "output": [{"at": datetime.now(timezone.utc).isoformat(), "content": "[system] 正在等待 Agent 引擎…" if language == "zh-CN" else "[system] Waiting for Agent engine..."}],
         }
         workspace = workspace_service.load(project_id)
         workspace.setdefault("agent_runs", []).append(run)
@@ -110,12 +132,15 @@ class ProjectAgentService:
             run["error"] = error
             run.setdefault("output", []).append({"at": datetime.now(timezone.utc).isoformat(), "content": f"[error] {error}"})
         else:
-            run.setdefault("output", []).append({"at": datetime.now(timezone.utc).isoformat(), "content": "[system] Run completed."})
+            language, _contract = self._project_contract(project_id)
+            message = "[system] 运行已完成。" if language == "zh-CN" else "[system] Run completed."
+            run.setdefault("output", []).append({"at": datetime.now(timezone.utc).isoformat(), "content": message})
         workspace_service.save(project_id, workspace)
 
     async def run_script_analysis(self, project_id: str, engine: str = "native", on_output: Callable[[str], None] | None = None) -> dict[str, Any]:
         emit = on_output or (lambda _content: None)
-        emit("[system] Loading script, knowledge base, and linked assets...")
+        language, project_contract = self._project_contract(project_id)
+        emit("[system] 正在加载剧本、知识库和关联资产…" if language == "zh-CN" else "[system] Loading script, knowledge base, and linked assets...")
         workspace = workspace_service.load(project_id)
         script = workspace["script"].get("content", "").strip()
         if not script:
@@ -126,7 +151,7 @@ class ProjectAgentService:
         if engine not in {item["id"] for item in self.available_engines()}:
             raise AgentProviderError(f"{engine} engine is disabled in Agent Engines settings")
 
-        emit(f"[system] Connected to {provider['id']} using model {provider['model']}.")
+        emit(f"[system] 已连接 {provider['id']}，使用模型 {provider['model']}。" if language == "zh-CN" else f"[system] Connected to {provider['id']} using model {provider['model']}.")
 
         skill_path = self.skills_dir / "script-analysis" / "SKILL.md"
         skill = skill_path.read_text(encoding="utf-8") if skill_path.exists() else ""
@@ -138,34 +163,39 @@ class ProjectAgentService:
         asset_context = ", ".join(asset["filename"] for asset in linked_assets)
         system = (
             "You are Elseware's script analysis agent. Return JSON only with keys "
-            "scenes (array) and knowledge (array). Each scene needs title, summary, "
+            "scenes (array) and knowledge (array). Each scene needs source_scene_number, title, summary, "
             "and shots (array of description, camera, duration_seconds). Each knowledge "
             "item needs title, content, tags. The project script is authoritative. Use the "
             "knowledge base only to resolve assets, character details, relationships, and "
             "continuity; if it conflicts with or is uncertain against the script, follow the "
             "script and do not invent facts.\n\n"
             f"PROJECT KNOWLEDGE BASE:\n{knowledge_context or 'No knowledge entries.'}\n\n"
-            f"KB-LINKED ASSETS: {asset_context or 'None'}\n\n{skill}"
+            f"KB-LINKED ASSETS: {asset_context or 'None'}\n\n{project_contract}\n\n{skill}"
         )
+        source_map = "\n\n".join(
+            f"SOURCE SCENE {index}\n{scene.get('source_text', '')}"
+            for index, scene in enumerate(workspace.get("scenes", []), start=1)
+        )
+        user_prompt = f"Project script:\n{script}\n\nAUTHORITATIVE SOURCE SCENE MAP:\n{source_map}"
         payload = {
             "model": provider["model"],
             "temperature": 0.2,
             "messages": [
                 {"role": "system", "content": system},
-                {"role": "user", "content": f"Project script:\n{script}"},
+                {"role": "user", "content": user_prompt},
             ],
         }
         try:
             if engine == "opencode":
-                emit("[system] OpenCode session started.")
-                result = await self._run_opencode(project_id, provider, system, script)
+                emit("[system] OpenCode 会话已启动。" if language == "zh-CN" else "[system] OpenCode session started.")
+                result = await self._run_opencode(project_id, provider, system, user_prompt)
             elif engine == "claude-code":
                 raise AgentProviderError(
                     "Claude Code engine requires its isolated runner integration before it can execute project Skills"
                 )
             else:
-                emit("[system] Sending model request. Streaming output follows.")
-                content = await self._complete(provider, system, script, payload, emit)
+                emit("[system] 正在发送模型请求，以下为流式输出。" if language == "zh-CN" else "[system] Sending model request. Streaming output follows.")
+                content = await self._complete(provider, system, user_prompt, payload, emit)
                 result = self._parse_json(content)
         except (httpx.HTTPError, KeyError, ValueError) as error:
             raise AgentProviderError(f"Script Analysis provider request failed: {error}") from error
@@ -182,7 +212,12 @@ class ProjectAgentService:
         provider = self._model_connection()
         if not provider["base_url"] or not provider["model"]:
             raise AgentProviderError("Configure the system model connection and tier 2 model first")
-        system = "You refine cinematic video prompts. Preserve every line in the explicit Dialogue section verbatim. Do not invent, paraphrase, add, or remove dialogue. The script source is authoritative over knowledge. Return only the final prompt."
+        _language, project_contract = self._project_contract(project_id)
+        system = (
+            "You refine cinematic video prompts using the project's production configuration. "
+            "The script source is authoritative over knowledge. Return only the final prompt.\n\n"
+            f"{project_contract}"
+        )
         content = await self._complete(provider, system, prompt, {"model": provider["model"], "temperature": 0.2, "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}, lambda _chunk: None)
         return content, provider["model"]
 

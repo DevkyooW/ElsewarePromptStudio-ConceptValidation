@@ -38,7 +38,7 @@ import {
 } from '@/api/projects'
 import { useAppStore } from '@/stores/appStore'
 import { useLanguage } from '@/i18n/LanguageProvider'
-import { productionConfigFrom } from '@/lib/projectConfig'
+import { productionConfigFrom, projectWorkingLanguage } from '@/lib/projectConfig'
 
 type Tab = 'details' | 'script' | 'breakdown' | 'knowledge' | 'assets' | 'prompts'
 
@@ -280,7 +280,9 @@ function ProjectDetails({ project }: { project: Project }) {
   const owner = project.member_profiles[project.owner_id]
   const collaborators = Object.values(project.members).filter((member) => member.user_id !== project.owner_id)
   const production = productionConfigFrom(project.config, project.project_type)
+  const workingLanguage = projectWorkingLanguage(project.config)
   const productionItems = [
+    ['Project working language', t(workingLanguage === 'zh-CN' ? 'Chinese' : 'English')],
     ['Seedance version', production.seedance_version],
     ['Aspect ratio', production.aspect_ratio],
     ['Frame rate', production.frame_rate],

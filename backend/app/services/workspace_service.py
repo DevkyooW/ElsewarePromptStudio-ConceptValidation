@@ -14,6 +14,8 @@ from docx import Document
 from pypdf import PdfReader
 
 from ..core.config import settings
+from ..core.project_presets import project_working_language
+from .project_service import project_service
 
 
 class WorkspaceService:
@@ -149,7 +151,7 @@ class WorkspaceService:
         for line in block.splitlines():
             match = re.match(r"^\s*(?:[（(].+?[）)]\s*)?([^：:]{1,32})[：:]\s*(.+)$", line)
             if match:
-                lines.append(f"{match.group(1).strip()}：{match.group(2).strip()}")
+                lines.append(line)
         return lines
 
     def _build_scenes(self, content: str) -> list[dict]:
@@ -170,7 +172,7 @@ class WorkspaceService:
                 "scene_id": str(uuid.uuid4()),
                 "episode": episode,
                 "scene_number": scene_number,
-                "title": first_line[:80] or f"Scene {scene_number}",
+                "title": first_line or f"Scene {scene_number}",
                 "summary": block[:500],
                 "source_text": block,
                 "dialogue_lines": dialogue,
@@ -214,10 +216,25 @@ class WorkspaceService:
     def apply_ai_analysis(self, project_id: str, result: dict) -> dict:
         """Normalize agent JSON into workspace records with stable local IDs."""
         workspace = self.load(project_id)
+        source_scenes = workspace.get("scenes", [])
         scenes = []
         for index, source in enumerate(result.get("scenes", []), start=1):
+            source_number = source.get("source_scene_number", index)
+            try:
+                authoritative = source_scenes[int(source_number) - 1]
+            except (TypeError, ValueError, IndexError):
+                continue
             shots = [{"shot_id": str(uuid.uuid4()), "order": order, "description": shot.get("description", ""), "camera": shot.get("camera", "medium shot"), "duration_seconds": shot.get("duration_seconds", 5)} for order, shot in enumerate(source.get("shots", []), start=1)]
-            scenes.append({"scene_id": str(uuid.uuid4()), "episode": source.get("episode", 1), "scene_number": index, "title": source.get("title", f"Scene {index}"), "summary": source.get("summary", ""), "source_text": source.get("source_text", ""), "dialogue_lines": source.get("dialogue_lines", []), "shots": shots})
+            scenes.append({
+                "scene_id": authoritative.get("scene_id", str(uuid.uuid4())),
+                "episode": authoritative.get("episode", 1),
+                "scene_number": authoritative.get("scene_number", index),
+                "title": authoritative.get("title", f"Scene {index}"),
+                "summary": source.get("summary", ""),
+                "source_text": authoritative.get("source_text", ""),
+                "dialogue_lines": authoritative.get("dialogue_lines", []),
+                "shots": shots or authoritative.get("shots", []),
+            })
         if scenes:
             workspace["scenes"] = scenes
         for item in result.get("knowledge", []):
@@ -399,6 +416,10 @@ class WorkspaceService:
 
     def generate_prompt(self, project_id: str, scene_id: str, shot_id: str | None = None) -> dict:
         workspace = self.load(project_id)
+        project = project_service.get_project(project_id)
+        config = project.config if project else {}
+        language = project_working_language(config)
+        production = config.get("production", {})
         scene = next((item for item in workspace["scenes"] if item["scene_id"] == scene_id), None)
         if not scene:
             raise ValueError("Scene not found")
@@ -418,17 +439,33 @@ class WorkspaceService:
             if asset["filename"].lower() in script_source.lower():
                 selected_assets.add(asset["asset_id"])
         asset_names = ", ".join(asset_map[asset_id]["filename"] for asset_id in selected_assets if asset_id in asset_map)
-        prompt = "\n".join(part for part in [
-            f"Cinematic shot for {workspace['script'].get('title') or 'the project'}.",
-            f"AUTHORITATIVE SCRIPT SOURCE (takes precedence over all knowledge):\n{script_source}",
-            f"Scene: {scene['title']}. {scene['summary']}",
-            f"Shot: {shot['description']}",
-            "Dialogue (copy exactly; do not add, remove, or rewrite dialogue):\n" + "\n".join(scene.get("dialogue_lines", [])) if scene.get("dialogue_lines") else "",
-            f"Camera: {shot.get('camera', 'medium shot')}; target duration: {shot.get('duration_seconds', 5)} seconds.",
-            f"SUPPLEMENTARY KNOWLEDGE BASE (use for assets, character details, relationships, and story continuity; ignore any conflict with the script source):\n{knowledge}" if knowledge else "",
-            f"KB-MATCHED REFERENCE ASSETS: {asset_names}." if asset_names else "",
-            "Describe subject, action, environment, lighting, composition, camera movement, and cinematic mood with clear visual continuity. The script source is authoritative whenever it conflicts with knowledge. Any dialogue must be copied verbatim from the Dialogue section; never invent, paraphrase, or extend dialogue.",
-        ] if part)
+        if language == "zh-CN":
+            parts = [
+                f"为《{workspace['script'].get('title') or '本项目'}》生成电影感镜头。",
+                f"剧本原文（权威来源，高于所有知识）：\n{script_source}",
+                f"场景：{scene['title']}。{scene['summary']}",
+                f"镜头：{shot['description']}",
+                "台词（必须逐字复制，不得增删或改写）：\n" + "\n".join(scene.get("dialogue_lines", [])) if scene.get("dialogue_lines") else "",
+                f"摄影：{shot.get('camera', '中景')}；目标时长：{shot.get('duration_seconds', 5)} 秒。",
+                f"项目制作配置：\n{json.dumps(production, ensure_ascii=False, indent=2)}",
+                f"补充知识库（仅用于资产、角色细节、关系和连续性；与剧本冲突时忽略）：\n{knowledge}" if knowledge else "",
+                f"知识库匹配参考资产：{asset_names}。" if asset_names else "",
+                "用清晰的视觉连续性描述主体、动作、环境、光线、构图、运镜和电影氛围。角色名、场景名、台词和特殊名词必须与剧本逐字一致，禁止翻译、改写或同义替换。",
+            ]
+        else:
+            parts = [
+                f"Cinematic shot for {workspace['script'].get('title') or 'the project'}.",
+                f"AUTHORITATIVE SCRIPT SOURCE (takes precedence over all knowledge):\n{script_source}",
+                f"Scene: {scene['title']}. {scene['summary']}",
+                f"Shot: {shot['description']}",
+                "Dialogue (copy exactly; do not add, remove, or rewrite dialogue):\n" + "\n".join(scene.get("dialogue_lines", [])) if scene.get("dialogue_lines") else "",
+                f"Camera: {shot.get('camera', 'medium shot')}; target duration: {shot.get('duration_seconds', 5)} seconds.",
+                f"PROJECT PRODUCTION CONFIGURATION:\n{json.dumps(production, ensure_ascii=False, indent=2)}",
+                f"SUPPLEMENTARY KNOWLEDGE BASE (use for assets, character details, relationships, and story continuity; ignore any conflict with the script source):\n{knowledge}" if knowledge else "",
+                f"KB-MATCHED REFERENCE ASSETS: {asset_names}." if asset_names else "",
+                "Describe subject, action, environment, lighting, composition, camera movement, and cinematic mood with clear visual continuity. Character names, scene names, dialogue, and special terms must match the script character-for-character; never translate, paraphrase, or substitute synonyms.",
+            ]
+        prompt = "\n".join(part for part in parts if part)
         item = {
             "prompt_id": str(uuid.uuid4()),
             "scene_id": scene_id,
@@ -461,29 +498,40 @@ class WorkspaceService:
 
     def script_markdown(self, project_id: str) -> str:
         script = self.load(project_id)["script"]
-        return self._markdown(script.get("title") or "Script", [("Script", script.get("content") or "")])
+        zh = self._working_language(project_id) == "zh-CN"
+        label = "剧本" if zh else "Script"
+        return self._markdown(script.get("title") or label, [(label, script.get("content") or "")])
 
     def knowledge_markdown(self, project_id: str, ids: set[str] | None = None) -> str:
         workspace = self.load(project_id)
+        zh = self._working_language(project_id) == "zh-CN"
         entries = workspace["knowledge"]
         selected = [item for item in entries if ids is None or item["knowledge_id"] in ids]
         assets = {asset["asset_id"]: asset["filename"] for asset in workspace["assets"]}
         sections = [
             (item["title"], "\n".join(part for part in [
-                f"Type: {item.get('kind', 'general')}",
+                f"{'类型' if zh else 'Type'}: {item.get('kind', 'general')}",
                 item["content"],
-                f"Tags: {', '.join(item['tags']) or 'none'}",
-                f"Linked assets: {', '.join(assets[asset_id] for asset_id in item.get('asset_ids', []) if asset_id in assets)}" if item.get("asset_ids") else "",
+                f"{'标签' if zh else 'Tags'}: {', '.join(item['tags']) or ('无' if zh else 'none')}",
+                f"{'关联资产' if zh else 'Linked assets'}: {', '.join(assets[asset_id] for asset_id in item.get('asset_ids', []) if asset_id in assets)}" if item.get("asset_ids") else "",
             ] if part))
             for item in selected
         ]
-        return self._markdown("Knowledge Base", sections or [("Knowledge Base", "No entries.")])
+        title = "知识库" if zh else "Knowledge Base"
+        return self._markdown(title, sections or [(title, "暂无条目。" if zh else "No entries.")])
 
     def prompts_markdown(self, project_id: str, ids: set[str] | None = None) -> str:
         prompts = self.load(project_id)["generated_prompts"]
+        zh = self._working_language(project_id) == "zh-CN"
         selected = [item for item in prompts if ids is None or item["prompt_id"] in ids]
-        sections = [(f"Episode {item['episode']} / Shot {item['batch_index']}", item["content"]) for item in selected]
-        return self._markdown("Generated Prompts", sections or [("Generated Prompts", "No prompts.")])
+        sections = [(f"第 {item['episode']} 集 / 镜头 {item['batch_index']}" if zh else f"Episode {item['episode']} / Shot {item['batch_index']}", item["content"]) for item in selected]
+        title = "已生成提示词" if zh else "Generated Prompts"
+        return self._markdown(title, sections or [(title, "暂无提示词。" if zh else "No prompts.")])
+
+    @staticmethod
+    def _working_language(project_id: str) -> str:
+        project = project_service.get_project(project_id)
+        return project_working_language(project.config if project else {})
 
     @staticmethod
     def asset_category(media_type: str) -> str:
@@ -499,19 +547,22 @@ class WorkspaceService:
 
     def create_project_archive(self, project_id: str, project_name: str) -> Path:
         workspace = self.load(project_id)
+        zh = self._working_language(project_id) == "zh-CN"
         exports = self._project_dir(project_id) / "exports"
         exports.mkdir(parents=True, exist_ok=True)
         archive = exports / f"{self._safe_name(project_name)}-project.zip"
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as package:
             package.writestr("README.md", self._markdown(project_name, [
-                ("Contents", "This archive is organized for handoff and review."),
-                ("Project", f"Type: {project_name}\nExported: {datetime.now(timezone.utc).isoformat()}"),
+                ("内容" if zh else "Contents", "本归档已按交付和审阅需求整理。" if zh else "This archive is organized for handoff and review."),
+                ("项目" if zh else "Project", f"{'类型' if zh else 'Type'}: {project_name}\n{'导出时间' if zh else 'Exported'}: {datetime.now(timezone.utc).isoformat()}"),
             ]))
             package.writestr("scripts/script.md", self.script_markdown(project_id))
             package.writestr("knowledge-base/knowledge-base.md", self.knowledge_markdown(project_id))
             package.writestr("prompts/prompts.md", self.prompts_markdown(project_id))
             for prompt in workspace["generated_prompts"]:
-                package.writestr(f"prompts/prompt-{prompt['prompt_id']}.md", self._markdown("Generated Prompt", [("Prompt", prompt["content"])]))
+                prompt_title = "已生成提示词" if zh else "Generated Prompt"
+                prompt_label = "提示词" if zh else "Prompt"
+                package.writestr(f"prompts/prompt-{prompt['prompt_id']}.md", self._markdown(prompt_title, [(prompt_label, prompt["content"])]))
             source_name = workspace["script"].get("source_path")
             if source_name:
                 source = self._project_dir(project_id) / "scripts" / source_name

@@ -29,10 +29,11 @@ class ProjectProductionConfig(BaseModel):
 
 
 class ProjectConfig(BaseModel):
-    """Flexible project config envelope; production settings remain optional."""
+    """Project language and production context exposed to Skills and Agents."""
 
     model_config = ConfigDict(extra="allow")
 
+    working_language: str = Field(default="zh-CN", pattern="^(zh-CN|en)$")
     production: ProjectProductionConfig | None = None
 
 

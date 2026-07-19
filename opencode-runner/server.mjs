@@ -32,6 +32,10 @@ function validateRun(body) {
 }
 
 function unwrap(value) {
+  if (value?.error) {
+    const message = value.error?.data?.message || value.error?.message || value.error?.name || 'OpenCode SDK request failed'
+    throw new Error(String(message).slice(0, 1000))
+  }
   return value?.data ?? value
 }
 

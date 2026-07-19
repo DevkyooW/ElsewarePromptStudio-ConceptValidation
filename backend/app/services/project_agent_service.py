@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import uuid
 from datetime import datetime, timezone
@@ -64,10 +65,15 @@ class ProjectAgentService:
         """Return the only model connection Agent engines are allowed to use."""
         ai = config_manager.load_section("ai")
         connection = ai.get("model_connection") or ai.get("router", {})
+        mode = str(connection.get("mode", "9router"))
+        configured_endpoint = str(connection.get("endpoint", settings.ROUTER_ENDPOINT)).rstrip("/")
+        # Settings may use localhost for host/browser access. Containers reach
+        # the same managed 9router through the deployment-only service address.
+        runtime_endpoint = os.getenv("ROUTER_ENDPOINT", "").rstrip("/") if mode == "9router" else ""
         return {
-            "id": str(connection.get("mode", "9router")),
+            "id": mode,
             "protocol": str(connection.get("protocol", settings.ROUTER_PROTOCOL)),
-            "base_url": str(connection.get("endpoint", settings.ROUTER_ENDPOINT)).rstrip("/"),
+            "base_url": runtime_endpoint or configured_endpoint,
             "api_key": str(connection.get("api_key") or settings.ROUTER_API_KEY or ""),
             "model": str(ai.get("model_tiers", {}).get("tier_2", {}).get("model") or settings.TIER_2_MODEL),
         }

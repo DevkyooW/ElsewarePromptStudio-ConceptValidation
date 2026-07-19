@@ -1,4 +1,5 @@
 import json
+import os
 import unittest
 from unittest.mock import patch
 
@@ -18,6 +19,25 @@ class ProjectAgentServiceTests(unittest.IsolatedAsyncioTestCase):
         ):
             with self.assertRaisesRegex(AgentProviderError, "disabled"):
                 self.service.selected_engine()
+
+    def test_managed_9router_uses_deployment_endpoint_without_replacing_settings(self) -> None:
+        ai = {
+            "model_connection": {
+                "mode": "9router",
+                "protocol": "openai",
+                "endpoint": "http://localhost:20128/v1",
+                "api_key": "settings-key",
+            },
+            "model_tiers": {"tier_2": {"model": "test-model"}},
+        }
+        with (
+            patch("backend.app.services.project_agent_service.config_manager.load_section", return_value=ai),
+            patch.dict(os.environ, {"ROUTER_ENDPOINT": "http://9router:20128/v1"}),
+        ):
+            connection = self.service._model_connection()
+
+        self.assertEqual(connection["base_url"], "http://9router:20128/v1")
+        self.assertEqual(connection["api_key"], "settings-key")
 
     async def test_opencode_adapter_sends_runtime_connection_to_runner(self) -> None:
         captured = {}

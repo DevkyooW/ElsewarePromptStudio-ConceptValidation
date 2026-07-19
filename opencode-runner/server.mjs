@@ -1,5 +1,6 @@
 import { createServer } from 'node:http'
 import { createOpencode } from '@opencode-ai/sdk/v2'
+import Ajv from 'ajv'
 
 const port = Number.parseInt(process.env.PORT || '4095', 10)
 const maxBodyBytes = 2 * 1024 * 1024
@@ -34,20 +35,43 @@ function unwrap(value) {
   return value?.data ?? value
 }
 
-function extractResult(message, expectsSchema) {
-  const data = unwrap(message)
-  const structured = data?.info?.structured
-  if (expectsSchema) {
-    if (!structured || typeof structured !== 'object' || Array.isArray(structured)) {
-      throw new Error('OpenCode did not return structured output')
-    }
-    return structured
-  }
-  const text = (data?.parts || [])
+function textFromMessage(data) {
+  return (data?.parts || [])
     .filter((part) => part?.type === 'text' && typeof part.text === 'string')
     .map((part) => part.text)
     .join('')
     .trim()
+}
+
+function parseJsonText(text) {
+  const cleaned = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')
+  return JSON.parse(cleaned)
+}
+
+function extractResult(message, schema) {
+  const data = unwrap(message)
+  const structured = data?.info?.structured
+  const text = textFromMessage(data)
+  if (schema) {
+    let candidate = structured
+    if (!candidate && text) {
+      try {
+        candidate = parseJsonText(text)
+      } catch {
+        throw new Error('OpenCode returned text, but it was not valid JSON')
+      }
+    }
+    if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) {
+      const providerError = data?.info?.error?.data?.message || data?.info?.error?.name
+      throw new Error(providerError ? `OpenCode did not return structured output: ${providerError}` : 'OpenCode did not return structured output')
+    }
+    const validate = new Ajv({ allErrors: true, strict: false }).compile(schema)
+    if (!validate(candidate)) {
+      const details = (validate.errors || []).slice(0, 5).map((error) => `${error.instancePath || '/'} ${error.message}`).join('; ')
+      throw new Error(`OpenCode output failed JSON Schema validation: ${details}`)
+    }
+    return candidate
+  }
   if (!text) throw new Error('OpenCode did not return text output')
   return text
 }
@@ -103,7 +127,7 @@ async function executeRun(body) {
       path: { sessionID: session.id },
       body: promptBody,
     })
-    return extractResult(message, Boolean(body.schema))
+    return extractResult(message, body.schema || null)
   } finally {
     opencode.server.close()
   }

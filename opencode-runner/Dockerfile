@@ -3,10 +3,10 @@ FROM ${NODE_IMAGE}
 
 WORKDIR /app
 COPY package*.json ./
-RUN npm ci --omit=dev
+RUN npm ci --omit=dev --no-audit --no-fund \
+    && ln -s /app/node_modules/opencode-linux-x64-baseline/bin/opencode /usr/local/bin/opencode
 COPY server.mjs ./
 
 ENV PORT=4095
-ENV PATH="/app/node_modules/.bin:${PATH}"
 EXPOSE 4095
 CMD ["node", "server.mjs"]

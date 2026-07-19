@@ -1,0 +1,13 @@
+{
+  "name": "elseware-opencode-runner",
+  "version": "0.1.9",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@opencode-ai/sdk": "1.18.3",
+    "opencode-ai": "1.18.3"
+  }
+}

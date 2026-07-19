@@ -23,7 +23,6 @@ import {
   getAgentRun,
   getAssetCatalog,
   importScript,
-  listAgentEngines,
   runScriptAnalysisAgent,
   removeAssetAssociation,
   saveScript,
@@ -32,7 +31,6 @@ import {
   type Workspace,
   type Project,
   type ProjectCapability,
-  type AgentEngine,
   type AgentRun,
   type AssetCatalog,
 } from '@/api/projects'
@@ -66,8 +64,6 @@ export function ProjectWorkspacePage() {
   const [knowledgeKind, setKnowledgeKind] = useState('general')
   const [knowledgeTags, setKnowledgeTags] = useState('')
   const [knowledgeAssetIds, setKnowledgeAssetIds] = useState<string[]>([])
-  const [agentEngine, setAgentEngine] = useState('native')
-  const [agentEngines, setAgentEngines] = useState<AgentEngine[]>([])
   const [selectedAssets, setSelectedAssets] = useState<string[]>([])
   const [assetCatalog, setAssetCatalog] = useState<AssetCatalog | null>(null)
   const [activeAssetId, setActiveAssetId] = useState<string>('')
@@ -93,9 +89,6 @@ export function ProjectWorkspacePage() {
       setTitle(next.script.title)
       setScript(next.script.content)
       setCurrentProject(projectId)
-      const engines = await listAgentEngines(projectId)
-      setAgentEngines(engines)
-      if (!engines.some((engine) => engine.id === agentEngine)) setAgentEngine(engines[0]?.id || 'native')
       try { setAssetCatalog(await getAssetCatalog(projectId)) } catch { setAssetCatalog(null) }
     } catch (err: any) {
       setError(err.response?.data?.detail || t('Unable to load project workspace'))
@@ -224,7 +217,7 @@ export function ProjectWorkspacePage() {
   async function runAgentAnalysis() {
     if (!projectId) return
     setBusy(true); setError(null)
-    try { setActiveAgentRun(await runScriptAnalysisAgent(projectId, agentEngine)); setOutputOpen(true) }
+    try { setActiveAgentRun(await runScriptAnalysisAgent(projectId)); setOutputOpen(true) }
     catch (err: any) { setError(err.response?.data?.detail || t('Unable to run script analysis agent')) }
     finally { setBusy(false) }
   }
@@ -252,7 +245,7 @@ export function ProjectWorkspacePage() {
       {tab === 'script' && <Card><CardHeader><CardTitle>{t('Script source')}</CardTitle></CardHeader><CardContent className="space-y-4">
         <Input placeholder={t('Script title')} value={title} onChange={(e) => setTitle(e.target.value)} disabled={!can('script:write')} />
         <Textarea className="min-h-[360px]" placeholder={t('Paste or write the script. Separate scenes with blank lines.')} value={script} onChange={(e) => setScript(e.target.value)} disabled={!can('script:write')} />
-        <div className="flex flex-wrap gap-3">{can('script:write') && <label className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border px-3 text-sm font-medium"><Upload className="h-4 w-4" />{t('Import script')}<Input className="hidden" type="file" accept=".pdf,.txt,.doc,.docx,.md,.markdown" onChange={importScriptFile} /></label>}{can('script:read') && <Button variant="outline" onClick={() => projectId && runDownload(() => downloadScript(projectId))} disabled={busy}><Download />{t('Download script')}</Button>}{can('script:write') && <Button onClick={saveCurrentScript} disabled={busy || !script.trim()}>{t('Save script')}</Button>}{can('script:write') && <label className="inline-flex items-center gap-2 text-sm"><input type="checkbox" checked={useAiBreakdown} onChange={(e) => setUseAiBreakdown(e.target.checked)} />{t('Use AI')}</label>}{can('script:write') && <Button variant="outline" onClick={runBreakdown} disabled={busy || !script.trim()}><WandSparkles />{t('Analyze and break down')}</Button>}{can('agent:run') && agentEngines.length > 0 && <><select className="h-9 rounded-full border bg-background px-3 text-sm" value={agentEngine} onChange={(event) => setAgentEngine(event.target.value)}>{agentEngines.map((engine) => <option key={engine.id} value={engine.id}>{t(engine.label)}</option>)}</select><Button variant="secondary" onClick={runAgentAnalysis} disabled={busy || !script.trim()}><Bot />{t('AI script analysis')}</Button></>}</div>
+        <div className="flex flex-wrap gap-3">{can('script:write') && <label className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border px-3 text-sm font-medium"><Upload className="h-4 w-4" />{t('Import script')}<Input className="hidden" type="file" accept=".pdf,.txt,.doc,.docx,.md,.markdown" onChange={importScriptFile} /></label>}{can('script:read') && <Button variant="outline" onClick={() => projectId && runDownload(() => downloadScript(projectId))} disabled={busy}><Download />{t('Download script')}</Button>}{can('script:write') && <Button onClick={saveCurrentScript} disabled={busy || !script.trim()}>{t('Save script')}</Button>}{can('script:write') && <label className="inline-flex items-center gap-2 text-sm"><input type="checkbox" checked={useAiBreakdown} onChange={(e) => setUseAiBreakdown(e.target.checked)} />{t('Use AI')}</label>}{can('script:write') && <Button variant="outline" onClick={runBreakdown} disabled={busy || !script.trim()}><WandSparkles />{t('Analyze and break down')}</Button>}{can('agent:run') && <Button variant="secondary" onClick={runAgentAnalysis} disabled={busy || !script.trim()}><Bot />{t('AI script analysis')}</Button>}</div>
       </CardContent></Card>}
 
       {tab === 'breakdown' && <div className="space-y-4">{workspace.scenes.length === 0 ? <Card><CardContent className="py-16 text-center text-sm text-muted-foreground">{t('Save a script and run analysis to create scene and shot breakdowns.')}</CardContent></Card> : <><label className="inline-flex items-center gap-2 text-sm"><input type="checkbox" checked={useAiPrompts} onChange={(e) => setUseAiPrompts(e.target.checked)} />{t('Use AI')}</label>{workspace.scenes.map((scene) => <Card key={scene.scene_id}><CardHeader><CardTitle>{t('Scene {number}: {title}', { number: scene.scene_number, title: scene.title })}</CardTitle><p className="text-sm text-muted-foreground">{scene.summary}</p></CardHeader><CardContent className="space-y-3">{scene.shots.map((shot) => <div key={shot.shot_id} className="flex flex-col gap-3 border-t pt-3 md:flex-row md:items-center"><div className="min-w-0 flex-1"><p className="font-medium">{t('Shot {order} · {camera}', { order: shot.order, camera: shot.camera })}</p><p className="text-sm text-muted-foreground">{shot.description}</p></div>{can('prompts:write') && <Button size="sm" onClick={() => createPrompt(scene.scene_id, shot.shot_id)} disabled={busy}><Sparkles />{t('Generate prompt')}</Button>}</div>)}</CardContent></Card>)}</>}</div>}

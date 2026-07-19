@@ -12,7 +12,7 @@ class GlobalConfig(BaseModel):
     """Global application settings."""
 
     app_name: str = "Elseware Prompt Studio"
-    version: str = "0.1.8"
+    version: str = "0.1.9"
     debug: bool = False
     log_level: str = Field(default="INFO", pattern="^(DEBUG|INFO|WARNING|ERROR|CRITICAL)$")
     # Maximum projects a non-admin account may create or join as a collaborator.
@@ -144,8 +144,9 @@ class NativeAgentEngineConfig(BaseModel):
 
 
 class OpenCodeAgentEngineConfig(BaseModel):
-    enabled: bool = False
-    opencode_server_url_template: str = ""
+    enabled: bool = True
+    runner_url: str = "http://opencode-runner:4095"
+    request_timeout_seconds: int = Field(default=600, ge=30, le=3600)
 
 
 class ClaudeCodeAgentEngineConfig(BaseModel):
@@ -162,6 +163,7 @@ class ClaudeCodeAgentEngineConfig(BaseModel):
 class AgentsConfig(BaseModel):
     """Agent execution engines. They never own model credentials."""
 
+    preferred_engine: Literal["opencode", "claude-code", "native"] = "opencode"
     native: NativeAgentEngineConfig = NativeAgentEngineConfig()
     opencode: OpenCodeAgentEngineConfig = OpenCodeAgentEngineConfig()
     claude_code: ClaudeCodeAgentEngineConfig = ClaudeCodeAgentEngineConfig()

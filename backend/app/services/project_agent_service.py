@@ -83,7 +83,19 @@ class ProjectAgentService:
                 engines.append({"id": engine_id, "label": label})
         return engines
 
-    def start_run(self, project_id: str, engine: str) -> dict[str, Any]:
+    def selected_engine(self) -> str:
+        """Return the single system-selected engine; never silently fall back."""
+        agents = config_manager.load_section("agents")
+        engine = str(agents.get("preferred_engine", "opencode"))
+        key = "claude_code" if engine == "claude-code" else engine
+        if engine not in {"opencode", "claude-code", "native"}:
+            raise AgentProviderError(f"Unknown preferred Agent engine: {engine}")
+        if not agents.get(key, {}).get("enabled", False):
+            raise AgentProviderError(f"The preferred Agent engine '{engine}' is disabled in system settings")
+        return engine
+
+    def start_run(self, project_id: str) -> dict[str, Any]:
+        engine = self.selected_engine()
         provider = self._model_connection()
         language, _contract = self._project_contract(project_id)
         run = {
@@ -137,7 +149,8 @@ class ProjectAgentService:
             run.setdefault("output", []).append({"at": datetime.now(timezone.utc).isoformat(), "content": message})
         workspace_service.save(project_id, workspace)
 
-    async def run_script_analysis(self, project_id: str, engine: str = "native", on_output: Callable[[str], None] | None = None) -> dict[str, Any]:
+    async def run_script_analysis(self, project_id: str, engine: str | None = None, on_output: Callable[[str], None] | None = None) -> dict[str, Any]:
+        engine = engine or self.selected_engine()
         emit = on_output or (lambda _content: None)
         language, project_contract = self._project_contract(project_id)
         emit("[system] 正在加载剧本、知识库和关联资产…" if language == "zh-CN" else "[system] Loading script, knowledge base, and linked assets...")
@@ -148,8 +161,9 @@ class ProjectAgentService:
         provider = self._model_connection()
         if not provider["base_url"] or not provider["model"]:
             raise AgentProviderError("Configure the system model connection and tier 2 model first")
-        if engine not in {item["id"] for item in self.available_engines()}:
-            raise AgentProviderError(f"{engine} engine is disabled in Agent Engines settings")
+        selected_engine = self.selected_engine()
+        if engine != selected_engine:
+            raise AgentProviderError(f"The system-selected Agent engine is '{selected_engine}', not '{engine}'")
 
         emit(f"[system] 已连接 {provider['id']}，使用模型 {provider['model']}。" if language == "zh-CN" else f"[system] Connected to {provider['id']} using model {provider['model']}.")
 
@@ -188,7 +202,7 @@ class ProjectAgentService:
         try:
             if engine == "opencode":
                 emit("[system] OpenCode 会话已启动。" if language == "zh-CN" else "[system] OpenCode session started.")
-                result = await self._run_opencode(project_id, provider, system, user_prompt)
+                result = await self._run_opencode(provider, system, user_prompt)
             elif engine == "claude-code":
                 raise AgentProviderError(
                     "Claude Code engine requires its isolated runner integration before it can execute project Skills"
@@ -218,59 +232,93 @@ class ProjectAgentService:
             "The script source is authoritative over knowledge. Return only the final prompt.\n\n"
             f"{project_contract}"
         )
-        content = await self._complete(provider, system, prompt, {"model": provider["model"], "temperature": 0.2, "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}, lambda _chunk: None)
+        engine = self.selected_engine()
+        if engine == "opencode":
+            content = await self._run_opencode(provider, system, prompt, structured=False)
+            if not isinstance(content, str):
+                raise AgentProviderError("OpenCode returned structured data where a final prompt was expected")
+        elif engine == "claude-code":
+            raise AgentProviderError("Claude Code is selected but its isolated SDK Runner is not installed yet")
+        else:
+            content = await self._complete(provider, system, prompt, {"model": provider["model"], "temperature": 0.2, "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}, lambda _chunk: None)
         return content, provider["model"]
 
-    async def _run_opencode(self, project_id: str, provider: dict[str, str], system: str, script: str) -> dict[str, Any]:
-        """Call a pre-isolated OpenCode Server and inject only system-owned model config."""
+    async def _run_opencode(self, provider: dict[str, str], system: str, prompt: str, *, structured: bool = True) -> dict[str, Any] | str:
+        """Execute a task through the isolated official OpenCode SDK Runner."""
         agents = config_manager.load_section("agents")
         opencode = agents.get("opencode", {})
         if not opencode.get("enabled", False):
             raise AgentProviderError("OpenCode engine is disabled in system settings")
-        template = opencode.get("opencode_server_url_template", "")
-        if "{project_id}" not in template:
-            raise AgentProviderError("OpenCode requires a per-project server URL template containing {project_id}")
-        base = template.format(project_id=project_id).rstrip("/")
-        provider_config = {
-            "elseware": {
-                "npm": "@ai-sdk/openai-compatible" if provider["protocol"] == "openai" else "@ai-sdk/anthropic",
-                "name": "Elseware system connection",
-                "options": {"baseURL": provider["base_url"], "apiKey": provider["api_key"]},
-                "models": {provider["model"]: {"name": provider["model"]}},
-            }
-        }
-        config = {
-            "provider": provider_config,
-            "model": f"elseware/{provider['model']}",
-            "permission": {"bash": "deny", "edit": "deny", "write": "deny", "external_directory": "deny"},
-        }
+        runner_url = str(opencode.get("runner_url", "http://opencode-runner:4095")).rstrip("/")
+        timeout = float(opencode.get("request_timeout_seconds", 600))
         schema = {
-            "type": "object", "properties": {"scenes": {"type": "array"}, "knowledge": {"type": "array"}},
+            "type": "object",
+            "properties": {
+                "scenes": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "source_scene_number": {"type": "integer", "minimum": 1},
+                            "title": {"type": "string"},
+                            "summary": {"type": "string"},
+                            "shots": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "description": {"type": "string"},
+                                        "camera": {"type": "string"},
+                                        "duration_seconds": {"type": "number", "minimum": 1},
+                                    },
+                                    "required": ["description", "camera", "duration_seconds"],
+                                    "additionalProperties": False,
+                                },
+                            },
+                        },
+                        "required": ["source_scene_number", "title", "summary", "shots"],
+                        "additionalProperties": False,
+                    },
+                },
+                "knowledge": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "title": {"type": "string"},
+                            "content": {"type": "string"},
+                            "kind": {"type": "string", "enum": ["general", "character", "relationship", "plot", "asset", "setting", "style"]},
+                            "tags": {"type": "array", "items": {"type": "string"}},
+                        },
+                        "required": ["title", "content", "kind", "tags"],
+                        "additionalProperties": False,
+                    },
+                },
+            },
             "required": ["scenes", "knowledge"],
+            "additionalProperties": False,
+        } if structured else None
+        body = {
+            "provider": provider,
+            "title": "Elseware Script Analysis" if structured else "Elseware Prompt Refinement",
+            "system": system,
+            "prompt": prompt,
+            "schema": schema,
         }
-        async with httpx.AsyncClient(timeout=120) as client:
-            health = await client.get(f"{base}/global/health")
-            if health.status_code >= 400:
-                raise AgentProviderError(f"OpenCode server returned HTTP {health.status_code}")
-            patched = await client.patch(f"{base}/config", json=config)
-            if patched.status_code >= 400:
-                raise AgentProviderError(f"OpenCode configuration was rejected (HTTP {patched.status_code})")
-            session_response = await client.post(f"{base}/session", json={"title": "Elseware Script Analysis"})
-            session_response.raise_for_status()
-            session_data = session_response.json()
-            session_id = session_data.get("id") or session_data.get("data", {}).get("id")
-            if not session_id:
-                raise AgentProviderError("OpenCode did not return a session id")
-            message = await client.post(f"{base}/session/{session_id}/message", json={
-                "system": system, "parts": [{"type": "text", "text": f"Project script:\n{script}"}],
-                "format": {"type": "json_schema", "schema": schema},
-            })
-            message.raise_for_status()
-        message_data = message.json()
-        structured = message_data.get("info", {}).get("structured_output") or message_data.get("data", {}).get("info", {}).get("structured_output")
-        if not isinstance(structured, dict):
+        try:
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                response = await client.post(f"{runner_url}/runs", json=body)
+        except httpx.HTTPError as error:
+            raise AgentProviderError(f"OpenCode Runner is unavailable: {error}") from error
+        if response.status_code >= 400:
+            detail = response.json().get("error", "OpenCode Runner request failed") if response.headers.get("content-type", "").startswith("application/json") else response.text
+            raise AgentProviderError(f"OpenCode Runner returned HTTP {response.status_code}: {detail}")
+        result = response.json().get("result")
+        if structured and not isinstance(result, dict):
             raise AgentProviderError("OpenCode did not return validated structured output")
-        return structured
+        if not structured and not isinstance(result, str):
+            raise AgentProviderError("OpenCode did not return text output")
+        return result
 
     async def _complete(self, provider: dict[str, str], system: str, script: str, openai_payload: dict[str, Any], on_chunk: Callable[[str], None]) -> str:
         headers = {"Content-Type": "application/json"}

@@ -20,7 +20,6 @@ from ..schemas.project import (
     ScriptAnalysisRequest,
     KnowledgeCreateRequest,
     PromptGenerateRequest,
-    AgentRunRequest,
     AssetDownloadRequest,
     AssetAssociationRequest,
     ScopeDownloadRequest,
@@ -415,23 +414,19 @@ async def list_agent_skills(project_id: str, current_user: CurrentUser = Depends
     return {"skills": project_agent_service.list_skills()}
 
 
-@router.get("/{project_id}/agents/engines")
-async def list_agent_engines(project_id: str, current_user: CurrentUser = Depends(get_current_user)):
-    _require_capability(project_id, current_user, ProjectCapability.AGENT_RUN)
-    return {"engines": project_agent_service.available_engines()}
-
-
 @router.post("/{project_id}/agents/script-analysis")
-async def run_script_analysis_agent(project_id: str, request: AgentRunRequest, current_user: CurrentUser = Depends(get_current_user)):
+async def run_script_analysis_agent(project_id: str, current_user: CurrentUser = Depends(get_current_user)):
     _require_capability(project_id, current_user, ProjectCapability.AGENT_RUN)
     _require_capability(project_id, current_user, ProjectCapability.SCRIPT_READ)
-    run = project_agent_service.start_run(project_id, request.engine)
+    try:
+        run = project_agent_service.start_run(project_id)
+    except AgentProviderError as error:
+        raise HTTPException(status_code=503, detail=str(error))
 
     async def execute() -> None:
         try:
             result = await project_agent_service.run_script_analysis(
                 project_id,
-                engine=request.engine,
                 on_output=lambda content: project_agent_service.append_output(project_id, run["run_id"], content),
             )
             project_agent_service.finish_run(project_id, run["run_id"], result=result["result"])

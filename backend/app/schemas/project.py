@@ -99,10 +99,6 @@ class PromptGenerateRequest(BaseModel):
     use_ai: bool = True
 
 
-class AgentRunRequest(BaseModel):
-    engine: str = Field(default="native", pattern="^(native|opencode|claude-code)$")
-
-
 class AssetDownloadRequest(BaseModel):
     asset_ids: list[str] = Field(min_length=1, max_length=100)
 

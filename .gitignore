@@ -19,6 +19,7 @@ htmlcov/
 frontend/node_modules/
 frontend/dist/
 frontend/tsconfig.tsbuildinfo
+opencode-runner/node_modules/
 
 # Runtime state and generated assets
 data/
@@ -30,6 +31,7 @@ logs/
 
 # Deployment artifacts and local tool state
 _deploy/
+.deploy-build/
 certbot/
 .DS_Store
 Thumbs.db

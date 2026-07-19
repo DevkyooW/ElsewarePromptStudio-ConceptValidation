@@ -46,8 +46,8 @@ services:
       - ROUTER_ENDPOINT=http://9router:20128/v1
       - DEBUG=false
       - SSL_ENABLED=true
-      - CORS_ORIGINS=["https://eps.organicfilm.cn"]
-      - TRUSTED_HOSTS=["eps.organicfilm.cn","116.62.57.108","localhost","127.0.0.1"]
+      - CORS_ORIGINS=["https://eps.unimotive.xyz"]
+      - TRUSTED_HOSTS=["eps.unimotive.xyz","116.62.57.108","localhost","127.0.0.1"]
     volumes:
       - ./config:/app/config
       - ./data:/app/data

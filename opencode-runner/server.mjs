@@ -117,7 +117,7 @@ async function executeRun(body) {
 
   try {
     const session = unwrap(await opencode.client.session.create({
-      body: { title: String(body.title || 'Elseware Agent Run').slice(0, 160) },
+      title: String(body.title || 'Elseware Agent Run').slice(0, 160),
     }))
     if (!session?.id) throw new Error('OpenCode did not create a session')
     const promptBody = {
@@ -128,8 +128,8 @@ async function executeRun(body) {
     }
     if (body.schema) promptBody.format = { type: 'json_schema', schema: body.schema }
     const message = await opencode.client.session.prompt({
-      path: { sessionID: session.id },
-      body: promptBody,
+      sessionID: session.id,
+      ...promptBody,
     })
     return extractResult(message, body.schema || null)
   } finally {

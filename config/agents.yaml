@@ -1,13 +1,18 @@
 # Agent engines execute Skills using the one model connection in ai.yaml.
 # Do not add provider endpoints or API keys to this file.
+preferred_engine: opencode
+conversation_retention_months: 1
+
 native:
   enabled: true
   max_tokens: 4096
 
 opencode:
-  enabled: false
-  # Must contain {project_id}; every project gets an isolated OpenCode server.
-  opencode_server_url_template: ""
+  enabled: true
+  # Internal SDK Runner. It receives the current ai.yaml connection per run and
+  # never stores model credentials.
+  runner_url: "http://opencode-runner:4095"
+  request_timeout_seconds: 600
 
 claude_code:
   # Reserved for the isolated Claude Code Runner. It must not use Claude Code

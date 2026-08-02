@@ -1,6 +1,6 @@
 import { ChangeEvent, FormEvent, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { ArrowLeft, Bot, BookOpen, Download, FileText, FolderOpen, ImagePlus, Info, Link2, Monitor, Sparkles, Terminal, Trash2, Upload, Users, WandSparkles, X } from 'lucide-react'
+import { ArrowLeft, Bot, BookOpen, Download, FileText, FolderOpen, ImagePlus, Info, Link2, MessageSquare, Monitor, Pencil, RotateCcw, Sparkles, Terminal, Trash2, Upload, Users, WandSparkles, X } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { Badge } from '@/components/ui/Badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
@@ -9,7 +9,9 @@ import { Textarea } from '@/components/ui/Textarea'
 import {
   addKnowledge,
   addAssetAssociation,
+  applyAgentRun,
   analyzeScript,
+  clearSceneAnalysis,
   downloadAsset,
   downloadAssets,
   downloadKnowledge,
@@ -17,28 +19,28 @@ import {
   downloadProjectScope,
   downloadPrompts,
   downloadScript,
-  generatePrompt,
   getWorkspace,
   getProject,
   getAgentRun,
   getAssetCatalog,
   importScript,
-  listAgentEngines,
   runScriptAnalysisAgent,
+  runSceneAnalysisAgent,
+  sendAgentMessage,
   removeAssetAssociation,
   saveScript,
   uploadAsset,
   updateAssetAssociation,
+  updateSceneAnalysis,
   type Workspace,
   type Project,
   type ProjectCapability,
-  type AgentEngine,
   type AgentRun,
   type AssetCatalog,
 } from '@/api/projects'
 import { useAppStore } from '@/stores/appStore'
 import { useLanguage } from '@/i18n/LanguageProvider'
-import { productionConfigFrom } from '@/lib/projectConfig'
+import { productionConfigFrom, projectWorkingLanguage } from '@/lib/projectConfig'
 
 type Tab = 'details' | 'script' | 'breakdown' | 'knowledge' | 'assets' | 'prompts'
 
@@ -66,8 +68,6 @@ export function ProjectWorkspacePage() {
   const [knowledgeKind, setKnowledgeKind] = useState('general')
   const [knowledgeTags, setKnowledgeTags] = useState('')
   const [knowledgeAssetIds, setKnowledgeAssetIds] = useState<string[]>([])
-  const [agentEngine, setAgentEngine] = useState('native')
-  const [agentEngines, setAgentEngines] = useState<AgentEngine[]>([])
   const [selectedAssets, setSelectedAssets] = useState<string[]>([])
   const [assetCatalog, setAssetCatalog] = useState<AssetCatalog | null>(null)
   const [activeAssetId, setActiveAssetId] = useState<string>('')
@@ -79,8 +79,9 @@ export function ProjectWorkspacePage() {
   const [outputOpen, setOutputOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [useAiBreakdown, setUseAiBreakdown] = useState(true)
-  const [useAiPrompts, setUseAiPrompts] = useState(true)
+  const [editingScene, setEditingScene] = useState<Workspace['scenes'][number] | null>(null)
+  const [manualScene, setManualScene] = useState<Workspace['scenes'][number] | null>(null)
+  const [manualPrompt, setManualPrompt] = useState('')
 
   async function load() {
     if (!projectId) return
@@ -92,10 +93,8 @@ export function ProjectWorkspacePage() {
       setCapabilities(response.capabilities)
       setTitle(next.script.title)
       setScript(next.script.content)
+      setActiveAgentRun((current) => current || next.agent_runs.find((run) => !run.applied_at) || null)
       setCurrentProject(projectId)
-      const engines = await listAgentEngines(projectId)
-      setAgentEngines(engines)
-      if (!engines.some((engine) => engine.id === agentEngine)) setAgentEngine(engines[0]?.id || 'native')
       try { setAssetCatalog(await getAssetCatalog(projectId)) } catch { setAssetCatalog(null) }
     } catch (err: any) {
       setError(err.response?.data?.detail || t('Unable to load project workspace'))
@@ -135,7 +134,7 @@ export function ProjectWorkspacePage() {
     setBusy(true); setError(null)
     try {
       await saveScript(projectId, title, script)
-      setWorkspace(await analyzeScript(projectId, useAiBreakdown))
+      setWorkspace(await analyzeScript(projectId, false))
       setTab('breakdown')
     } catch (err: any) { setError(err.response?.data?.detail || t('Unable to analyze script')) }
     finally { setBusy(false) }
@@ -213,19 +212,63 @@ export function ProjectWorkspacePage() {
     finally { setBusy(false) }
   }
 
-  async function createPrompt(sceneId: string, shotId?: string) {
-    if (!projectId) return
-    setBusy(true); setError(null)
-    try { await generatePrompt(projectId, sceneId, shotId, useAiPrompts); await load(); setTab('prompts') }
-    catch (err: any) { setError(err.response?.data?.detail || t('Unable to generate prompt')) }
-    finally { setBusy(false) }
-  }
-
   async function runAgentAnalysis() {
     if (!projectId) return
     setBusy(true); setError(null)
-    try { setActiveAgentRun(await runScriptAnalysisAgent(projectId, agentEngine)); setOutputOpen(true) }
+    try { setActiveAgentRun(await runScriptAnalysisAgent(projectId)); setOutputOpen(true) }
     catch (err: any) { setError(err.response?.data?.detail || t('Unable to run script analysis agent')) }
+    finally { setBusy(false) }
+  }
+
+  async function runSingleSceneAnalysis(scene: Workspace['scenes'][number]) {
+    if (!projectId) return
+    setBusy(true); setError(null)
+    try { setActiveAgentRun(await runSceneAnalysisAgent(projectId, [scene.scene_number])); setOutputOpen(true) }
+    catch (err: any) { setError(err.response?.data?.detail || t('Unable to run scene analysis agent')) }
+    finally { setBusy(false) }
+  }
+
+  async function startManualSceneConversation() {
+    if (!projectId || !manualScene || !manualPrompt.trim()) return
+    setBusy(true); setError(null)
+    try {
+      setActiveAgentRun(await runSceneAnalysisAgent(projectId, [manualScene.scene_number], manualPrompt, true))
+      setManualScene(null); setManualPrompt(''); setOutputOpen(true)
+    } catch (err: any) { setError(err.response?.data?.detail || t('Unable to start Agent conversation')) }
+    finally { setBusy(false) }
+  }
+
+  async function clearAllAnalysis() {
+    if (!projectId || !window.confirm(t('Delete all scene analysis results?'))) return
+    setBusy(true); setError(null)
+    try { setWorkspace(await clearSceneAnalysis(projectId)) }
+    catch (err: any) { setError(err.response?.data?.detail || t('Unable to clear scene analysis')) }
+    finally { setBusy(false) }
+  }
+
+  async function saveSceneChanges(scene: Workspace['scenes'][number]) {
+    if (!projectId) return
+    setBusy(true); setError(null)
+    try { setWorkspace(await updateSceneAnalysis(projectId, scene.scene_id, scene)); setEditingScene(null) }
+    catch (err: any) { setError(err.response?.data?.detail || t('Unable to update scene analysis')) }
+    finally { setBusy(false) }
+  }
+
+  async function applyActiveAgentRun() {
+    if (!projectId || !activeAgentRun) return
+    setBusy(true); setError(null)
+    try {
+      const applied = await applyAgentRun(projectId, activeAgentRun.run_id)
+      setWorkspace(applied.workspace); setActiveAgentRun(applied.run); setTab('breakdown')
+    } catch (err: any) { setError(err.response?.data?.detail || t('Unable to apply Agent draft')) }
+    finally { setBusy(false) }
+  }
+
+  async function continueActiveConversation(prompt: string) {
+    if (!projectId || !activeAgentRun) return
+    setBusy(true); setError(null)
+    try { setActiveAgentRun(await sendAgentMessage(projectId, activeAgentRun.run_id, prompt)) }
+    catch (err: any) { setError(err.response?.data?.detail || t('Unable to send Agent message')) }
     finally { setBusy(false) }
   }
 
@@ -250,12 +293,21 @@ export function ProjectWorkspacePage() {
       {tab === 'details' && project && <ProjectDetails project={project} />}
 
       {tab === 'script' && <Card><CardHeader><CardTitle>{t('Script source')}</CardTitle></CardHeader><CardContent className="space-y-4">
+        <div className="grid gap-3 rounded-xl border bg-muted/30 p-4 text-sm sm:grid-cols-3">
+          <div><p className="text-xs text-muted-foreground">{t('Active source revision')}</p><p className="mt-1 font-medium">{workspace.script_revisions.find((item) => item.revision_id === workspace.active_script_revision_id)?.revision_number ? `#${workspace.script_revisions.find((item) => item.revision_id === workspace.active_script_revision_id)?.revision_number}` : t('Not set')} · {t('Immutable')}</p></div>
+          <div><p className="text-xs text-muted-foreground">{t('Exact source anchors')}</p><p className="mt-1 font-medium">{workspace.source_registry.strict_anchors.length}</p></div>
+          <div><p className="text-xs text-muted-foreground">{t('Scene source variants')}</p><p className="mt-1 font-medium">{workspace.source_registry.scene_mentions.length}</p></div>
+          <p className="text-xs text-muted-foreground sm:col-span-3">{t('Saving creates a new immutable source revision. Character names and dialogue remain exact; scene and special-term variants may be mapped without overwriting their original wording.')}</p>
+        </div>
         <Input placeholder={t('Script title')} value={title} onChange={(e) => setTitle(e.target.value)} disabled={!can('script:write')} />
         <Textarea className="min-h-[360px]" placeholder={t('Paste or write the script. Separate scenes with blank lines.')} value={script} onChange={(e) => setScript(e.target.value)} disabled={!can('script:write')} />
-        <div className="flex flex-wrap gap-3">{can('script:write') && <label className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border px-3 text-sm font-medium"><Upload className="h-4 w-4" />{t('Import script')}<Input className="hidden" type="file" accept=".pdf,.txt,.doc,.docx,.md,.markdown" onChange={importScriptFile} /></label>}{can('script:read') && <Button variant="outline" onClick={() => projectId && runDownload(() => downloadScript(projectId))} disabled={busy}><Download />{t('Download script')}</Button>}{can('script:write') && <Button onClick={saveCurrentScript} disabled={busy || !script.trim()}>{t('Save script')}</Button>}{can('script:write') && <label className="inline-flex items-center gap-2 text-sm"><input type="checkbox" checked={useAiBreakdown} onChange={(e) => setUseAiBreakdown(e.target.checked)} />{t('Use AI')}</label>}{can('script:write') && <Button variant="outline" onClick={runBreakdown} disabled={busy || !script.trim()}><WandSparkles />{t('Analyze and break down')}</Button>}{can('agent:run') && agentEngines.length > 0 && <><select className="h-9 rounded-full border bg-background px-3 text-sm" value={agentEngine} onChange={(event) => setAgentEngine(event.target.value)}>{agentEngines.map((engine) => <option key={engine.id} value={engine.id}>{t(engine.label)}</option>)}</select><Button variant="secondary" onClick={runAgentAnalysis} disabled={busy || !script.trim()}><Bot />{t('AI script analysis')}</Button></>}</div>
+        <div className="flex flex-wrap gap-3">{can('script:write') && <label className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border px-3 text-sm font-medium"><Upload className="h-4 w-4" />{t('Import script')}<Input className="hidden" type="file" accept=".pdf,.txt,.doc,.docx,.md,.markdown" onChange={importScriptFile} /></label>}{can('script:read') && <Button variant="outline" onClick={() => projectId && runDownload(() => downloadScript(projectId))} disabled={busy}><Download />{t('Download script')}</Button>}{can('script:write') && <Button onClick={saveCurrentScript} disabled={busy || !script.trim()}>{t('Save script')}</Button>}{can('script:write') && <Button variant="outline" onClick={runBreakdown} disabled={busy || !script.trim()}><WandSparkles />{t('Detect source scenes')}</Button>}{can('agent:run') && <Button variant="secondary" onClick={runAgentAnalysis} disabled={busy || !script.trim()}><Bot />{t('Create scene analysis draft')}</Button>}</div>
       </CardContent></Card>}
 
-      {tab === 'breakdown' && <div className="space-y-4">{workspace.scenes.length === 0 ? <Card><CardContent className="py-16 text-center text-sm text-muted-foreground">{t('Save a script and run analysis to create scene and shot breakdowns.')}</CardContent></Card> : <><label className="inline-flex items-center gap-2 text-sm"><input type="checkbox" checked={useAiPrompts} onChange={(e) => setUseAiPrompts(e.target.checked)} />{t('Use AI')}</label>{workspace.scenes.map((scene) => <Card key={scene.scene_id}><CardHeader><CardTitle>{t('Scene {number}: {title}', { number: scene.scene_number, title: scene.title })}</CardTitle><p className="text-sm text-muted-foreground">{scene.summary}</p></CardHeader><CardContent className="space-y-3">{scene.shots.map((shot) => <div key={shot.shot_id} className="flex flex-col gap-3 border-t pt-3 md:flex-row md:items-center"><div className="min-w-0 flex-1"><p className="font-medium">{t('Shot {order} · {camera}', { order: shot.order, camera: shot.camera })}</p><p className="text-sm text-muted-foreground">{shot.description}</p></div>{can('prompts:write') && <Button size="sm" onClick={() => createPrompt(scene.scene_id, shot.shot_id)} disabled={busy}><Sparkles />{t('Generate prompt')}</Button>}</div>)}</CardContent></Card>)}</>}</div>}
+      {tab === 'breakdown' && <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-semibold">{t('Scene analysis')}</h2><p className="text-sm text-muted-foreground">{t('Script breakdown stops at scenes. Shot design is a separate downstream workflow.')}</p></div>{can('script:write') && workspace.scenes.length > 0 && <Button variant="outline" onClick={clearAllAnalysis} disabled={busy}><Trash2 />{t('Delete all analysis results')}</Button>}</div>
+        {workspace.scenes.length === 0 ? <Card><CardContent className="py-16 text-center text-sm text-muted-foreground">{t('Save a script and detect source scenes first.')}</CardContent></Card> : workspace.scenes.map((scene) => <Card key={scene.scene_id}><CardHeader><div className="flex flex-wrap items-start justify-between gap-3"><div><CardTitle>{t('Scene {number}: {title}', { number: scene.scene_number, title: scene.title })}</CardTitle>{scene.location_resolution_status === 'resolved_from_previous' && <Badge className="mt-2" variant="secondary">{t('Resolved from scene {number}: {title}', { number: scene.continuation_of_source_scene_number ?? '', title: scene.resolved_title ?? '' })}</Badge>}</div><div className="flex flex-wrap gap-2">{can('script:write') && <Button size="sm" variant="outline" onClick={() => setEditingScene(scene)}><Pencil />{t('Edit')}</Button>}{can('agent:run') && <Button size="sm" variant="outline" onClick={() => runSingleSceneAnalysis(scene)} disabled={busy}><RotateCcw />{t('Regenerate')}</Button>}{can('agent:run') && <Button size="sm" variant="secondary" onClick={() => { setManualScene(scene); setManualPrompt('') }} disabled={busy}><MessageSquare />{t('Refine with Agent')}</Button>}</div></div><p className="text-sm text-muted-foreground">{scene.summary || t('No scene analysis yet.')}</p></CardHeader><CardContent className="grid gap-4 text-sm md:grid-cols-2"><SceneField label={t('Narrative goal')} value={scene.narrative_goal} /><SceneField label={t('Conflict')} value={scene.conflict} /><SceneField label={t('Emotional shift')} value={scene.emotional_shift} /><SceneField label={t('Continuity notes')} value={scene.continuity_notes} /><SceneField label={t('Characters')} value={scene.characters?.join(' · ')} /><SceneField label={t('Props and special terms')} value={[...(scene.props || []), ...(scene.special_terms || [])].join(' · ')} /></CardContent></Card>)}
+      </div>}
 
       {tab === 'knowledge' && <div className="grid gap-6 lg:grid-cols-[360px_1fr]"><Card><CardHeader><CardTitle>{t('New knowledge entry')}</CardTitle></CardHeader><CardContent><form className="space-y-3" onSubmit={createKnowledge}><Input required placeholder={t('Title')} value={knowledgeTitle} onChange={(e) => setKnowledgeTitle(e.target.value)} /><select className="h-10 w-full rounded-xl border bg-background px-3 text-sm" value={knowledgeKind} onChange={(event) => setKnowledgeKind(event.target.value)}>{['general', 'character', 'relationship', 'plot', 'asset', 'setting', 'style'].map((kind) => <option key={kind} value={kind}>{t(`Knowledge kind: ${kind}`)}</option>)}</select><Textarea required placeholder={t('Characters, world setting, visual style, rules...')} value={knowledgeContent} onChange={(e) => setKnowledgeContent(e.target.value)} /><Input placeholder={t('Tags, separated by commas')} value={knowledgeTags} onChange={(e) => setKnowledgeTags(e.target.value)} />{workspace.assets.length > 0 && <fieldset className="space-y-2"><legend className="text-sm font-medium">{t('Linked assets')}</legend>{workspace.assets.map((asset) => <label className="flex items-center gap-2 text-sm" key={asset.asset_id}><input type="checkbox" checked={knowledgeAssetIds.includes(asset.asset_id)} onChange={(event) => setKnowledgeAssetIds((current) => event.target.checked ? [...current, asset.asset_id] : current.filter((id) => id !== asset.asset_id))} />{asset.filename}</label>)}</fieldset>}<Button className="w-full" disabled={busy}>{t('Add entry')}</Button></form></CardContent></Card><div className="space-y-3"><Button variant="outline" onClick={() => projectId && runDownload(() => downloadKnowledge(projectId))} disabled={busy}><Download />{t('Download knowledge base')}</Button>{workspace.knowledge.length === 0 ? <Card><CardContent className="py-12 text-center text-sm text-muted-foreground">{t('No knowledge entries yet.')}</CardContent></Card> : workspace.knowledge.map((item) => <Card key={item.knowledge_id}><CardContent className="p-5"><div className="flex items-center justify-between gap-3"><p className="font-semibold">{item.title}</p><span className="text-xs text-muted-foreground">{t(`Knowledge kind: ${item.kind || 'general'}`)}</span></div><p className="mt-2 whitespace-pre-wrap text-sm text-muted-foreground">{item.content}</p><p className="mt-3 text-xs text-muted-foreground">{item.tags.join(' · ')}</p>{item.asset_ids.length > 0 && <p className="mt-1 text-xs text-primary">{t('Linked assets')}: {item.asset_ids.map((id) => workspace.assets.find((asset) => asset.asset_id === id)?.filename).filter(Boolean).join(' · ')}</p>}</CardContent></Card>)}</div></div>}
 
@@ -270,7 +322,9 @@ export function ProjectWorkspacePage() {
       </div>}
 
       {tab === 'prompts' && <div className="space-y-4"><Button variant="outline" onClick={() => projectId && runDownload(() => downloadPrompts(projectId))} disabled={busy}><Download />{t('Download prompts')}</Button>{workspace.generated_prompts.length === 0 ? <Card><CardContent className="py-16 text-center text-sm text-muted-foreground">{t('Generate a prompt from a shot. It will automatically become the immutable baseline for an annotation.')}</CardContent></Card> : workspace.generated_prompts.slice().reverse().map((prompt) => <Card key={prompt.prompt_id}><CardHeader><CardTitle>{t('Generated prompt')}</CardTitle><p className="text-xs text-muted-foreground">{new Date(prompt.generated_at).toLocaleString()} {prompt.annotation_id ? `· ${t('Linked to annotation')}` : ''}</p></CardHeader><CardContent><pre className="whitespace-pre-wrap font-sans text-sm leading-6">{prompt.content}</pre></CardContent></Card>)}</div>}
-      {outputOpen && activeAgentRun && <AgentOutputDialog run={activeAgentRun} onClose={() => setOutputOpen(false)} />}
+      {editingScene && <SceneEditDialog scene={editingScene} busy={busy} onClose={() => setEditingScene(null)} onSave={saveSceneChanges} />}
+      {manualScene && <div className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4"><Card className="w-full max-w-2xl"><CardHeader><div className="flex items-center justify-between"><CardTitle>{t('Refine scene {number} with Agent', { number: manualScene.scene_number })}</CardTitle><Button variant="ghost" size="icon" onClick={() => setManualScene(null)}><X /></Button></div><p className="text-sm text-muted-foreground">{t('The Agent can read the full script and this scene analysis. Source names, dialogue, and source wording remain protected.')}</p></CardHeader><CardContent className="space-y-3"><Textarea className="min-h-36" value={manualPrompt} onChange={(event) => setManualPrompt(event.target.value)} placeholder={t('Tell the Agent what should be improved...')} /><div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setManualScene(null)}>{t('Cancel')}</Button><Button onClick={startManualSceneConversation} disabled={busy || !manualPrompt.trim()}><Bot />{t('Create Agent conversation')}</Button></div></CardContent></Card></div>}
+      {outputOpen && activeAgentRun && <AgentOutputDialog run={activeAgentRun} busy={busy} canApply={can('script:write')} onApply={applyActiveAgentRun} onMessage={continueActiveConversation} onClose={() => setOutputOpen(false)} />}
     </div>
   )
 }
@@ -279,8 +333,10 @@ function ProjectDetails({ project }: { project: Project }) {
   const { t } = useLanguage()
   const owner = project.member_profiles[project.owner_id]
   const collaborators = Object.values(project.members).filter((member) => member.user_id !== project.owner_id)
-  const production = productionConfigFrom(project.config)
+  const production = productionConfigFrom(project.config, project.project_type)
+  const workingLanguage = projectWorkingLanguage(project.config)
   const productionItems = [
+    ['Project working language', t(workingLanguage === 'zh-CN' ? 'Chinese' : 'English')],
     ['Seedance version', production.seedance_version],
     ['Aspect ratio', production.aspect_ratio],
     ['Frame rate', production.frame_rate],
@@ -306,8 +362,22 @@ function ProjectDetails({ project }: { project: Project }) {
   </div>
 }
 
-function AgentOutputDialog({ run, onClose }: { run: AgentRun; onClose: () => void }) {
+function SceneField({ label, value }: { label: string; value?: string }) {
+  if (!value) return null
+  return <div><p className="text-xs font-medium text-muted-foreground">{label}</p><p className="mt-1 whitespace-pre-wrap">{value}</p></div>
+}
+
+function SceneEditDialog({ scene, busy, onClose, onSave }: { scene: Workspace['scenes'][number]; busy: boolean; onClose: () => void; onSave: (scene: Workspace['scenes'][number]) => Promise<void> }) {
   const { t } = useLanguage()
+  const [draft, setDraft] = useState({ ...scene })
+  const setText = (key: string, value: string) => setDraft((current) => ({ ...current, [key]: value }))
+  const setList = (key: string, value: string) => setDraft((current) => ({ ...current, [key]: value.split(/[,，\n]/).map((item) => item.trim()).filter(Boolean) }))
+  return <div className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4"><Card className="max-h-[90vh] w-full max-w-3xl overflow-auto"><CardHeader><div className="flex items-center justify-between"><CardTitle>{t('Edit scene {number} analysis', { number: scene.scene_number })}</CardTitle><Button variant="ghost" size="icon" onClick={onClose}><X /></Button></div><p className="text-sm text-muted-foreground">{t('Source title is protected')}: {scene.title}</p></CardHeader><CardContent className="grid gap-3 md:grid-cols-2"><label className="space-y-1 text-sm"><span>{t('Resolved scene title')}</span><Input value={draft.resolved_title || ''} onChange={(event) => setText('resolved_title', event.target.value)} /></label><label className="space-y-1 text-sm md:col-span-2"><span>{t('Summary')}</span><Textarea value={draft.summary || ''} onChange={(event) => setText('summary', event.target.value)} /></label>{(['narrative_goal', 'conflict', 'emotional_shift', 'continuity_notes'] as const).map((key) => <label className="space-y-1 text-sm" key={key}><span>{t(({ narrative_goal: 'Narrative goal', conflict: 'Conflict', emotional_shift: 'Emotional shift', continuity_notes: 'Continuity notes' })[key])}</span><Textarea value={draft[key] || ''} onChange={(event) => setText(key, event.target.value)} /></label>)}{(['characters', 'props', 'special_terms'] as const).map((key) => <label className="space-y-1 text-sm" key={key}><span>{t(({ characters: 'Characters', props: 'Props', special_terms: 'Special terms' })[key])}</span><Textarea value={(draft[key] || []).join('\n')} onChange={(event) => setList(key, event.target.value)} /></label>)}<div className="flex justify-end gap-2 md:col-span-2"><Button variant="outline" onClick={onClose}>{t('Cancel')}</Button><Button onClick={() => onSave(draft)} disabled={busy}>{t('Save changes')}</Button></div></CardContent></Card></div>
+}
+
+function AgentOutputDialog({ run, busy, canApply, onApply, onMessage, onClose }: { run: AgentRun; busy: boolean; canApply: boolean; onApply: () => Promise<void>; onMessage: (prompt: string) => Promise<void>; onClose: () => void }) {
+  const { t } = useLanguage()
+  const [message, setMessage] = useState('')
   const output = run.output?.map((item) => item.content).join('') || t('Waiting for AI output...')
-  return <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true"><div className="flex h-[min(80vh,680px)] w-full max-w-4xl flex-col border bg-background shadow-xl"><div className="flex items-center justify-between border-b px-4 py-3"><div className="flex items-center gap-2"><Monitor className="h-4 w-4" /><div><p className="font-semibold">{t('AI run output')}</p><p className="text-xs text-muted-foreground">{run.model} · {t(run.status)}</p></div></div><Button variant="ghost" size="icon" onClick={onClose} aria-label={t('Close')}><X /></Button></div><pre className="flex-1 overflow-auto bg-zinc-950 p-4 font-mono text-xs leading-5 text-zinc-100 whitespace-pre-wrap">{output}</pre>{run.error && <div className="border-t border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">{run.error}</div>}</div></div>
+  return <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true"><div className="flex h-[min(90vh,820px)] w-full max-w-5xl flex-col border bg-background shadow-xl"><div className="flex items-center justify-between border-b px-4 py-3"><div className="flex items-center gap-2"><Monitor className="h-4 w-4" /><div><p className="font-semibold">{t('Agent scene-analysis draft')}</p><p className="text-xs text-muted-foreground">{run.model} · {t(run.status)}</p></div></div><Button variant="ghost" size="icon" onClick={onClose} aria-label={t('Close')}><X /></Button></div><div className="grid min-h-0 flex-1 md:grid-cols-[1fr_1fr]"><pre className="min-h-48 overflow-auto bg-zinc-950 p-4 font-mono text-xs leading-5 text-zinc-100 whitespace-pre-wrap">{output}</pre><div className="overflow-auto p-4"><p className="text-sm font-medium">{t('Review scenes, knowledge, and entity mappings before applying.')}</p>{run.result ? <div className="mt-3 space-y-3"><div className="flex flex-wrap gap-2"><Badge variant="secondary">{t('{count} scene drafts', { count: run.result.scenes.length })}</Badge><Badge variant="secondary">{t('{count} knowledge drafts', { count: run.result.knowledge.length })}</Badge><Badge variant="secondary">{t('{count} mapping proposals', { count: run.result.entity_mapping_proposals.length })}</Badge></div>{run.result.scenes.map((scene) => <div className="rounded-xl border p-3" key={scene.source_scene_number}><p className="font-medium">{t('Scene {number}: {title}', { number: scene.source_scene_number, title: scene.title })}</p>{scene.resolved_scene_title !== scene.title && <p className="text-xs text-primary">{t('Resolved scene title')}: {scene.resolved_scene_title}</p>}<p className="mt-2 text-sm text-muted-foreground">{scene.summary}</p></div>)}</div> : <p className="mt-4 text-sm text-muted-foreground">{t('The structured draft will appear when the Agent finishes.')}</p>}</div></div>{run.run_type === 'manual_scene_refinement' && <div className="flex gap-2 border-t p-3"><Textarea className="min-h-10 flex-1" value={message} onChange={(event) => setMessage(event.target.value)} placeholder={t('Continue refining this scene...')} disabled={run.status === 'running'} /><Button onClick={async () => { await onMessage(message); setMessage('') }} disabled={busy || run.status === 'running' || !message.trim()}>{t('Send')}</Button></div>}{run.error && <div className="border-t border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">{run.error}</div>}<div className="flex justify-end gap-2 border-t p-3">{run.applied_at ? <Badge>{t('Applied')}</Badge> : run.status === 'completed' && run.result && canApply && <Button onClick={onApply} disabled={busy}>{t('Apply draft to project')}</Button>}<Button variant="outline" onClick={onClose}>{t('Close')}</Button></div></div></div>
 }

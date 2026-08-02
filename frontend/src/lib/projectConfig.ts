@@ -1,4 +1,5 @@
 export type MediaType = '' | 'live_action' | 'animation' | '3d' | 'hand_drawn'
+export type ProjectWorkingLanguage = 'zh-CN' | 'en'
 
 export interface ProductionConfig {
   preset_id: string
@@ -18,6 +19,7 @@ export interface ProductionConfig {
 }
 
 export interface ProjectConfig {
+  working_language?: ProjectWorkingLanguage
   production?: Partial<ProductionConfig>
   [key: string]: unknown
 }
@@ -44,7 +46,7 @@ export const emptyProductionConfig = (): ProductionConfig => ({
   negative_directions: [],
 })
 
-const SKILL_BASELINE: ProductionConfig = {
+const SKILL_BASELINE_EN: ProductionConfig = {
   ...emptyProductionConfig(),
   seedance_version: '2.0',
   frame_rate: '24fps',
@@ -62,17 +64,43 @@ const SKILL_BASELINE: ProductionConfig = {
   ],
 }
 
-export const PROJECT_PRESETS: Record<string, ProductionConfig> = {
-  vertical_drama: { ...SKILL_BASELINE, preset_id: 'seedance_vertical_drama', aspect_ratio: '9:16' },
-  horizontal_drama: { ...SKILL_BASELINE, preset_id: 'seedance_horizontal_drama', aspect_ratio: '16:9' },
-  film: { ...SKILL_BASELINE, preset_id: 'cinematic_film', aspect_ratio: '2.39:1' },
-  short: { ...SKILL_BASELINE, preset_id: 'cinematic_short', aspect_ratio: '16:9' },
+const SKILL_BASELINE_ZH: ProductionConfig = {
+  ...SKILL_BASELINE_EN,
+  dialogue_language: '英语',
+  color_style: '中等饱和度',
+  tonal_style: '中等对比度，自然影调响应',
+  sound_direction: '无背景音乐',
+  negative_directions: [
+    '画面崩坏', '低清晰度模糊', '主体消失', '构图混乱',
+    '过度曝光', '曝光不足', '噪点', '压缩伪影',
+  ],
 }
 
-export function productionConfigFrom(value: Record<string, unknown> | undefined): ProductionConfig {
-  const source = ((value as ProjectConfig | undefined)?.production || {}) as Partial<ProductionConfig>
+const PROJECT_PRESET_VALUES: Record<string, Pick<ProductionConfig, 'preset_id' | 'aspect_ratio'>> = {
+  vertical_drama: { preset_id: 'seedance_vertical_drama', aspect_ratio: '9:16' },
+  horizontal_drama: { preset_id: 'seedance_horizontal_drama', aspect_ratio: '16:9' },
+  film: { preset_id: 'cinematic_film', aspect_ratio: '2.39:1' },
+  short: { preset_id: 'cinematic_short', aspect_ratio: '16:9' },
+}
+
+export function projectPreset(projectType: string, language: ProjectWorkingLanguage = 'en', preserve?: ProductionConfig): ProductionConfig {
+  const source = {
+    ...(language === 'zh-CN' ? SKILL_BASELINE_ZH : SKILL_BASELINE_EN),
+    ...(PROJECT_PRESET_VALUES[projectType] || PROJECT_PRESET_VALUES.vertical_drama),
+  }
   return {
-    ...emptyProductionConfig(),
+    ...source,
+    genres: preserve ? [...preserve.genres] : [...source.genres],
+    reference_works: preserve ? [...preserve.reference_works] : [...source.reference_works],
+    negative_directions: [...source.negative_directions],
+  }
+}
+
+export function productionConfigFrom(value: Record<string, unknown> | undefined, projectType?: string): ProductionConfig {
+  const source = ((value as ProjectConfig | undefined)?.production || {}) as Partial<ProductionConfig>
+  const language = projectWorkingLanguage(value)
+  return {
+    ...(projectType ? projectPreset(projectType, language) : emptyProductionConfig()),
     ...source,
     genres: Array.isArray(source.genres) ? source.genres : [],
     reference_works: Array.isArray(source.reference_works) ? source.reference_works : [],
@@ -80,12 +108,21 @@ export function productionConfigFrom(value: Record<string, unknown> | undefined)
   }
 }
 
-export function compactProjectConfig(existing: Record<string, unknown> | undefined, production: ProductionConfig): ProjectConfig {
-  const clean = Object.fromEntries(
-    Object.entries(production).filter(([, value]) => Array.isArray(value) ? value.length > 0 : Boolean(value)),
-  )
+export function projectWorkingLanguage(value: Record<string, unknown> | undefined, fallback: ProjectWorkingLanguage = 'en'): ProjectWorkingLanguage {
+  return (value as ProjectConfig | undefined)?.working_language === 'zh-CN' ? 'zh-CN'
+    : (value as ProjectConfig | undefined)?.working_language === 'en' ? 'en' : fallback
+}
+
+export function compactProjectConfig(existing: Record<string, unknown> | undefined, production: ProductionConfig, workingLanguage: ProjectWorkingLanguage): ProjectConfig {
   const base = { ...(existing || {}) }
-  if (Object.keys(clean).length > 0) return { ...base, production: clean }
-  delete base.production
-  return base
+  return {
+    ...base,
+    working_language: workingLanguage,
+    production: {
+      ...production,
+      genres: [...production.genres],
+      reference_works: [...production.reference_works],
+      negative_directions: [...production.negative_directions],
+    },
+  }
 }

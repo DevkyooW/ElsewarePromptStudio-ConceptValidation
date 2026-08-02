@@ -10,6 +10,7 @@ from typing import Optional
 
 from ..core.config import settings
 from ..core.config_manager import config_manager
+from ..core.project_presets import project_config_with_defaults
 from ..models.project import Project, ProjectCapability, ProjectMember, ProjectMemberRole
 from ..models.user import UserRole
 from .user_service import user_service
@@ -140,7 +141,7 @@ class ProjectService:
             project_type=project_type,
             description=description.strip(),
             owner_id=owner_id,
-            config=config or {},
+            config=project_config_with_defaults(config, project_type),
             created_at=now,
             start_date=start_date,
             target_end_date=target_end_date,
@@ -189,7 +190,8 @@ class ProjectService:
         project.name = name.strip()
         project.project_type = project_type
         project.description = description.strip()
-        project.config = config or {}
+        if config is not None:
+            project.config = project_config_with_defaults(config, project_type)
         project.start_date = start_date
         project.target_end_date = target_end_date
         project.updated_at = datetime.now(timezone.utc)

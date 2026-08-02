@@ -9,6 +9,7 @@ import { useLanguage } from '@/i18n/LanguageProvider'
 import { getSystemResourceStatus, type SystemResourceStatus } from '@/api/system'
 import { Bell, LogOut, Sparkles, UserRound } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
+import { useAgentCenter } from '@/components/agents/AgentCenter'
 
 export function Header() {
   const { isOnboarded } = useAppStore()
@@ -16,6 +17,7 @@ export function Header() {
   const { resolved } = useTheme()
   const { t } = useLanguage()
   const navigate = useNavigate()
+  const { notificationCount, openNotifications } = useAgentCenter()
   const [resourceStatus, setResourceStatus] = useState<SystemResourceStatus | null>(null)
 
   useEffect(() => {
@@ -56,7 +58,7 @@ export function Header() {
               Elseware Prompt Studio
             </span>
             <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-              v0.1.7
+              v0.1.12
             </span>
           </div>
         </div>
@@ -89,9 +91,11 @@ export function Header() {
 
         <button
           aria-label={t('Notifications')}
-          className="btn-press inline-flex h-9 w-9 items-center justify-center rounded-full border bg-card/60 text-muted-foreground shadow-sm backdrop-blur transition-colors hover:bg-card hover:text-foreground"
+          onClick={openNotifications}
+          className="btn-press relative inline-flex h-9 w-9 items-center justify-center rounded-full border bg-card/60 text-muted-foreground shadow-sm backdrop-blur transition-colors hover:bg-card hover:text-foreground"
         >
           <Bell className="h-4 w-4" />
+          {notificationCount > 0 && <span className="absolute -right-1 -top-1 grid min-h-5 min-w-5 place-items-center rounded-full bg-destructive px-1 text-[9px] font-bold text-destructive-foreground">{notificationCount > 99 ? '99+' : notificationCount}</span>}
         </button>
 
         <LanguageToggle />
@@ -104,7 +108,7 @@ export function Header() {
             logout()
             navigate('/login')
           }}
-          className="btn-press inline-flex h-9 w-9 items-center justify-center rounded-full border bg-card/60 text-muted-foreground shadow-sm backdrop-blur transition-colors hover:bg-card hover:text-foreground"
+          className="btn-press relative inline-flex h-9 w-9 items-center justify-center rounded-full border bg-card/60 text-muted-foreground shadow-sm backdrop-blur transition-colors hover:bg-card hover:text-foreground"
         >
           <LogOut className="h-4 w-4" />
         </button>

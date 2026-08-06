@@ -51,7 +51,7 @@ export function Header() {
       <div className="flex items-center gap-3">
         <div className="flex items-center gap-2.5">
           <div className="bg-brand-gradient grid h-8 w-8 place-items-center rounded-xl shadow-sm">
-            <Sparkles className="h-4 w-4 text-white" />
+            <Sparkles className="h-4 w-4 banner-fg" />
           </div>
           <div className="flex flex-col leading-tight">
             <span className="text-sm font-semibold tracking-tight">

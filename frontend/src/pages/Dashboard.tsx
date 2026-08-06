@@ -57,20 +57,20 @@ export function Dashboard() {
           {/* decorative shapes */}
           <div className="pointer-events-none absolute inset-0 opacity-30">
             <div className="absolute -left-10 top-10 h-32 w-32 rounded-full bg-white/40 blur-2xl" />
-            <div className="absolute right-10 bottom-10 h-40 w-40 rounded-full bg-rose-200/60 blur-3xl dark:bg-rose-500/30" />
+            <div className="absolute right-10 bottom-10 h-40 w-40 rounded-full bg-[hsl(var(--brand-200)/0.6)] blur-3xl dark:bg-[hsl(var(--brand-500)/0.3)]" />
           </div>
 
           <div className="relative mx-auto max-w-3xl text-center">
-            <div className="surface-lift-lg mb-6 inline-flex items-center gap-2 rounded-full border border-white/30 bg-white/15 px-4 py-1.5 text-xs font-medium text-white backdrop-blur">
+            <div className="surface-lift-lg mb-6 inline-flex items-center gap-2 rounded-full border border-white/30 bg-white/15 px-4 py-1.5 text-xs font-medium banner-fg backdrop-blur">
               <Sparkles className="h-3.5 w-3.5" />
               <span>{t('Prompt · Annotate · Improve · Export')}</span>
             </div>
 
-            <h1 className="text-4xl font-bold tracking-tight text-white md:text-5xl lg:text-6xl">
+            <h1 className="text-4xl font-bold tracking-tight banner-fg md:text-5xl lg:text-6xl">
               Elseware Prompt Studio
             </h1>
 
-            <p className="mx-auto mt-5 max-w-xl text-base text-white/85 md:text-lg">
+            <p className="mx-auto mt-5 max-w-xl text-base banner-fg-muted md:text-lg">
               {t('Generate, annotate, and refine cinematic prompts. Track quality, gather feedback, and ship training-ready data — all in one place.')}
             </p>
 
@@ -88,7 +88,7 @@ export function Dashboard() {
                 <Button
                   size="lg"
                   variant="glass"
-                  className="border-white/30 bg-white/10 text-white hover:bg-white/20"
+                  className="border-white/30 bg-white/10 banner-fg hover:bg-white/20"
                 >
                   {t('Configure system')}
                   <ArrowRight className="h-4 w-4" />

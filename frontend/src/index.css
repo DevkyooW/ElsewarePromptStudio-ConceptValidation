@@ -21,6 +21,9 @@
     --brand-800: 8 65% 28%;
     --brand-900: 8 60% 20%;
 
+    /* Adaptive foreground for brand-gradient banners (set by ThemeProvider) */
+    --banner-foreground: 0 0% 100%;
+
     /* Light theme surface — clean white with cool grey accents */
     --background: 0 0% 100%;
     --foreground: 220 25% 8%;
@@ -179,6 +182,17 @@
       radial-gradient(ellipse at top left, hsl(var(--brand-500) / 0.35), transparent 60%),
       radial-gradient(ellipse at bottom right, hsl(var(--brand-700) / 0.3), transparent 55%),
       linear-gradient(135deg, hsl(var(--brand-700)) 0%, hsl(var(--brand-900)) 100%);
+  }
+
+  /* Adaptive black/white text on brand-gradient banners (contrast detected) */
+  .banner-fg {
+    color: hsl(var(--banner-foreground));
+  }
+  .banner-fg-muted {
+    color: hsl(var(--banner-foreground) / 0.85);
+  }
+  .banner-fg-subtle {
+    color: hsl(var(--banner-foreground) / 0.7);
   }
 
   /* Soft glassmorphism for elevated tiles in dark mode */

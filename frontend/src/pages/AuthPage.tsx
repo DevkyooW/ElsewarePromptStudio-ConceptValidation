@@ -47,7 +47,7 @@ export function AuthPage({ mode }: { mode: 'login' | 'register' }) {
       <Card className="w-full max-w-md shadow-[var(--shadow-floating)]">
         <CardHeader className="items-center text-center">
           <div className="bg-brand-gradient mb-3 grid h-12 w-12 place-items-center rounded-2xl">
-            <Sparkles className="h-5 w-5 text-white" />
+            <Sparkles className="h-5 w-5 banner-fg" />
           </div>
           <CardTitle>
             {mode === 'login' ? t('Sign in') : t('Create account')}

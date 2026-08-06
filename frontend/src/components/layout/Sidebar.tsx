@@ -39,7 +39,7 @@ export function Sidebar() {
       {/* Brand */}
       <div className="flex h-16 items-center gap-2.5 border-b border-border/60 px-5">
         <div className="bg-brand-gradient grid h-9 w-9 flex-shrink-0 place-items-center rounded-xl shadow-sm">
-          <Sparkles className="h-4 w-4 text-white" />
+          <Sparkles className="h-4 w-4 banner-fg" />
         </div>
         {sidebarOpen && (
           <div className="flex flex-col leading-tight">

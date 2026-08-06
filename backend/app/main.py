@@ -63,6 +63,8 @@ from .api.projects import router as projects_router
 from .api.users import router as users_router
 from .api.system import router as system_router
 from .api.agent_runs import router as agent_runs_router
+from .api.vfx_library import router as vfx_library_router
+from .api.vfx_drafts import router as vfx_drafts_router
 
 app.include_router(auth_router)
 app.include_router(config_router)
@@ -71,6 +73,8 @@ app.include_router(projects_router)
 app.include_router(users_router)
 app.include_router(system_router)
 app.include_router(agent_runs_router)
+app.include_router(vfx_library_router)
+app.include_router(vfx_drafts_router)
 
 # Annotation module
 from .api.annotations import router as annotations_router
@@ -108,6 +112,8 @@ async def startup_event():
     try:
         from .services.project_agent_service import project_agent_service
         recovered = project_agent_service.recover_interrupted_runs()
+        from .services.vfx_draft_service import vfx_draft_service
+        vfx_draft_service.recover_interrupted()
         if recovered:
             logger.warning("Recovered %d interrupted project Agent run(s)", recovered)
     except Exception as e:

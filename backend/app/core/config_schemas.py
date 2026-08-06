@@ -170,6 +170,24 @@ class AgentsConfig(BaseModel):
     claude_code: ClaudeCodeAgentEngineConfig = ClaudeCodeAgentEngineConfig()
 
 
+class ImageGenConfig(BaseModel):
+    """Default third-party image-generation model connection.
+
+    Kept separate from agent model connections because agent models often
+    cannot generate images. Admin-configured values act as the default for
+    every user; users may override with their own endpoint/key via
+    preferences (keys are never returned to other users).
+    """
+
+    enabled: bool = True
+    endpoint: str = ""
+    api_key: str = ""
+    model: str = ""
+    size: str = "1024x1024"
+    images_per_request: int = Field(default=1, ge=1, le=4)
+    timeout_seconds: int = Field(default=120, ge=10, le=900)
+    use_edit_endpoint_with_references: bool = True
+
 class AIConfig(BaseModel):
     """Model connection and model selection only; no agent engine settings."""
 
@@ -375,6 +393,7 @@ SCHEMA_REGISTRY: dict[str, type[BaseModel]] = {
     "redis": RedisConfig,
     "security": SecurityConfig,
     "ai": AIConfig,
+    "imagegen": ImageGenConfig,
     "agents": AgentsConfig,
     "storage": StorageConfig,
     "onboarding": OnboardingState,

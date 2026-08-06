@@ -16,6 +16,10 @@ def default_preferences() -> dict:
         "custom_provider_protocol": "openai",
         "custom_provider_endpoint": "",
         "custom_provider_api_key": "",
+        "imagegen_mode": "default",
+        "imagegen_endpoint": "",
+        "imagegen_api_key": "",
+        "imagegen_model": "",
     }
 
 

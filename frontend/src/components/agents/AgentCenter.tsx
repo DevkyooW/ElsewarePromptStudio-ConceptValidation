@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { Bell, Bot, CheckCircle2, CircleAlert, Clock3, ExternalLink, Loader2, OctagonX, Terminal, Trash2, X } from 'lucide-react'
 import { cancelGlobalAgentRun, deleteGlobalAgentRun, getGlobalAgentRun, listGlobalAgentRuns, type GlobalAgentRun } from '@/api/agentRuns'
 import { sendAgentMessage } from '@/api/projects'
@@ -33,6 +33,7 @@ function statusIcon(status: GlobalAgentRun['status']) {
 export function AgentCenterProvider({ children }: { children: ReactNode }) {
   const { user } = useAuthStore()
   const { t } = useLanguage()
+  const navigate = useNavigate()
   const [runs, setRuns] = useState<GlobalAgentRun[]>([])
   const [centerOpen, setCenterOpen] = useState(false)
   const [notificationsOpen, setNotificationsOpen] = useState(false)
@@ -158,11 +159,11 @@ export function AgentCenterProvider({ children }: { children: ReactNode }) {
     {notificationsOpen && <div className="fixed right-4 top-16 z-[60] w-[min(92vw,420px)] overflow-hidden rounded-2xl border bg-card shadow-2xl">
       <div className="flex items-center justify-between border-b px-4 py-3"><div className="flex items-center gap-2"><Bell className="h-4 w-4" /><b>{t('Notifications')}</b></div><Button variant="ghost" size="icon" onClick={() => setNotificationsOpen(false)}><X /></Button></div>
       <div className="max-h-[min(70vh,560px)] overflow-auto p-2">{runs.length === 0 ? <p className="p-6 text-center text-sm text-muted-foreground">{t('No Agent task notifications.')}</p> : runs.slice(0, 12).map((run) => <RunRow key={run.run_id} run={run} admin={Boolean(user?.role === 'admin')} onClick={() => selectRun(run)} compact />)}</div>
-      <button className="w-full border-t px-4 py-3 text-sm font-medium text-primary hover:bg-muted/40" onClick={() => openCenter()}>{t('View all Agent tasks')}</button>
+      <button className="w-full border-t px-4 py-3 text-sm font-medium text-primary hover:bg-muted/40" onClick={() => { setNotificationsOpen(false); navigate('/tasks') }}>{t('View all Agent tasks')}</button>
     </div>}
 
     {centerOpen && <div className="fixed inset-0 z-[60] bg-black/40" role="dialog" aria-modal="true"><div className="absolute inset-y-0 right-0 flex w-[min(100vw,1120px)] flex-col bg-background shadow-2xl">
-      <div className="flex items-center justify-between border-b px-5 py-4"><div><div className="flex items-center gap-2"><Bot className="h-5 w-5 text-primary" /><h2 className="text-lg font-semibold">{t('Agent task center')}</h2>{runningCount > 0 && <Badge variant="secondary">{t('{count} running', { count: runningCount })}</Badge>}</div><p className="mt-1 text-xs text-muted-foreground">{user?.role === 'admin' ? t('Administrator view: all server Agent tasks') : t('Only Agent tasks created by you are shown')}</p></div><Button variant="ghost" size="icon" onClick={() => setCenterOpen(false)}><X /></Button></div>
+      <div className="flex items-center justify-between border-b px-5 py-4"><div><div className="flex items-center gap-2"><Bot className="h-5 w-5 text-primary" /><h2 className="text-lg font-semibold">{t('Agent task center')}</h2>{runningCount > 0 && <Badge variant="secondary">{t('{count} running', { count: runningCount })}</Badge>}</div><p className="mt-1 text-xs text-muted-foreground">{user?.role === 'admin' ? t('Administrator view: all server Agent tasks') : t('Only Agent tasks created by you are shown')}</p></div><div className="flex items-center gap-1"><Button variant="ghost" size="sm" onClick={() => { setCenterOpen(false); navigate('/tasks') }}>{t('Open task center page')}</Button><Button variant="ghost" size="icon" onClick={() => setCenterOpen(false)}><X /></Button></div></div>
       <div className="grid min-h-0 flex-1 md:grid-cols-[360px_1fr]">
         <div className="max-h-[38vh] overflow-auto border-b p-2 md:max-h-none md:border-b-0 md:border-r">{runs.length === 0 ? <p className="p-8 text-center text-sm text-muted-foreground">{t('No Agent tasks yet.')}</p> : runs.map((run) => <RunRow key={run.run_id} run={run} admin={Boolean(user?.role === 'admin')} active={selected?.run_id === run.run_id} onClick={() => selectRun(run)} />)}</div>
         <AgentConversation run={selected} onCancel={cancelRun} onDelete={deleteRun} onMessage={sendMessage} />

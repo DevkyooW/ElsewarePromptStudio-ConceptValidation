@@ -5,6 +5,7 @@ import {
   Settings,
   FileText,
   FolderKanban,
+  ListTodo,
   Users,
   ChevronLeft,
   ChevronRight,
@@ -17,6 +18,7 @@ import { useLanguage } from '@/i18n/LanguageProvider'
 const navItems = [
   { to: '/', icon: LayoutDashboard, label: 'Dashboard', description: 'Overview' },
   { to: '/projects', icon: FolderKanban, label: 'Projects', description: 'Workspaces' },
+  { to: '/tasks', icon: ListTodo, label: 'Task center', description: 'Agent tasks and plans' },
   { to: '/config', icon: Settings, label: 'Configuration', description: 'System settings' },
   { to: '/annotations', icon: FileText, label: 'Annotations', description: 'Quality tracking' },
   { to: '/team', icon: Users, label: 'Team', description: 'Accounts' },

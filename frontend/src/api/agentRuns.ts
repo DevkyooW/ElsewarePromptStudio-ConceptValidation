@@ -7,6 +7,17 @@ export interface GlobalAgentRun extends AgentRun {
   created_by?: string
   creator?: { user_id: string; email: string; username: string; nickname: string } | null
   output_count?: number
+  plan?: {
+    run_type: string
+    scenes?: number
+    shots?: number
+    batches?: number
+    batch_prompts?: number
+    estimated_seconds?: number
+    knowledge?: number
+    entity_mapping_proposals?: number
+    entries?: number
+  } | null
 }
 
 export async function listGlobalAgentRuns(limit = 100): Promise<GlobalAgentRun[]> {

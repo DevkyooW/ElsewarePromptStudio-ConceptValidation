@@ -1,6 +1,7 @@
 """Project API schemas."""
 
 from datetime import date
+from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -101,6 +102,39 @@ class AgentSceneRunRequest(BaseModel):
     scene_numbers: list[int] = Field(default_factory=list, max_length=100)
     prompt: str = Field(default="", max_length=20000)
     manual_conversation: bool = False
+
+
+class AgentShotDesignRequest(BaseModel):
+    scene_ids: list[str] = Field(default_factory=list, max_length=100)
+
+
+class AgentPromptGenerationRequest(BaseModel):
+    scene_ids: list[str] = Field(default_factory=list, max_length=100)
+
+
+class VfxDraftCreateRequest(BaseModel):
+    prompt: str = Field(min_length=1, max_length=16000)
+    title: str = Field(default="", max_length=180)
+    negative_prompt: str = Field(default="", max_length=4000)
+    reference_ids: list[str] = Field(default_factory=list, max_length=4)
+    images_per_request: int = Field(default=1, ge=1, le=4)
+    auto_generate: bool = True
+
+
+class VfxDraftUpdateRequest(BaseModel):
+    prompt: Optional[str] = Field(default=None, min_length=1, max_length=16000)
+    title: Optional[str] = Field(default=None, max_length=180)
+    negative_prompt: Optional[str] = Field(default=None, max_length=4000)
+    reference_ids: Optional[list[str]] = Field(default=None, max_length=4)
+    images_per_request: Optional[int] = Field(default=None, ge=1, le=4)
+    auto_generate: Optional[bool] = None
+
+
+class VfxDraftConfirmRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=180)
+    description: str = Field(default="", max_length=20000)
+    fx_family: str = Field(default="", max_length=180)
+    category: str = Field(default="custom", max_length=180)
 
 
 class AgentMessageRequest(BaseModel):

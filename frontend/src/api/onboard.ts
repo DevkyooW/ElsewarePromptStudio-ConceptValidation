@@ -24,6 +24,21 @@ export interface PreflightResult {
   all_passed: boolean
 }
 
+export interface OnboardDefaults {
+  database_url: string
+  redis_url: string
+  cors_origins: string[]
+  model_connection: { mode: string; protocol: string; endpoint: string; api_key_set: boolean }
+  data_dir: string
+  assets_dir: string
+}
+
+// Current effective values for wizard prefill (passwords masked)
+export async function getOnboardDefaults(): Promise<OnboardDefaults> {
+  const response = await api.get('/api/onboard/defaults')
+  return response.data
+}
+
 // Check if onboarding is needed
 export async function checkOnboardNeeded(): Promise<{ onboarded: boolean }> {
   const response = await api.get('/api/onboard/check')

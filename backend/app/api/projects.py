@@ -1,9 +1,12 @@
 """Project management endpoints."""
 
 import asyncio
+import shutil
+import zipfile
+
 import httpx
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 from pathlib import Path
 import tempfile
@@ -20,6 +23,8 @@ from ..schemas.project import (
     ScriptAnalysisRequest,
     SceneAnalysisUpdateRequest,
     AgentSceneRunRequest,
+    AgentShotDesignRequest,
+    AgentPromptGenerationRequest,
     AgentMessageRequest,
     KnowledgeCreateRequest,
     PromptGenerateRequest,
@@ -32,6 +37,54 @@ from ..services.user_service import user_service
 from ..services.workspace_service import workspace_service
 from ..services.annotation_service import annotation_service
 from ..services.project_agent_service import AgentProviderError, project_agent_service
+
+# ==================== VFX knowledge-base import limits ====================
+_VFX_ZIP_MAX_BYTES = 200 * 1024 * 1024
+_VFX_ZIP_MAX_MEMBERS = 2000
+_VFX_ZIP_MAX_IMAGES = 300
+_VFX_ZIP_MAX_IMAGE_BYTES = 30 * 1024 * 1024
+_VFX_ZIP_MAX_DOCS = 50
+_VFX_ZIP_MAX_DOC_BYTES = 512 * 1024
+_VFX_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
+_VFX_DOC_EXTENSIONS = {".md", ".txt", ".markdown"}
+
+
+def _extract_vfx_archive(zip_path: Path, destination: Path) -> tuple[list[dict], list[dict]]:
+    """Safely extract a VFX knowledge-base archive into image manifest + documents."""
+    destination.mkdir(parents=True, exist_ok=True)
+    root = destination.resolve()
+    manifest: list[dict] = []
+    documents: list[dict] = []
+    with zipfile.ZipFile(zip_path) as archive:
+        members = [info for info in archive.infolist() if not info.is_dir()]
+        if len(members) > _VFX_ZIP_MAX_MEMBERS:
+            raise ValueError("Archive has too many files")
+        for info in members:
+            name = info.filename.replace("\\", "/")
+            parts = name.split("/")
+            if name.startswith("/") or ".." in parts or not name:
+                raise ValueError("Archive contains an unsafe path")
+            suffix = Path(name).suffix.lower()
+            if suffix in _VFX_IMAGE_EXTENSIONS:
+                if info.file_size > _VFX_ZIP_MAX_IMAGE_BYTES or len(manifest) >= _VFX_ZIP_MAX_IMAGES:
+                    continue
+            elif suffix in _VFX_DOC_EXTENSIONS:
+                if info.file_size > _VFX_ZIP_MAX_DOC_BYTES or len(documents) >= _VFX_ZIP_MAX_DOCS:
+                    continue
+            else:
+                continue
+            target = (destination / name).resolve()
+            if root not in target.parents and target != root:
+                raise ValueError("Archive contains an unsafe path")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with archive.open(info) as source, open(target, "wb") as out:
+                shutil.copyfileobj(source, out)
+            if suffix in _VFX_IMAGE_EXTENSIONS:
+                manifest.append({"file": name, "size_bytes": info.file_size})
+            else:
+                documents.append({"path": name, "content": target.read_text(encoding="utf-8", errors="replace")})
+    return manifest, documents
+
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
 
@@ -393,6 +446,131 @@ async def download_project_scope(project_id: str, request: ScopeDownloadRequest,
     return FileResponse(archive, media_type="application/zip", filename="selected-project-materials.zip")
 
 
+# ==================== VFX Reference Library ====================
+
+
+@router.get("/{project_id}/vfx-references")
+async def list_vfx_references(project_id: str, current_user: CurrentUser = Depends(get_current_user)):
+    _require_capability(project_id, current_user, ProjectCapability.ASSETS_READ)
+    return {"references": workspace_service.list_vfx_references(project_id)}
+
+
+@router.post("/{project_id}/vfx-references")
+async def create_vfx_reference(
+    project_id: str,
+    file: UploadFile = File(...),
+    name: str = Form(...),
+    description: str = Form(""),
+    fx_family: str = Form(""),
+    category: str = Form("custom"),
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    _require_capability(project_id, current_user, ProjectCapability.ASSETS_WRITE)
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="File name is required")
+    suffix = Path(file.filename).suffix.lower()
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as temporary:
+        temporary.write(await file.read())
+        temp_path = Path(temporary.name)
+    try:
+        reference = workspace_service.add_vfx_reference(
+            project_id,
+            temp_path,
+            file.filename,
+            file.content_type or "application/octet-stream",
+            name,
+            description,
+            fx_family=fx_family,
+            category=category,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    finally:
+        temp_path.unlink(missing_ok=True)
+    return {"reference": reference}
+
+
+@router.delete("/{project_id}/vfx-references/{reference_id}")
+async def delete_vfx_reference(
+    project_id: str, reference_id: str, current_user: CurrentUser = Depends(get_current_user)
+):
+    _require_capability(project_id, current_user, ProjectCapability.ASSETS_WRITE)
+    if not workspace_service.delete_vfx_reference(project_id, reference_id):
+        raise HTTPException(status_code=404, detail="Reference not found")
+    return {"status": "deleted"}
+
+
+@router.get("/{project_id}/vfx-references/{reference_id}/file")
+async def download_vfx_reference(
+    project_id: str, reference_id: str, current_user: CurrentUser = Depends(get_current_user)
+):
+    _require_capability(project_id, current_user, ProjectCapability.ASSETS_READ)
+    found = workspace_service.get_vfx_reference_path(project_id, reference_id)
+    if not found:
+        raise HTTPException(status_code=404, detail="Reference not found")
+    reference, path = found
+    return FileResponse(
+        path, media_type=reference.get("media_type") or "application/octet-stream", filename=reference.get("filename")
+    )
+
+
+@router.post("/{project_id}/vfx-references/import")
+async def import_vfx_library(project_id: str, file: UploadFile = File(...), current_user: CurrentUser = Depends(get_current_user)):
+    _require_capability(project_id, current_user, ProjectCapability.ASSETS_WRITE)
+    _require_capability(project_id, current_user, ProjectCapability.AGENT_RUN)
+    if not file.filename or Path(file.filename).suffix.lower() != ".zip":
+        raise HTTPException(status_code=400, detail="A .zip archive is required")
+    content = await file.read()
+    if len(content) > _VFX_ZIP_MAX_BYTES:
+        raise HTTPException(status_code=413, detail="Archive is too large (limit 200MB)")
+    with tempfile.NamedTemporaryFile(delete=False, suffix=".zip") as temporary:
+        temporary.write(content)
+        temp_path = Path(temporary.name)
+    try:
+        try:
+            run = project_agent_service.start_run(
+                project_id,
+                current_user.user_id,
+                skill_id="vfx-import",
+                stage="vfx_import",
+                run_type="vfx_import",
+            )
+        except AgentProviderError as error:
+            raise HTTPException(status_code=503, detail=str(error))
+        destination = workspace_service.vfx_import_dir(project_id, run["run_id"])
+        try:
+            manifest, documents = _extract_vfx_archive(temp_path, destination)
+        except ValueError as error:
+            project_agent_service.delete_run(project_id, run["run_id"])
+            raise HTTPException(status_code=400, detail=str(error))
+        if not manifest:
+            project_agent_service.delete_run(project_id, run["run_id"])
+            raise HTTPException(status_code=400, detail="The archive contains no usable images (PNG/JPG/WEBP)")
+    finally:
+        temp_path.unlink(missing_ok=True)
+
+    async def execute() -> None:
+        try:
+            result = await project_agent_service.run_vfx_import(
+                project_id,
+                manifest=manifest,
+                documents=documents,
+                on_output=lambda content: project_agent_service.append_output(project_id, run["run_id"], content),
+                skill_context=run.get("skill_context_snapshot"),
+                working_language=run.get("contract_snapshot", {}).get("working_language"),
+                run_id=run["run_id"],
+            )
+            project_agent_service.finish_run(project_id, run["run_id"], result=result["result"])
+        except asyncio.CancelledError:
+            return
+        except (ValueError, AgentProviderError, httpx.HTTPError) as error:
+            project_agent_service.finish_run(project_id, run["run_id"], error=str(error))
+
+    task = asyncio.create_task(execute())
+    project_agent_service.register_task(project_id, run["run_id"], task)
+    return {"run": run}
+
+
 @router.post("/{project_id}/prompts/generate")
 async def generate_prompt(project_id: str, request: PromptGenerateRequest, current_user: CurrentUser = Depends(get_current_user)):
     _require_capability(project_id, current_user, ProjectCapability.PROMPTS_WRITE)
@@ -468,6 +646,8 @@ async def run_script_analysis_agent(project_id: str, current_user: CurrentUser =
                 run_id=run["run_id"],
             )
             project_agent_service.finish_run(project_id, run["run_id"], result=result["result"])
+        except asyncio.CancelledError:
+            return
         except (ValueError, AgentProviderError, httpx.HTTPError) as error:
             project_agent_service.finish_run(project_id, run["run_id"], error=str(error))
 
@@ -506,6 +686,90 @@ async def run_scene_analysis_agent(
                 working_language=run.get("contract_snapshot", {}).get("working_language"),
                 scene_numbers=run.get("scene_numbers"),
                 user_instruction=request.prompt,
+                run_id=run["run_id"],
+            )
+            project_agent_service.finish_run(project_id, run["run_id"], result=result["result"])
+        except asyncio.CancelledError:
+            return
+        except (ValueError, AgentProviderError, httpx.HTTPError) as error:
+            project_agent_service.finish_run(project_id, run["run_id"], error=str(error))
+
+    task = asyncio.create_task(execute())
+    project_agent_service.register_task(project_id, run["run_id"], task)
+    return {"run": run}
+
+
+@router.post("/{project_id}/agents/shot-design")
+async def run_shot_design_agent(
+    project_id: str,
+    request: AgentShotDesignRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    _require_capability(project_id, current_user, ProjectCapability.AGENT_RUN)
+    _require_capability(project_id, current_user, ProjectCapability.SCRIPT_READ)
+    try:
+        run = project_agent_service.start_run(
+            project_id,
+            current_user.user_id,
+            skill_id="shot-design",
+            stage="shot_design",
+            run_type="shot_design",
+            scene_ids=request.scene_ids,
+        )
+    except AgentProviderError as error:
+        raise HTTPException(status_code=503, detail=str(error))
+
+    async def execute() -> None:
+        try:
+            result = await project_agent_service.run_shot_design(
+                project_id,
+                on_output=lambda content: project_agent_service.append_output(project_id, run["run_id"], content),
+                skill_context=run.get("skill_context_snapshot"),
+                contract_text=run.get("contract_text_snapshot"),
+                working_language=run.get("contract_snapshot", {}).get("working_language"),
+                scene_ids=run.get("scene_ids"),
+                run_id=run["run_id"],
+            )
+            project_agent_service.finish_run(project_id, run["run_id"], result=result["result"])
+        except asyncio.CancelledError:
+            return
+        except (ValueError, AgentProviderError, httpx.HTTPError) as error:
+            project_agent_service.finish_run(project_id, run["run_id"], error=str(error))
+
+    task = asyncio.create_task(execute())
+    project_agent_service.register_task(project_id, run["run_id"], task)
+    return {"run": run}
+
+
+@router.post("/{project_id}/agents/prompt-generation")
+async def run_prompt_generation_agent(
+    project_id: str,
+    request: AgentPromptGenerationRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    _require_capability(project_id, current_user, ProjectCapability.AGENT_RUN)
+    _require_capability(project_id, current_user, ProjectCapability.SCRIPT_READ)
+    try:
+        run = project_agent_service.start_run(
+            project_id,
+            current_user.user_id,
+            skill_id="prompt-generation",
+            stage="prompt_generation",
+            run_type="prompt_generation",
+            scene_ids=request.scene_ids,
+        )
+    except AgentProviderError as error:
+        raise HTTPException(status_code=503, detail=str(error))
+
+    async def execute() -> None:
+        try:
+            result = await project_agent_service.run_prompt_generation(
+                project_id,
+                on_output=lambda content: project_agent_service.append_output(project_id, run["run_id"], content),
+                skill_context=run.get("skill_context_snapshot"),
+                contract_text=run.get("contract_text_snapshot"),
+                working_language=run.get("contract_snapshot", {}).get("working_language"),
+                scene_ids=run.get("scene_ids"),
                 run_id=run["run_id"],
             )
             project_agent_service.finish_run(project_id, run["run_id"], result=result["result"])
@@ -578,7 +842,6 @@ async def get_agent_run(project_id: str, run_id: str, current_user: CurrentUser 
 @router.post("/{project_id}/agents/runs/{run_id}/apply")
 async def apply_agent_run(project_id: str, run_id: str, current_user: CurrentUser = Depends(get_current_user)):
     _require_capability(project_id, current_user, ProjectCapability.AGENT_RUN)
-    _require_capability(project_id, current_user, ProjectCapability.SCRIPT_WRITE)
     run = project_agent_service.get_run_for_user(
         project_id, run_id, current_user.user_id, current_user.is_admin()
     )
@@ -588,16 +851,28 @@ async def apply_agent_run(project_id: str, run_id: str, current_user: CurrentUse
         raise HTTPException(status_code=409, detail="Only a completed Agent draft can be applied")
     if run.get("applied_at"):
         return {"status": "already_applied", "workspace": workspace_service.load(project_id), "run": run}
-    workspace = workspace_service.load(project_id)
-    if run.get("script_revision_id") and run["script_revision_id"] != workspace.get("active_script_revision_id"):
-        raise HTTPException(
-            status_code=409,
-            detail="The active script changed after this draft was created. Start a new analysis run.",
+    run_type = run.get("run_type", "scene_analysis")
+    if run_type == "shot_design":
+        _require_capability(project_id, current_user, ProjectCapability.SCRIPT_WRITE)
+        workspace = workspace_service.apply_shot_design(project_id, run["result"], source_run_id=run_id)
+    elif run_type == "prompt_generation":
+        _require_capability(project_id, current_user, ProjectCapability.PROMPTS_WRITE)
+        workspace = workspace_service.apply_batch_prompts(
+            project_id, run["result"], source_run_id=run_id, model=run.get("model") or "agent"
         )
-    if run["result"].get("knowledge"):
-        _require_capability(project_id, current_user, ProjectCapability.KNOWLEDGE_WRITE)
-    workspace = workspace_service.apply_ai_analysis(
-        project_id, run["result"], source_run_id=run_id
-    )
+    elif run_type == "vfx_import":
+        _require_capability(project_id, current_user, ProjectCapability.ASSETS_WRITE)
+        workspace = workspace_service.apply_vfx_import(project_id, run["result"], source_run_id=run_id)
+    else:
+        _require_capability(project_id, current_user, ProjectCapability.SCRIPT_WRITE)
+        workspace = workspace_service.load(project_id)
+        if run.get("script_revision_id") and run["script_revision_id"] != workspace.get("active_script_revision_id"):
+            raise HTTPException(
+                status_code=409,
+                detail="The active script changed after this draft was created. Start a new analysis run.",
+            )
+        if run["result"].get("knowledge"):
+            _require_capability(project_id, current_user, ProjectCapability.KNOWLEDGE_WRITE)
+        workspace = workspace_service.apply_ai_analysis(project_id, run["result"], source_run_id=run_id)
     applied_run = project_agent_service.mark_applied(project_id, run_id, current_user.user_id) or run
     return {"status": "applied", "workspace": workspace, "run": applied_run}

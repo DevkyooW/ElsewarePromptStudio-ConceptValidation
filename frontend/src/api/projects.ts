@@ -142,11 +142,42 @@ export interface Workspace {
     characters?: string[]
     props?: string[]
     special_terms?: string[]
-    shots: Array<{ shot_id: string; order: number; description: string; camera: string; duration_seconds: number }>
+    shots: Array<{
+      shot_id: string
+      order: number
+      description: string
+      camera: string
+      duration_seconds: number
+      task?: string
+      shot_size?: string
+      camera_position?: string
+      camera_movement?: string
+      action_chain?: string
+      opening_state?: string
+      continuity_carrier?: string
+      dialogue_covered?: string[]
+      vfx_markers?: string[]
+      source_run_id?: string | null
+    }>
+    batches?: Array<{ batch_index: number; shot_orders: number[]; estimated_seconds: number }>
   }>
   knowledge: Array<{ knowledge_id: string; title: string; content: string; kind: string; tags: string[]; asset_ids: string[] }>
   assets: Array<{ asset_id: string; filename: string; media_type: string; size_bytes: number; associations: AssetAssociation[] }>
-  generated_prompts: Array<{ prompt_id: string; scene_id: string; shot_id: string; content: string; generated_at: string; annotation_id?: string | null }>
+  generated_prompts: Array<{
+    prompt_id: string
+    scene_id: string | null
+    shot_id: string | null
+    content: string
+    generated_at: string
+    annotation_id?: string | null
+    episode?: number
+    batch_index?: number
+    shot_orders?: number[]
+    estimated_seconds?: number
+    metadata?: Record<string, unknown>
+    model_used?: string
+    source_run_id?: string | null
+  }>
   agent_runs: AgentRun[]
 }
 
@@ -157,8 +188,9 @@ export interface AgentRun {
   engine: string
   model: string
   status: 'running' | 'completed' | 'failed' | 'cancelled'
-  run_type?: 'scene_analysis' | 'manual_scene_refinement'
+  run_type?: 'scene_analysis' | 'manual_scene_refinement' | 'shot_design' | 'prompt_generation' | 'vfx_import'
   scene_numbers?: number[]
+  scene_ids?: string[]
   conversation_messages?: Array<{ role: 'user' | 'assistant'; content: string; at: string }>
   created_at: string
   finished_at?: string
@@ -168,7 +200,7 @@ export interface AgentRun {
   skill_snapshot?: { skill_id: string; title: string; version: string; digest: string; stages: string[] }
   contract_snapshot?: Record<string, unknown>
   result?: {
-    scenes: Array<{
+    scenes?: Array<{
       source_scene_number: number
       title: string
       resolved_scene_title: string
@@ -182,14 +214,40 @@ export interface AgentRun {
       props: string[]
       special_terms: string[]
     }>
-    knowledge: Array<{ title: string; content: string; kind: string; tags: string[] }>
-    entity_mapping_proposals: Array<{
+    knowledge?: Array<{ title: string; content: string; kind: string; tags: string[] }>
+    entity_mapping_proposals?: Array<{
       entity_type: 'scene' | 'special_term'
       proposed_entity_label: string
       variants: string[]
       confidence: number
       rationale: string
     }>
+    shots?: Array<{
+      source_scene_number: number
+      order: number
+      task: string
+      shot_size: string
+      camera_position: string
+      camera_movement: string
+      duration_seconds: number
+      description: string
+      action_chain: string
+      opening_state: string
+      continuity_carrier: string
+      dialogue_covered: string[]
+      vfx_markers: string[]
+    }>
+    batches?: Array<{ source_scene_number: number; batch_index: number; shot_orders: number[]; estimated_seconds: number }>
+    batch_prompts?: Array<{
+      source_scene_number: number
+      episode: number
+      batch_index: number
+      shot_orders: number[]
+      estimated_seconds: number
+      content: string
+      metadata: { shot_count: number; dialogue_summary: string; characters: string; emotional_direction: string; scene: string }
+    }>
+    entries?: Array<{ file: string; name: string; description: string; fx_family: string; category: string; exclude: string }>
   }
   applied_at?: string
   applied_by?: string
@@ -317,6 +375,60 @@ export async function downloadAssets(projectId: string, assetIds: string[]): Pro
   saveDownload(response.data, 'assets.zip')
 }
 
+// ==================== VFX Reference Library ====================
+
+export interface VfxReference {
+  reference_id: string
+  name: string
+  description: string
+  fx_family: string
+  category: string
+  exclude: string
+  filename: string
+  media_type: string
+  size_bytes: number
+  source: 'manual' | 'import'
+  created_at: string
+}
+
+export function vfxReferenceFileUrl(projectId: string, referenceId: string): string {
+  return `/api/projects/${projectId}/vfx-references/${referenceId}/file`
+}
+
+export async function listVfxReferences(projectId: string): Promise<VfxReference[]> {
+  const response = await api.get(`/api/projects/${projectId}/vfx-references`)
+  return response.data.references
+}
+
+export async function createVfxReference(
+  projectId: string,
+  file: File,
+  name: string,
+  description: string,
+  fxFamily = '',
+  category = 'custom'
+): Promise<VfxReference> {
+  const form = new FormData()
+  form.append('file', file)
+  form.append('name', name)
+  form.append('description', description)
+  form.append('fx_family', fxFamily)
+  form.append('category', category)
+  const response = await api.post(`/api/projects/${projectId}/vfx-references`, form)
+  return response.data.reference
+}
+
+export async function deleteVfxReference(projectId: string, referenceId: string): Promise<void> {
+  await api.delete(`/api/projects/${projectId}/vfx-references/${referenceId}`)
+}
+
+export async function importVfxLibrary(projectId: string, file: File): Promise<AgentRun> {
+  const form = new FormData()
+  form.append('file', file)
+  const response = await api.post(`/api/projects/${projectId}/vfx-references/import`, form)
+  return response.data.run
+}
+
 export async function generatePrompt(projectId: string, sceneId: string, shotId?: string, useAi = true): Promise<void> {
   await api.post(`/api/projects/${projectId}/prompts/generate`, { scene_id: sceneId, shot_id: shotId, use_ai: useAi })
 }
@@ -328,6 +440,16 @@ export async function runScriptAnalysisAgent(projectId: string): Promise<AgentRu
 
 export async function runSceneAnalysisAgent(projectId: string, sceneNumbers: number[] = [], prompt = '', manualConversation = false): Promise<AgentRun> {
   const response = await api.post(`/api/projects/${projectId}/agents/scene-analysis`, { scene_numbers: sceneNumbers, prompt, manual_conversation: manualConversation })
+  return response.data.run
+}
+
+export async function runShotDesignAgent(projectId: string, sceneIds: string[] = []): Promise<AgentRun> {
+  const response = await api.post(`/api/projects/${projectId}/agents/shot-design`, { scene_ids: sceneIds })
+  return response.data.run
+}
+
+export async function runPromptGenerationAgent(projectId: string, sceneIds: string[] = []): Promise<AgentRun> {
+  const response = await api.post(`/api/projects/${projectId}/agents/prompt-generation`, { scene_ids: sceneIds })
   return response.data.run
 }
 

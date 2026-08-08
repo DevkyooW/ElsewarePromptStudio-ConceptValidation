@@ -1,4 +1,4 @@
-"""
+﻿"""
 Elseware Prompt Studio - FastAPI Application Entry Point
 """
 
@@ -65,6 +65,7 @@ from .api.system import router as system_router
 from .api.agent_runs import router as agent_runs_router
 from .api.vfx_library import router as vfx_library_router
 from .api.vfx_drafts import router as vfx_drafts_router
+from .api.imagegen_hub import router as imagegen_hub_router
 
 app.include_router(auth_router)
 app.include_router(config_router)
@@ -75,6 +76,7 @@ app.include_router(system_router)
 app.include_router(agent_runs_router)
 app.include_router(vfx_library_router)
 app.include_router(vfx_drafts_router)
+app.include_router(imagegen_hub_router)
 
 # Annotation module
 from .api.annotations import router as annotations_router
@@ -194,3 +196,4 @@ async def global_exception_handler(request: Request, exc: Exception):
         status_code=500,
         content={"detail": "Internal server error"},
     )
+

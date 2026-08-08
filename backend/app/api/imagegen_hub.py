@@ -1,0 +1,287 @@
+﻿\"\"\"Image Generation Hub API endpoints.
+
+Provides multi-provider image generation with independent configuration.
+Supports OpenAI Chat/Responses, Gemini, and Zizo skill integration.
+\"\"\"
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+from typing import Optional
+
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+
+from ..core.auth import CurrentUser, get_current_user
+from ..services.imagegen_hub_service import (
+    ImageGenHubError,
+    MAX_REFERENCES,
+    imagegen_hub_service,
+)
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/imagegen-hub", tags=["imagegen-hub"])
+
+
+# ==================== Schemas ====================
+
+
+class ProviderCreateRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=64)
+    protocol: str = Field(default="openai-chat", pattern="^(openai-chat|openai-responses|gemini)$")
+    endpoint: str = Field(..., min_length=1)
+    api_key: str = ""
+    extra_headers: dict[str, str] = Field(default_factory=dict)
+    extra_params: dict = Field(default_factory=dict)
+
+
+class ProviderUpdateRequest(BaseModel):
+    name: Optional[str] = None
+    protocol: Optional[str] = None
+    endpoint: Optional[str] = None
+    api_key: Optional[str] = None
+    extra_headers: Optional[dict[str, str]] = None
+    extra_params: Optional[dict] = None
+
+
+class AddModelRequest(BaseModel):
+    model_id: str = Field(..., min_length=1, max_length=256)
+
+
+class GenerateRequest(BaseModel):
+    provider_id: str
+    model_id: str
+    prompt: str = Field(..., min_length=1, max_length=16000)
+    negative_prompt: str = ""
+    size: str = "1024x1024"
+    n: int = Field(default=1, ge=1, le=4)
+
+
+# ==================== Provider CRUD ====================
+
+
+@router.get("/providers")
+async def list_providers(current_user: CurrentUser = Depends(get_current_user)):
+    return {"providers": imagegen_hub_service.list_providers()}
+
+
+@router.post("/providers")
+async def create_provider(
+    request: ProviderCreateRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    try:
+        result = imagegen_hub_service.add_provider(request.model_dump())
+        return result
+    except ImageGenHubError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/providers/{provider_id}")
+async def get_provider(
+    provider_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    provider = imagegen_hub_service.get_provider(provider_id)
+    if not provider:
+        raise HTTPException(status_code=404, detail="Provider not found")
+    return provider
+
+
+@router.put("/providers/{provider_id}")
+async def update_provider(
+    provider_id: str,
+    request: ProviderUpdateRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    try:
+        data = {k: v for k, v in request.model_dump().items() if v is not None}
+        return imagegen_hub_service.update_provider(provider_id, data)
+    except ImageGenHubError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.delete("/providers/{provider_id}")
+async def delete_provider(
+    provider_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    if not imagegen_hub_service.delete_provider(provider_id):
+        raise HTTPException(status_code=404, detail="Provider not found")
+    return {"status": "deleted"}
+
+
+# ==================== Model Management ====================
+
+
+@router.get("/providers/{provider_id}/models")
+async def list_models(
+    provider_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    provider = imagegen_hub_service.get_provider(provider_id)
+    if not provider:
+        raise HTTPException(status_code=404, detail="Provider not found")
+    return {"models": provider.get("models", [])}
+
+
+@router.post("/providers/{provider_id}/models")
+async def add_model(
+    provider_id: str,
+    request: AddModelRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    try:
+        return imagegen_hub_service.add_model(provider_id, request.model_id)
+    except ImageGenHubError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.delete("/providers/{provider_id}/models/{model_id}")
+async def remove_model(
+    provider_id: str,
+    model_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    if not imagegen_hub_service.remove_model(provider_id, model_id):
+        raise HTTPException(status_code=404, detail="Model not found")
+    return {"status": "removed"}
+
+
+@router.post("/providers/{provider_id}/fetch-models")
+async def fetch_available_models(
+    provider_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    try:
+        models = await imagegen_hub_service.fetch_available_models(provider_id)
+        return {"models": models, "count": len(models)}
+    except ImageGenHubError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+# ==================== Image Generation ====================
+
+
+@router.post("/generate")
+async def generate_images(
+    request: GenerateRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    try:
+        results = await imagegen_hub_service.generate(
+            provider_id=request.provider_id,
+            model_id=request.model_id,
+            prompt=request.prompt,
+            negative_prompt=request.negative_prompt,
+            size=request.size,
+            n=request.n,
+        )
+        # Save results and return paths
+        saved = []
+        for r in results:
+            path = imagegen_hub_service.save_result(r)
+            saved.append({
+                "path": str(path),
+                "filename": path.name,
+                "media_type": r.media_type,
+                "size_bytes": len(r.data),
+                "revised_prompt": r.revised_prompt,
+            })
+        return {"images": saved, "count": len(saved)}
+    except ImageGenHubError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/generate-with-references")
+async def generate_with_references(
+    provider_id: str,
+    model_id: str,
+    prompt: str,
+    negative_prompt: str = "",
+    size: str = "1024x1024",
+    n: int = 1,
+    files: list[UploadFile] = File(...),
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    if len(files) > MAX_REFERENCES:
+        raise HTTPException(status_code=400, detail=f"Maximum {MAX_REFERENCES} reference images")
+
+    # Save uploaded files
+    ref_paths: list[Path] = []
+    for f in files:
+        data = await f.read()
+        path = imagegen_hub_service.save_upload(data, f.filename or "ref.png")
+        ref_paths.append(path)
+
+    try:
+        results = await imagegen_hub_service.generate(
+            provider_id=provider_id,
+            model_id=model_id,
+            prompt=prompt,
+            negative_prompt=negative_prompt,
+            reference_images=ref_paths,
+            size=size,
+            n=n,
+        )
+        saved = []
+        for r in results:
+            path = imagegen_hub_service.save_result(r)
+            saved.append({
+                "path": str(path),
+                "filename": path.name,
+                "media_type": r.media_type,
+                "size_bytes": len(r.data),
+                "revised_prompt": r.revised_prompt,
+            })
+        return {"images": saved, "count": len(saved)}
+    except ImageGenHubError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    finally:
+        # Clean up uploaded refs
+        for p in ref_paths:
+            try:
+                p.unlink(missing_ok=True)
+            except Exception:
+                pass
+
+
+@router.get("/images/{filename}")
+async def get_generated_image(
+    filename: str,
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    # Search in generated and uploads
+    for subdir in ["generated", "uploads"]:
+        path = imagegen_hub_service.save_result.__func__.__annotations__  # noqa: just for type
+    from pathlib import Path as P
+    data_dir = P("data/imagegen-hub")
+    for subdir in ["generated", "uploads"]:
+        path = data_dir / subdir / filename
+        if path.exists():
+            media_types = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
+            return FileResponse(path, media_type=media_types.get(path.suffix.lower(), "image/png"))
+    raise HTTPException(status_code=404, detail="Image not found")
+
+
+# ==================== All Models Summary ====================
+
+
+@router.get("/all-models")
+async def list_all_configured_models(current_user: CurrentUser = Depends(get_current_user)):
+    \"\"\"Return all configured models across providers as 'provider_name/model_id' list.\"\"\"
+    providers = imagegen_hub_service.list_providers()
+    models = []
+    for p in providers:
+        name = p.get("name", p.get("provider_id", ""))
+        for m in p.get("models", []):
+            models.append({
+                "display": f"{name}/{m}",
+                "provider_id": p["provider_id"],
+                "model_id": m,
+                "protocol": p.get("protocol", ""),
+            })
+    return {"models": models}

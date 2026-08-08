@@ -1,4 +1,4 @@
-import { Link, useLocation } from 'react-router-dom'
+﻿import { Link, useLocation } from 'react-router-dom'
 import { cn } from '@/lib/utils'
 import {
   LayoutDashboard,
@@ -10,6 +10,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Sparkles,
+  Image as ImageIcon,
 } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { useAppStore } from '@/stores/appStore'
@@ -19,6 +20,7 @@ const navItems = [
   { to: '/', icon: LayoutDashboard, label: 'Dashboard', description: 'Overview' },
   { to: '/projects', icon: FolderKanban, label: 'Projects', description: 'Workspaces' },
   { to: '/tasks', icon: ListTodo, label: 'Task center', description: 'Agent tasks and plans' },
+  { to: '/imagegen', icon: ImageIcon, label: 'Image Generation', description: 'AI image creation' },
   { to: '/config', icon: Settings, label: 'Configuration', description: 'System settings' },
   { to: '/annotations', icon: FileText, label: 'Annotations', description: 'Quality tracking' },
   { to: '/team', icon: Users, label: 'Team', description: 'Accounts' },
@@ -125,3 +127,5 @@ export function Sidebar() {
     </aside>
   )
 }
+
+

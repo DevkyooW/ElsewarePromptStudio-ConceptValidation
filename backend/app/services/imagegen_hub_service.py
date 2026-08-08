@@ -1,0 +1,565 @@
+﻿\"\"\"Image Generation Hub — multi-provider image generation service.
+
+Supports OpenAI Chat Completions, OpenAI Responses API, Gemini native,
+and Zizo skill for reference image search. Providers are configured
+independently from the main agent model connection.
+\"\"\"
+
+from __future__ import annotations
+
+import base64
+import logging
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Optional
+
+import httpx
+
+from ..core.config_manager import config_manager
+
+logger = logging.getLogger(__name__)
+
+MAX_IMAGE_BYTES = 30 * 1024 * 1024
+MAX_REFERENCES = 10
+MAX_MODELS_PER_PROVIDER = 10
+HUB_CONFIG_SECTION = "imagegen-hub"
+DATA_DIR = Path("data/imagegen-hub")
+
+
+def _ensure_data_dir() -> Path:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    return DATA_DIR
+
+
+def media_type_from_bytes(data: bytes) -> str:
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8"):
+        return "image/jpeg"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return "image/png"
+
+
+class ImageGenHubError(Exception):
+    \"\"\"Raised when the image generation hub request fails.\"\"\"
+
+
+@dataclass
+class ImageGenResult:
+    data: bytes
+    media_type: str = "image/png"
+    revised_prompt: str = ""
+
+
+@dataclass
+class ProviderConfig:
+    provider_id: str = ""
+    name: str = ""
+    protocol: str = "openai-chat"  # openai-chat, openai-responses, gemini
+    endpoint: str = ""
+    api_key: str = ""
+    models: list[str] = field(default_factory=list)
+    extra_headers: dict[str, str] = field(default_factory=dict)
+    extra_params: dict[str, Any] = field(default_factory=dict)
+
+
+class ImageGenHubService:
+    \"\"\"Multi-provider image generation service.\"\"\"
+
+    # ==================== Config ====================
+
+    def _load_config(self) -> dict[str, Any]:
+        return config_manager.load_section(HUB_CONFIG_SECTION) or {}
+
+    def _save_config(self, data: dict[str, Any]) -> list[str]:
+        return config_manager.save(HUB_CONFIG_SECTION, data, validate=False)
+
+    def list_providers(self) -> list[dict[str, Any]]:
+        config = self._load_config()
+        providers = config.get("providers", [])
+        result = []
+        for p in providers:
+            result.append({
+                "provider_id": p.get("provider_id", ""),
+                "name": p.get("name", ""),
+                "protocol": p.get("protocol", "openai-chat"),
+                "endpoint": p.get("endpoint", ""),
+                "has_api_key": bool(p.get("api_key")),
+                "models": p.get("models", []),
+            })
+        return result
+
+    def get_provider(self, provider_id: str) -> Optional[dict[str, Any]]:
+        config = self._load_config()
+        for p in config.get("providers", []):
+            if p.get("provider_id") == provider_id:
+                return {
+                    "provider_id": p["provider_id"],
+                    "name": p.get("name", ""),
+                    "protocol": p.get("protocol", "openai-chat"),
+                    "endpoint": p.get("endpoint", ""),
+                    "has_api_key": bool(p.get("api_key")),
+                    "models": p.get("models", []),
+                }
+        return None
+
+    def _resolve_provider(self, provider_id: str) -> ProviderConfig:
+        config = self._load_config()
+        for p in config.get("providers", []):
+            if p.get("provider_id") == provider_id:
+                return ProviderConfig(
+                    provider_id=p["provider_id"],
+                    name=p.get("name", ""),
+                    protocol=p.get("protocol", "openai-chat"),
+                    endpoint=p.get("endpoint", "").rstrip("/"),
+                    api_key=p.get("api_key", ""),
+                    models=p.get("models", []),
+                    extra_headers=p.get("extra_headers", {}),
+                    extra_params=p.get("extra_params", {}),
+                )
+        raise ImageGenHubError(f"Provider not found: {provider_id}")
+
+    def add_provider(self, data: dict[str, Any]) -> dict[str, Any]:
+        config = self._load_config()
+        providers = config.get("providers", [])
+        provider_id = data.get("provider_id") or str(uuid.uuid4())[:8]
+        # Check duplicate
+        for p in providers:
+            if p.get("provider_id") == provider_id:
+                raise ImageGenHubError(f"Provider already exists: {provider_id}")
+        entry = {
+            "provider_id": provider_id,
+            "name": data.get("name", ""),
+            "protocol": data.get("protocol", "openai-chat"),
+            "endpoint": data.get("endpoint", "").rstrip("/"),
+            "api_key": data.get("api_key", ""),
+            "models": [],
+            "extra_headers": data.get("extra_headers", {}),
+            "extra_params": data.get("extra_params", {}),
+        }
+        providers.append(entry)
+        config["providers"] = providers
+        self._save_config(config)
+        return {"provider_id": provider_id, "name": entry["name"]}
+
+    def update_provider(self, provider_id: str, data: dict[str, Any]) -> dict[str, Any]:
+        config = self._load_config()
+        providers = config.get("providers", [])
+        for i, p in enumerate(providers):
+            if p.get("provider_id") == provider_id:
+                for key in ["name", "protocol", "endpoint", "api_key", "extra_headers", "extra_params"]:
+                    if key in data:
+                        providers[i][key] = data[key]
+                if "endpoint" in providers[i]:
+                    providers[i]["endpoint"] = providers[i]["endpoint"].rstrip("/")
+                config["providers"] = providers
+                self._save_config(config)
+                return {"provider_id": provider_id, "name": providers[i].get("name", "")}
+        raise ImageGenHubError(f"Provider not found: {provider_id}")
+
+    def delete_provider(self, provider_id: str) -> bool:
+        config = self._load_config()
+        providers = config.get("providers", [])
+        new_providers = [p for p in providers if p.get("provider_id") != provider_id]
+        if len(new_providers) == len(providers):
+            return False
+        config["providers"] = new_providers
+        self._save_config(config)
+        return True
+
+    def add_model(self, provider_id: str, model_id: str) -> dict[str, Any]:
+        config = self._load_config()
+        providers = config.get("providers", [])
+        for p in providers:
+            if p.get("provider_id") == provider_id:
+                models = p.get("models", [])
+                if model_id in models:
+                    raise ImageGenHubError(f"Model already added: {model_id}")
+                if len(models) >= MAX_MODELS_PER_PROVIDER:
+                    raise ImageGenHubError(f"Maximum {MAX_MODELS_PER_PROVIDER} models per provider")
+                models.append(model_id)
+                p["models"] = models
+                config["providers"] = providers
+                self._save_config(config)
+                return {"provider_id": provider_id, "model_id": model_id, "models": models}
+        raise ImageGenHubError(f"Provider not found: {provider_id}")
+
+    def remove_model(self, provider_id: str, model_id: str) -> bool:
+        config = self._load_config()
+        providers = config.get("providers", [])
+        for p in providers:
+            if p.get("provider_id") == provider_id:
+                models = p.get("models", [])
+                if model_id not in models:
+                    return False
+                models.remove(model_id)
+                p["models"] = models
+                config["providers"] = providers
+                self._save_config(config)
+                return True
+        return False
+
+    # ==================== Model Discovery ====================
+
+    async def fetch_available_models(self, provider_id: str) -> list[str]:
+        \"\"\"Fetch available models from a provider's endpoint.\"\"\"
+        prov = self._resolve_provider(provider_id)
+        protocol = prov.protocol
+
+        if protocol in ("openai-chat", "openai-responses"):
+            return await self._fetch_openai_models(prov)
+        elif protocol == "gemini":
+            return await self._fetch_gemini_models(prov)
+        else:
+            raise ImageGenHubError(f"Unsupported protocol for model discovery: {protocol}")
+
+    async def _fetch_openai_models(self, prov: ProviderConfig) -> list[str]:
+        headers = {"Authorization": f"Bearer {prov.api_key}"}
+        headers.update(prov.extra_headers)
+        # Try /models endpoint
+        base = prov.endpoint.rstrip("/")
+        url = f"{base}/models" if not base.endswith("/models") else base
+        # Remove image generation path if present
+        for suffix in ["/images/generations", "/images/edits", "/chat/completions", "/responses"]:
+            if url.endswith(suffix):
+                url = url[: -len(suffix)]
+        if not url.endswith("/models"):
+            url = f"{url}/models"
+
+        timeout = httpx.Timeout(30)
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
+            try:
+                resp = await client.get(url, headers=headers)
+                if resp.status_code >= 400:
+                    logger.warning(f"Model list returned HTTP {resp.status_code}: {resp.text[:200]}")
+                    return []
+                body = resp.json()
+                models = body.get("data", [])
+                if isinstance(models, list):
+                    return [m.get("id", "") for m in models if isinstance(m, dict) and m.get("id")]
+                return []
+            except Exception as e:
+                logger.warning(f"Failed to fetch models from {url}: {e}")
+                return []
+
+    async def _fetch_gemini_models(self, prov: ProviderConfig) -> list[str]:
+        headers = {"x-goog-api-key": prov.api_key}
+        headers.update(prov.extra_headers)
+        base = prov.endpoint.rstrip("/")
+        url = f"{base}/models" if not base.endswith("/models") else base
+
+        timeout = httpx.Timeout(30)
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
+            try:
+                resp = await client.get(url, headers=headers)
+                if resp.status_code >= 400:
+                    return []
+                body = resp.json()
+                models = body.get("models", [])
+                return [m.get("name", "").split("/")[-1] for m in models if isinstance(m, dict)]
+            except Exception as e:
+                logger.warning(f"Failed to fetch Gemini models: {e}")
+                return []
+
+    # ==================== Image Generation ====================
+
+    async def generate(
+        self,
+        provider_id: str,
+        model_id: str,
+        prompt: str,
+        *,
+        negative_prompt: str = "",
+        reference_images: list[Path] | None = None,
+        size: str = "1024x1024",
+        n: int = 1,
+    ) -> list[ImageGenResult]:
+        prov = self._resolve_provider(provider_id)
+        if model_id not in prov.models:
+            raise ImageGenHubError(f"Model not configured for this provider: {model_id}")
+
+        protocol = prov.protocol
+        refs = reference_images[:MAX_REFERENCES] if reference_images else []
+
+        if protocol == "openai-chat":
+            return await self._gen_openai_chat(prov, model_id, prompt, negative_prompt, refs, size, n)
+        elif protocol == "openai-responses":
+            return await self._gen_openai_responses(prov, model_id, prompt, negative_prompt, refs, size, n)
+        elif protocol == "gemini":
+            return await self._gen_gemini(prov, model_id, prompt, negative_prompt, refs, size, n)
+        else:
+            raise ImageGenHubError(f"Unsupported protocol: {protocol}")
+
+    def _build_headers(self, prov: ProviderConfig) -> dict[str, str]:
+        headers: dict[str, str] = {}
+        if prov.api_key:
+            if prov.protocol == "gemini":
+                headers["x-goog-api-key"] = prov.api_key
+            else:
+                headers["Authorization"] = f"Bearer {prov.api_key}"
+        headers.update(prov.extra_headers)
+        return headers
+
+    def _resolve_endpoint(self, prov: ProviderConfig, path_suffix: str) -> str:
+        base = prov.endpoint.rstrip("/")
+        # If endpoint already ends with a specific path, replace it
+        for suffix in ["/images/generations", "/images/edits", "/chat/completions", "/responses", "/models"]:
+            if base.endswith(suffix):
+                base = base[: -len(suffix)]
+                break
+        return f"{base}{path_suffix}"
+
+    async def _encode_references(self, references: list[Path]) -> list[str]:
+        \"\"\"Encode reference images as base64 data URIs.\"\"\"
+        encoded = []
+        for ref in references:
+            if not ref.exists():
+                continue
+            data = ref.read_bytes()
+            if len(data) > MAX_IMAGE_BYTES:
+                continue
+            mt = media_type_from_bytes(data)
+            b64 = base64.b64encode(data).decode()
+            encoded.append(f"data:{mt};base64,{b64}")
+        return encoded
+
+    # ---- OpenAI Chat Completions ----
+
+    async def _gen_openai_chat(
+        self, prov: ProviderConfig, model: str, prompt: str,
+        neg: str, refs: list[Path], size: str, n: int,
+    ) -> list[ImageGenResult]:
+        url = self._resolve_endpoint(prov, "/chat/completions")
+        headers = self._build_headers(prov)
+        headers["Content-Type"] = "application/json"
+
+        # Build messages
+        messages: list[dict] = []
+        user_content: list[dict] = []
+
+        # Reference images
+        encoded_refs = await self._encode_references(refs)
+        for uri in encoded_refs:
+            user_content.append({
+                "type": "image_url",
+                "image_url": {"url": uri},
+            })
+
+        # Text prompt
+        full_prompt = prompt
+        if neg:
+            full_prompt += f"\n\nNegative prompt: {neg}"
+        user_content.append({"type": "text", "text": full_prompt})
+
+        messages.append({"role": "user", "content": user_content})
+
+        payload: dict[str, Any] = {
+            "model": model,
+            "messages": messages,
+            "n": n,
+        }
+        payload.update(prov.extra_params)
+
+        timeout = httpx.Timeout(float(prov.extra_params.get("timeout", 120)))
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
+            resp = await client.post(url, json=payload, headers=headers)
+
+        if resp.status_code >= 400:
+            raise ImageGenHubError(f"Provider returned HTTP {resp.status_code}: {resp.text[:800]}")
+
+        body = resp.json()
+        return self._parse_openai_response(body)
+
+    # ---- OpenAI Responses API ----
+
+    async def _gen_openai_responses(
+        self, prov: ProviderConfig, model: str, prompt: str,
+        neg: str, refs: list[Path], size: str, n: int,
+    ) -> list[ImageGenResult]:
+        url = self._resolve_endpoint(prov, "/responses")
+        headers = self._build_headers(prov)
+        headers["Content-Type"] = "application/json"
+
+        # Build input
+        input_items: list[dict] = []
+        encoded_refs = await self._encode_references(refs)
+        for uri in encoded_refs:
+            input_items.append({
+                "role": "user",
+                "content": [{"type": "input_image", "image_url": uri}],
+            })
+
+        full_prompt = prompt
+        if neg:
+            full_prompt += f"\n\nNegative prompt: {neg}"
+        input_items.append({
+            "role": "user",
+            "content": [{"type": "input_text", "text": full_prompt}],
+        })
+
+        payload: dict[str, Any] = {
+            "model": model,
+            "input": input_items,
+        }
+        payload.update(prov.extra_params)
+
+        timeout = httpx.Timeout(float(prov.extra_params.get("timeout", 120)))
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
+            resp = await client.post(url, json=payload, headers=headers)
+
+        if resp.status_code >= 400:
+            raise ImageGenHubError(f"Provider returned HTTP {resp.status_code}: {resp.text[:800]}")
+
+        body = resp.json()
+        return self._parse_responses_api(body)
+
+    # ---- Gemini ----
+
+    async def _gen_gemini(
+        self, prov: ProviderConfig, model: str, prompt: str,
+        neg: str, refs: list[Path], size: str, n: int,
+    ) -> list[ImageGenResult]:
+        base = prov.endpoint.rstrip("/")
+        url = f"{base}/models/{model}:generateContent"
+        headers = self._build_headers(prov)
+        headers["Content-Type"] = "application/json"
+
+        parts: list[dict] = []
+        encoded_refs = await self._encode_references(refs)
+        for uri in encoded_refs:
+            # Extract mime and base64
+            if uri.startswith("data:"):
+                mt_part, b64_part = uri.split(",", 1)
+                mime = mt_part.split(":")[1].split(";")[0]
+                parts.append({
+                    "inline_data": {"mime_type": mime, "data": b64_part},
+                })
+
+        full_prompt = prompt
+        if neg:
+            full_prompt += f"\n\nNegative prompt: {neg}"
+        parts.append({"text": full_prompt})
+
+        payload: dict[str, Any] = {
+            "contents": [{"role": "user", "parts": parts}],
+            "generationConfig": {},
+        }
+        # Add response modalities for image generation
+        payload["generationConfig"]["responseModalities"] = ["TEXT", "IMAGE"]
+        if n > 1:
+            payload["generationConfig"]["candidateCount"] = min(n, 4)
+
+        timeout = httpx.Timeout(float(prov.extra_params.get("timeout", 120)))
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
+            resp = await client.post(url, json=payload, headers=headers)
+
+        if resp.status_code >= 400:
+            raise ImageGenHubError(f"Gemini returned HTTP {resp.status_code}: {resp.text[:800]}")
+
+        body = resp.json()
+        return self._parse_gemini_response(body)
+
+    # ==================== Response Parsing ====================
+
+    def _parse_openai_response(self, body: dict) -> list[ImageGenResult]:
+        results: list[ImageGenResult] = []
+        # Standard OpenAI images response
+        data_entries = body.get("data", [])
+        if data_entries:
+            for entry in data_entries:
+                if not isinstance(entry, dict):
+                    continue
+                b64 = entry.get("b64_json") or entry.get("b64")
+                url = entry.get("url")
+                revised = entry.get("revised_prompt", "")
+                if b64:
+                    raw = base64.b64decode(b64)
+                    results.append(ImageGenResult(data=raw, media_type=media_type_from_bytes(raw), revised_prompt=revised))
+                elif url:
+                    results.append(ImageGenResult(data=b"", media_type="image/url", revised_prompt=revised))
+            return results
+
+        # Chat completions with image output (e.g. gpt-image-1 style)
+        choices = body.get("choices", [])
+        for choice in choices:
+            message = choice.get("message", {})
+            content = message.get("content")
+            if isinstance(content, list):
+                for part in content:
+                    if isinstance(part, dict) and part.get("type") == "image_url":
+                        img_url = part.get("image_url", {}).get("url", "")
+                        if img_url.startswith("data:"):
+                            _, b64 = img_url.split(",", 1)
+                            raw = base64.b64decode(b64)
+                            results.append(ImageGenResult(data=raw, media_type=media_type_from_bytes(raw)))
+            elif isinstance(content, str) and content.startswith("data:image"):
+                _, b64 = content.split(",", 1)
+                raw = base64.b64decode(b64)
+                results.append(ImageGenResult(data=raw, media_type=media_type_from_bytes(raw)))
+
+        return results
+
+    def _parse_responses_api(self, body: dict) -> list[ImageGenResult]:
+        results: list[ImageGenResult] = []
+        output = body.get("output", [])
+        for item in output:
+            if not isinstance(item, dict):
+                continue
+            content = item.get("content", [])
+            if not isinstance(content, list):
+                continue
+            for part in content:
+                if not isinstance(part, dict):
+                    continue
+                ptype = part.get("type", "")
+                if ptype == "image":
+                    b64 = part.get("data") or part.get("image") or ""
+                    if b64:
+                        raw = base64.b64decode(b64)
+                        results.append(ImageGenResult(data=raw, media_type=media_type_from_bytes(raw)))
+                elif ptype == "output_image":
+                    b64 = part.get("data") or part.get("b64_json") or ""
+                    if b64:
+                        raw = base64.b64decode(b64)
+                        results.append(ImageGenResult(data=raw, media_type=media_type_from_bytes(raw)))
+        return results
+
+    def _parse_gemini_response(self, body: dict) -> list[ImageGenResult]:
+        results: list[ImageGenResult] = []
+        candidates = body.get("candidates", [])
+        for candidate in candidates:
+            content = candidate.get("content", {})
+            parts = content.get("parts", [])
+            for part in parts:
+                inline = part.get("inlineData") or part.get("inline_data")
+                if inline:
+                    b64 = inline.get("data", "")
+                    mime = inline.get("mimeType", "image/png")
+                    if b64:
+                        raw = base64.b64decode(b64)
+                        results.append(ImageGenResult(data=raw, media_type=mime))
+        return results
+
+    # ==================== Save Results ====================
+
+    def save_result(self, result: ImageGenResult, subdir: str = "generated") -> Path:
+        data_dir = _ensure_data_dir() / subdir
+        data_dir.mkdir(parents=True, exist_ok=True)
+        ext = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}.get(result.media_type, ".png")
+        filename = f"{uuid.uuid4().hex}{ext}"
+        path = data_dir / filename
+        path.write_bytes(result.data)
+        return path
+
+    def save_upload(self, data: bytes, filename: str) -> Path:
+        data_dir = _ensure_data_dir() / "uploads"
+        data_dir.mkdir(parents=True, exist_ok=True)
+        safe_name = f"{uuid.uuid4().hex}_{filename}"
+        path = data_dir / safe_name
+        path.write_bytes(data)
+        return path
+
+
+imagegen_hub_service = ImageGenHubService()

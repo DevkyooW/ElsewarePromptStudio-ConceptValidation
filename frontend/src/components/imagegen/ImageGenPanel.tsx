@@ -1,0 +1,451 @@
+﻿import { FormEvent, useCallback, useEffect, useRef, useState } from 'react'
+import {
+  Download,
+  Eraser,
+  ImagePlus,
+  Loader2,
+  Sparkles,
+  Trash2,
+  Upload,
+  X,
+  ZoomIn,
+} from 'lucide-react'
+import { Button } from '@/components/ui/Button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
+import { Input } from '@/components/ui/Input'
+import { Textarea } from '@/components/ui/Textarea'
+import { Badge } from '@/components/ui/Badge'
+import { useLanguage } from '@/i18n/LanguageProvider'
+import { useImageGenStore, type GenMode } from '@/stores/imagegenStore'
+import {
+  fetchGeneratedImageBlob,
+  generateImages,
+  generateWithReferences,
+  getAllConfiguredModels,
+} from '@/api/imagegenHub'
+import { cn } from '@/lib/utils'
+
+const IMAGE_SIZES = ['512x512', '768x768', '1024x1024', '1024x1792', '1792x1024', '1536x1536', '2048x2048']
+
+interface Props {
+  onRefresh: () => void
+}
+
+export function ImageGenPanel({ onRefresh }: Props) {
+  const { t } = useLanguage()
+  const {
+    mode, setMode,
+    selectedModel, setSelectedModel,
+    prompt, setPrompt,
+    negativePrompt, setNegativePrompt,
+    referenceFiles, addReferenceFile, removeReferenceFile, setReferenceFiles,
+    imageSize, setImageSize,
+    imageCount, setImageCount,
+    isGenerating, setIsGenerating,
+    generatedImages, appendGeneratedImages, setGeneratedImages,
+    error, setError,
+    allModels, setAllModels,
+  } = useImageGenStore()
+
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const [previewUrls, setPreviewUrls] = useState<string[]>([])
+  const [zoomImage, setZoomImage] = useState<string | null>(null)
+
+  useEffect(() => {
+    getAllConfiguredModels().then(setAllModels).catch(() => {})
+  }, [])
+
+  useEffect(() => {
+    const urls = referenceFiles.map((f) => URL.createObjectURL(f))
+    setPreviewUrls(urls)
+    return () => { urls.forEach((u) => URL.revokeObjectURL(u)) }
+  }, [referenceFiles])
+
+  const handleFileSelect = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || [])
+    const remaining = 10 - referenceFiles.length
+    const toAdd = files.slice(0, remaining)
+    toAdd.forEach((f) => addReferenceFile(f))
+    if (fileInputRef.current) fileInputRef.current.value = ''
+  }, [referenceFiles.length, addReferenceFile])
+
+  const handleGenerate = useCallback(async (e: FormEvent) => {
+    e.preventDefault()
+    if (!selectedModel || !prompt.trim()) return
+
+    setError(null)
+    setIsGenerating(true)
+
+    try {
+      let images
+      if (mode === 'img2img' && referenceFiles.length > 0) {
+        images = await generateWithReferences(
+          selectedModel.provider_id,
+          selectedModel.model_id,
+          prompt,
+          negativePrompt,
+          imageSize,
+          imageCount,
+          referenceFiles
+        )
+      } else {
+        images = await generateImages({
+          provider_id: selectedModel.provider_id,
+          model_id: selectedModel.model_id,
+          prompt,
+          negative_prompt: negativePrompt,
+          size: imageSize,
+          n: imageCount,
+        })
+      }
+      appendGeneratedImages(images)
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err)
+      setError(msg)
+    } finally {
+      setIsGenerating(false)
+    }
+  }, [selectedModel, prompt, negativePrompt, mode, referenceFiles, imageSize, imageCount])
+
+  const handleDownload = useCallback(async (filename: string) => {
+    try {
+      const blob = await fetchGeneratedImageBlob(filename)
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = filename
+      a.click()
+      URL.revokeObjectURL(url)
+    } catch { /* ignore */ }
+  }, [])
+
+  const configured = allModels.length > 0
+  const modelKey = (m: { provider_id: string; model_id: string }) => m.provider_id + '/' + m.model_id
+
+  return (
+    <>
+      <div className="grid gap-6 xl:grid-cols-[1fr_380px]">
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Sparkles className="h-5 w-5 text-primary" />
+              {t('Create Image')}
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <form onSubmit={handleGenerate} className="space-y-5">
+              <div className="flex gap-1 rounded-xl border bg-muted/30 p-1">
+                <button
+                  type="button"
+                  onClick={() => setMode('text2img')}
+                  className={cn(
+                    'flex-1 rounded-lg px-3 py-2 text-sm font-medium transition-all',
+                    mode === 'text2img' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+                  )}
+                >
+                  {t('Text to Image')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMode('img2img')}
+                  className={cn(
+                    'flex-1 rounded-lg px-3 py-2 text-sm font-medium transition-all',
+                    mode === 'img2img' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+                  )}
+                >
+                  {t('Image to Image')}
+                </button>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium">{t('Model')}</label>
+                {configured ? (
+                  <select
+                    className="h-10 w-full rounded-xl border bg-background px-3 text-sm"
+                    value={selectedModel ? modelKey(selectedModel) : ''}
+                    onChange={(e) => {
+                      const m = allModels.find((x) => modelKey(x) === e.target.value)
+                      setSelectedModel(m || null)
+                    }}
+                  >
+                    <option value="">{t('Select a model')}</option>
+                    {allModels.map((m) => (
+                      <option key={modelKey(m)} value={modelKey(m)}>
+                        {m.display}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <p className="rounded-xl border border-dashed p-3 text-xs text-muted-foreground">
+                    {t('No models configured. Go to Provider Settings to add providers and models.')}
+                  </p>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium">{t('Prompt')}</label>
+                <Textarea
+                  value={prompt}
+                  onChange={(e) => setPrompt(e.target.value)}
+                  placeholder={t('Describe the image you want to generate...')}
+                  rows={4}
+                  required
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium">{t('Negative Prompt (optional)')}</label>
+                <Input
+                  value={negativePrompt}
+                  onChange={(e) => setNegativePrompt(e.target.value)}
+                  placeholder={t('What to avoid in the image...')}
+                />
+              </div>
+
+              {mode === 'img2img' && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-sm font-medium">
+                      {t('Reference Images')} ({referenceFiles.length}/10)
+                    </label>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => fileInputRef.current && fileInputRef.current.click()}
+                      disabled={referenceFiles.length >= 10}
+                    >
+                      <ImagePlus className="h-3.5 w-3.5" />
+                      {t('Add Images')}
+                    </Button>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      className="hidden"
+                      onChange={handleFileSelect}
+                    />
+                  </div>
+                  {referenceFiles.length > 0 ? (
+                    <div className="grid grid-cols-5 gap-2">
+                      {referenceFiles.map((file, i) => (
+                        <div key={i} className="group relative">
+                          <img
+                            src={previewUrls[i]}
+                            alt={file.name}
+                            className="h-20 w-full rounded-lg object-cover"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => removeReferenceFile(i)}
+                            className="absolute -right-1 -top-1 hidden h-5 w-5 place-items-center rounded-full bg-destructive text-destructive-foreground group-hover:grid"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div
+                      className="flex cursor-pointer flex-col items-center gap-2 rounded-xl border-2 border-dashed p-6 transition-colors hover:border-primary/50"
+                      onClick={() => fileInputRef.current && fileInputRef.current.click()}
+                    >
+                      <Upload className="h-8 w-8 text-muted-foreground" />
+                      <p className="text-xs text-muted-foreground">
+                        {t('Drop images here or click to upload (max 10)')}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="text-sm font-medium">{t('Size')}</label>
+                  <select
+                    className="h-10 w-full rounded-xl border bg-background px-3 text-sm"
+                    value={imageSize}
+                    onChange={(e) => setImageSize(e.target.value)}
+                  >
+                    {IMAGE_SIZES.map((s) => (
+                      <option key={s} value={s}>{s}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-sm font-medium">{t('Count')}</label>
+                  <select
+                    className="h-10 w-full rounded-xl border bg-background px-3 text-sm"
+                    value={imageCount}
+                    onChange={(e) => setImageCount(Number(e.target.value))}
+                  >
+                    {[1, 2, 3, 4].map((n) => (
+                      <option key={n} value={n}>{n}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {error && (
+                <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive">
+                  {error}
+                </div>
+              )}
+
+              <Button
+                type="submit"
+                className="w-full"
+                disabled={isGenerating || !selectedModel || !prompt.trim()}
+              >
+                {isGenerating ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    {t('Generating...')}
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="h-4 w-4" />
+                    {t('Generate')}
+                  </>
+                )}
+              </Button>
+            </form>
+          </CardContent>
+        </Card>
+
+        <Card className="h-fit">
+          <CardHeader>
+            <CardTitle className="text-base">{t('Current Settings')}</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3 text-sm">
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">{t('Mode')}</span>
+              <Badge variant="secondary">{mode === 'text2img' ? t('Text to Image') : t('Image to Image')}</Badge>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">{t('Model')}</span>
+              <span className="truncate text-right font-mono text-xs">
+                {selectedModel ? selectedModel.display : '--'}
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">{t('Size')}</span>
+              <span>{imageSize}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">{t('Count')}</span>
+              <span>{imageCount}</span>
+            </div>
+            {mode === 'img2img' && (
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">{t('References')}</span>
+                <span>{referenceFiles.length}/10</span>
+              </div>
+            )}
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">{t('Available Models')}</span>
+              <span>{allModels.length}</span>
+            </div>
+            {allModels.length === 0 && (
+              <p className="rounded-xl border border-dashed p-3 text-xs text-muted-foreground">
+                {t('Configure providers and models in the Provider Settings tab to start generating.')}
+              </p>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      {generatedImages.length > 0 && (
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between">
+            <CardTitle className="text-base">{t('Generated Images')}</CardTitle>
+            <Button variant="ghost" size="sm" onClick={() => setGeneratedImages([])}>
+              <Eraser className="h-3.5 w-3.5" />
+              {t('Clear')}
+            </Button>
+          </CardHeader>
+          <CardContent>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+              {generatedImages.map((img, i) => (
+                <GeneratedImageCard
+                  key={img.filename + '-' + i}
+                  image={img}
+                  onDownload={() => handleDownload(img.filename)}
+                  onZoom={() => setZoomImage(img.filename)}
+                />
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {zoomImage && (
+        <div
+          className="fixed inset-0 z-50 grid place-items-center bg-black/80 p-8"
+          onClick={() => setZoomImage(null)}
+        >
+          <GeneratedImageDisplay filename={zoomImage} className="max-h-[90vh] max-w-[90vw] rounded-2xl object-contain" />
+        </div>
+      )}
+    </>
+  )
+}
+
+function GeneratedImageCard({
+  image,
+  onDownload,
+  onZoom,
+}: {
+  image: { filename: string; revised_prompt?: string; size_bytes: number }
+  onDownload: () => void
+  onZoom: () => void
+}) {
+  const { t } = useLanguage()
+  return (
+    <div className="group relative overflow-hidden rounded-xl border">
+      <GeneratedImageDisplay filename={image.filename} className="h-48 w-full object-cover" />
+      <div className="absolute inset-0 flex items-center justify-center gap-2 bg-black/40 opacity-0 transition-opacity group-hover:opacity-100">
+        <Button size="sm" variant="secondary" onClick={onZoom}>
+          <ZoomIn className="h-3.5 w-3.5" />
+        </Button>
+        <Button size="sm" variant="secondary" onClick={onDownload}>
+          <Download className="h-3.5 w-3.5" />
+        </Button>
+      </div>
+      <div className="p-2">
+        <p className="truncate text-xs text-muted-foreground">{image.filename}</p>
+        <p className="text-xs text-muted-foreground">{Math.round(image.size_bytes / 1024)} KB</p>
+      </div>
+    </div>
+  )
+}
+
+function GeneratedImageDisplay({ filename, className }: { filename: string; className?: string }) {
+  const [url, setUrl] = useState<string | null>(null)
+  useEffect(() => {
+    let active = true
+    let objectUrl = ''
+    fetchGeneratedImageBlob(filename)
+      .then((blob) => {
+        if (active) {
+          objectUrl = URL.createObjectURL(blob)
+          setUrl(objectUrl)
+        }
+      })
+      .catch(() => undefined)
+    return () => {
+      active = false
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
+  }, [filename])
+
+  if (!url) {
+    return (
+      <div className={cn('grid place-items-center bg-muted', className)}>
+        <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+      </div>
+    )
+  }
+  return <img src={url} alt="" className={className} />
+}

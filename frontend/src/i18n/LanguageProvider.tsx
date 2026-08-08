@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, useState, type ReactNode } from 'react'
+﻿import { createContext, useContext, useMemo, useState, type ReactNode } from 'react'
 
 export type Language = 'en' | 'zh-CN'
 
@@ -657,6 +657,59 @@ const zhCN: Record<string, string> = {
   'Initial setup — let': '初始设置，开始配置',
   'Open annotations': '打开标注',
   You: '你',
+  // Image Generation Hub
+  'Image Generation': '图片生成',
+  'Image Generation Hub': '图片生成中心',
+  'Generate images with multiple AI providers. Supports text-to-image and image-to-image modes.': '使用多个AI提供商生成图片。支持文生图和图生图模式。',
+  'Generate': '生成',
+  'Provider Settings': '提供商设置',
+  'Create Image': '创建图片',
+  'Text to Image': '文生图',
+  'Image to Image': '图生图',
+  'Model': '模型',
+  'Select a model': '选择模型',
+  'No models configured. Go to Provider Settings to add providers and models.': '未配置模型。请前往提供商设置添加提供商和模型。',
+  'Prompt': '提示词',
+  'Describe the image you want to generate...': '描述你想生成的图片...',
+  'Negative Prompt (optional)': '反向提示词（可选）',
+  'What to avoid in the image...': '描述图片中要避免的内容...',
+  'Reference Images': '参考图',
+  'Add Images': '添加图片',
+  'Drop images here or click to upload (max 10)': '拖拽图片到此处或点击上传（最多10张）',
+  'Size': '尺寸',
+  'Count': '数量',
+  'Mode': '模式',
+  'Current Settings': '当前设置',
+  'Available Models': '可用模型',
+  'Configure providers and models in the Provider Settings tab to start generating.': '请在提供商设置标签页中配置提供商和模型以开始生成。',
+  'Generating...': '生成中...',
+  'Generated Images': '已生成图片',
+  'Clear': '清除',
+  'References': '参考图',
+  'Configure image generation providers. Each provider can have up to 10 models.': '配置图片生成提供商。每个提供商最多可添加10个模型。',
+  'Add Provider': '添加提供商',
+  'No providers configured yet.': '尚未配置提供商。',
+  'Add a provider to start generating images.': '添加提供商以开始生成图片。',
+  'models': '个模型',
+  'Manage Models': '管理模型',
+  'Confirm': '确认',
+  'Provider Name': '提供商名称',
+  'e.g. My OpenAI, Gemini Pro, etc.': '例如：我的OpenAI、Gemini Pro等',
+  'Custom name shown in the model selector as "Provider Name/Model ID"': '自定义名称，显示为"提供商名称/模型ID"',
+  'Protocol': '协议',
+  'Endpoint URL': '端点URL',
+  'Base URL of the API. The system will append the appropriate path automatically.': 'API的基础URL。系统会自动追加适当的路径。',
+  'API Key': 'API密钥',
+  'leave empty to keep current': '留空则保持当前值',
+  'Save Changes': '保存更改',
+  'Manage models for this provider': '管理此提供商的模型',
+  'Enter model ID (e.g. dall-e-3, imagen-3.0)': '输入模型ID（例如 dall-e-3、imagen-3.0）',
+  'Fetch Available Models': '拉取可用模型',
+  'models found': '个模型已找到',
+  'Search available models...': '搜索可用模型...',
+  'No matching models': '没有匹配的模型',
+  'Added Models': '已添加模型',
+  'No models added yet. Add models manually or fetch from the provider.': '尚未添加模型。手动添加或从提供商拉取。',
 }
 
 interface LanguageContextValue {
@@ -701,3 +754,6 @@ export function useLanguage() {
   if (!context) throw new Error('useLanguage must be used within LanguageProvider')
   return context
 }
+
+
+

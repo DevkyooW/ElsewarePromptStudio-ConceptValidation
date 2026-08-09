@@ -422,8 +422,12 @@ export function ImageGenPanel({ onRefresh }: Props) {
               </span>
             </div>
             <div className="flex justify-between">
-              <span className="text-muted-foreground">{t('Size')}</span>
-              <span>{imageSize}</span>
+              <span className="text-muted-foreground">{t('Size Mode')}</span>
+              <Badge variant="secondary">{useResolutionTier ? t('Resolution tier mode') : t('Exact resolution mode')}</Badge>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">{useResolutionTier ? t('Resolution Tier') : t('Resolution')}</span>
+              <span>{requestedSize}</span>
             </div>
             <div className="flex justify-between">
               <span className="text-muted-foreground">{t('Count')}</span>

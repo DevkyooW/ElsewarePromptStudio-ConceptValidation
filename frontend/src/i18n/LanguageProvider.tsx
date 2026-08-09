@@ -682,6 +682,7 @@ const zhCN: Record<string, string> = {
   'Aspect Ratio': '图片比例',
   'Resolution': '分辨率',
   'Resolution Tier': '分辨率倍率',
+  'Size Mode': '尺寸模式',
   'Resolution tier mode': '倍率模式',
   'Exact resolution mode': '分辨率模式',
   'Send size as 1K, 1.5K or 2K. Disable for exact pixel dimensions.': '以 1K、1.5K 或 2K 发送 size；关闭后使用精确像素尺寸。',

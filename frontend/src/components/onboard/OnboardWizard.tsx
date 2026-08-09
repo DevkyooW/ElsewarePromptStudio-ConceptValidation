@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
 import { Input } from '@/components/ui/Input'
 import {
   getOnboardStatus,
+  getOnboardDefaults,
   completeStep,
   completeOnboard,
   createAdmin,
@@ -43,6 +44,9 @@ export function OnboardWizard({ onComplete }: OnboardWizardProps) {
     redisUrl: 'redis://localhost:6379/0',
     corsOrigins: 'http://localhost:5173',
     routerEndpoint: 'http://localhost:20128/v1',
+    aiMode: '9router',
+    aiApiKey: '',
+    redisPassword: '',
     dataDir: './data',
     assetsDir: './data/assets',
     adminEmail: '',
@@ -51,7 +55,26 @@ export function OnboardWizard({ onComplete }: OnboardWizardProps) {
 
   useEffect(() => {
     loadStatus()
+    loadDefaults()
   }, [])
+
+  async function loadDefaults() {
+    try {
+      const defaults = await getOnboardDefaults()
+      setFormData((prev) => ({
+        ...prev,
+        databaseUrl: defaults.database_url || prev.databaseUrl,
+        redisUrl: defaults.redis_url || prev.redisUrl,
+        corsOrigins: defaults.cors_origins?.length ? defaults.cors_origins.join(', ') : prev.corsOrigins,
+        routerEndpoint: defaults.model_connection?.endpoint || prev.routerEndpoint,
+        aiMode: defaults.model_connection?.mode === 'custom' ? 'custom' : '9router',
+        dataDir: defaults.data_dir || prev.dataDir,
+        assetsDir: defaults.assets_dir || prev.assetsDir,
+      }))
+    } catch {
+      // Defaults are best-effort; fall back to the built-in values.
+    }
+  }
 
   async function loadStatus() {
     try {
@@ -179,11 +202,11 @@ function buildStepPayload(stepId: string, data: Record<string, string>) {
     return { url: data.databaseUrl }
   }
   if (stepId === 'redis') {
-    return { url: data.redisUrl, password: '' }
+    return { url: data.redisUrl, ...(data.redisPassword ? { password: data.redisPassword } : {}) }
   }
   if (stepId === 'security') {
     return {
-      jwt: { secret_key: crypto.randomUUID(), algorithm: 'HS256' },
+      jwt: { algorithm: 'HS256' },
       cors: {
         origins: data.corsOrigins.split(',').map((v) => v.trim()).filter(Boolean),
         allow_credentials: true,
@@ -194,7 +217,12 @@ function buildStepPayload(stepId: string, data: Record<string, string>) {
   }
   if (stepId === 'ai') {
     return {
-      router: { enabled: true, endpoint: data.routerEndpoint, api_key: '' },
+      model_connection: {
+        mode: data.aiMode === 'custom' ? 'custom' : '9router',
+        protocol: 'openai',
+        endpoint: data.routerEndpoint,
+        api_key: data.aiApiKey || '',
+      },
     }
   }
   if (stepId === 'storage') {
@@ -229,7 +257,7 @@ function StepContent({
     case 'security':
       return <SecurityStep bind={bind} />
     case 'ai':
-      return <AIStep bind={bind} />
+      return <AIStep bind={bind} data={data} setData={setData} />
     case 'storage':
       return <StorageStep bind={bind} />
     case 'admin':
@@ -356,22 +384,55 @@ function SecurityStep({ bind }: { bind: (key: string) => any }) {
   )
 }
 
-function AIStep({ bind }: { bind: (key: string) => any }) {
+function AIStep({
+  bind,
+  data,
+  setData,
+}: {
+  bind: (key: string) => any
+  data: Record<string, string>
+  setData: Dispatch<SetStateAction<Record<string, string>>>
+}) {
   const { t } = useLanguage()
+  const mode = data.aiMode === 'custom' ? 'custom' : '9router'
   return (
     <StepLayout
       title={t('AI Models')}
-      description={t('Use 9router for unified routing, or plug in direct API keys.')}
+      description={t('Choose the model connection every Agent engine shares.')}
     >
-      <label className="flex cursor-pointer items-center justify-between gap-3 rounded-2xl border bg-card px-4 py-3 transition-colors hover:bg-accent">
-        <span className="text-sm font-medium">{t('Use 9router for model routing')}</span>
-        <span className="relative inline-flex h-6 w-11 items-center rounded-full bg-primary">
-          <span className="absolute right-0.5 h-5 w-5 rounded-full bg-white shadow" />
-        </span>
-      </label>
-      <FieldRow label={t('9router Endpoint')}>
+      <div className="grid gap-2 sm:grid-cols-2">
+        {(['9router', 'custom'] as const).map((option) => (
+          <button
+            key={option}
+            type="button"
+            onClick={() => setData((prev) => ({ ...prev, aiMode: option }))}
+            className={cn(
+              'rounded-2xl border px-4 py-3 text-left transition-colors',
+              mode === option ? 'border-primary bg-primary/10' : 'bg-card hover:bg-accent',
+            )}
+          >
+            <span className="block text-sm font-medium">
+              {option === '9router' ? t('Built-in 9router') : t('Custom endpoint')}
+            </span>
+            <span className="mt-0.5 block text-xs text-muted-foreground">
+              {option === '9router'
+                ? t('Managed router bundled with the stack')
+                : t('Any OpenAI-compatible endpoint')}
+            </span>
+          </button>
+        ))}
+      </div>
+      <FieldRow label={t('Endpoint')}>
         <Input {...bind('routerEndpoint')} />
       </FieldRow>
+      {mode === 'custom' && (
+        <FieldRow
+          label={t('API Key')}
+          hint={t('Stored in ai.yaml; you can also change it later in Configuration.')}
+        >
+          <Input type="password" {...bind('aiApiKey')} />
+        </FieldRow>
+      )}
     </StepLayout>
   )
 }

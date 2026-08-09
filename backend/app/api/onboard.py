@@ -3,10 +3,15 @@ Elseware Prompt Studio - Onboarding API
 REST endpoints for first-run setup wizard.
 """
 
+import re
+import secrets
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from typing import Optional
 
+from ..core.config import settings
+from ..core.config_manager import config_manager
 from ..core.onboard_manager import onboard_manager
 from ..models.user import UserRole
 from ..services.user_service import user_service
@@ -57,14 +62,67 @@ async def get_steps():
     }
 
 
+def _mask_url_password(url: str) -> str:
+    """Hide credentials so prefill values never leak secrets to the wizard."""
+    return re.sub(r"(?<=//)([^:/@]*):([^@]+)@", r"\1:****@", url or "")
+
+
+@router.get("/defaults")
+async def get_onboard_defaults():
+    """Current effective values so the wizard prefills deployment reality,
+    not localhost development guesses. Passwords are masked."""
+    ai_section = config_manager.load_section("ai")
+    connection = ai_section.get("model_connection") or ai_section.get("router", {})
+    endpoint = connection.get("endpoint", "")
+    if connection.get("mode", "9router") == "9router" and settings.ROUTER_ENDPOINT:
+        # Show the deployment-effective endpoint, not the yaml default.
+        endpoint = settings.ROUTER_ENDPOINT
+    cors = settings.CORS_ORIGINS if isinstance(settings.CORS_ORIGINS, list) else []
+    return {
+        "database_url": _mask_url_password(settings.DATABASE_URL),
+        "redis_url": _mask_url_password(settings.REDIS_URL),
+        "cors_origins": cors,
+        "model_connection": {
+            "mode": connection.get("mode", "9router"),
+            "protocol": connection.get("protocol", "openai"),
+            "endpoint": endpoint,
+            "api_key_set": bool(connection.get("api_key")),
+        },
+        "data_dir": settings.DATA_DIR,
+        "assets_dir": settings.ASSETS_DIR,
+    }
+
+
+def _restore_masked_secret(value: str, current: str) -> str:
+    """Put the existing password back when the wizard echoes a masked URL."""
+    if "****" not in value:
+        return value
+    match = re.search(r"(?<=//)([^:/@]*):([^@]+)@", current or "")
+    if not match:
+        return value.replace(":****@", ":@")
+    return value.replace("****", match.group(2), 1)
+
+
 @router.post("/step/{step_id}")
 async def complete_step(step_id: str, request: StepCompleteRequest):
     """
     Complete an onboarding step.
     Validates and saves config data for the step.
     """
+    data = request.data
+    if step_id == "security":
+        jwt_block = data.get("jwt") if isinstance(data, dict) else None
+        if isinstance(jwt_block, dict) and not jwt_block.get("secret_key"):
+            # Never let the wizard carry the secret; generate a strong one here.
+            jwt_block["secret_key"] = secrets.token_urlsafe(64)
+    if step_id == "database" and isinstance(data.get("url"), str):
+        current = config_manager.load_section("database").get("url", "")
+        data["url"] = _restore_masked_secret(data["url"], settings.DATABASE_URL or current)
+    if step_id == "redis" and isinstance(data.get("url"), str):
+        current = config_manager.load_section("redis").get("url", "")
+        data["url"] = _restore_masked_secret(data["url"], settings.REDIS_URL or current)
     try:
-        result = onboard_manager.complete_step(step_id, request.data)
+        result = onboard_manager.complete_step(step_id, data)
         if result.get("status") == "error":
             raise HTTPException(
                 status_code=422,

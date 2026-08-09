@@ -6,7 +6,7 @@ FastAPI dependency injection for JWT auth and RBAC.
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from ..models.user import UserRole
+from ..models.user import UserRole, UserStatus
 from .security import verify_token
 
 # HTTP Bearer token extractor
@@ -56,8 +56,6 @@ async def get_current_user(
         )
 
     user_id = payload.get("sub")
-    email = payload.get("email")
-    role = payload.get("role", UserRole.VIEWER.value)
 
     if not user_id:
         raise HTTPException(
@@ -65,11 +63,14 @@ async def get_current_user(
             detail="Token missing user identifier",
         )
 
-    return CurrentUser(
-        user_id=user_id,
-        email=email or "",
-        role=UserRole(role),
-    )
+    # Never authorize from a potentially stale role embedded in a long-lived
+    # token. Account role/status changes must take effect immediately.
+    from ..services.user_service import user_service
+
+    account = user_service.get_by_id(user_id)
+    if account is None or account.status != UserStatus.ACTIVE:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Account is unavailable")
+    return CurrentUser(user_id=account.user_id, email=account.email, role=account.role)
 
 
 async def require_admin(

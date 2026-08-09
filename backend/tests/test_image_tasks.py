@@ -1,0 +1,27 @@
+from pathlib import Path
+
+from app.services.image_task_service import ImageTaskService
+
+
+def test_image_tasks_are_scoped_and_pruned_to_25_per_user(tmp_path: Path) -> None:
+    service = ImageTaskService(str(tmp_path))
+    for index in range(27):
+        service.create("user-1", source="hub", prompt=f"prompt {index}")
+    service.create("user-2", source="hub", prompt="other")
+
+    assert len(service.list_for_user("user-1")) == 25
+    assert len(service.list_for_user("user-2")) == 1
+    assert len(service.list_for_user("admin", is_admin=True)) == 26
+
+
+def test_completed_task_keeps_downloadable_output_copy(tmp_path: Path) -> None:
+    service = ImageTaskService(str(tmp_path))
+    source = tmp_path / "generated.png"
+    source.write_bytes(b"png")
+    task = service.create("user-1", source="hub", prompt="draw")
+    service.complete(task["task_id"], [{"name": "result.png", "path": str(source)}])
+    source.unlink()
+
+    stored = service.file(task["task_id"], "output", 0, "user-1")
+    assert stored is not None and stored.read_bytes() == b"png"
+    assert service.file(task["task_id"], "output", 0, "user-2") is None

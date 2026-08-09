@@ -130,5 +130,68 @@ class ProjectContractTests(unittest.TestCase):
         self.assertEqual(contract["active_script_revision_id"], "script_1")
 
 
+class ShotDesignApplicationTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.service = WorkspaceService(self.temporary.name)
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def test_apply_shot_design_groups_shots_and_batches_per_scene(self) -> None:
+        self.service.update_script("project-1", "剧本", "场景1 客厅 夜\n甲：先坐下\n\n场景2 卧室 夜\n乙：我不坐")
+        result = {
+            "shots": [
+                {"source_scene_number": 1, "order": 2, "task": "反应", "shot_size": "close-up", "camera_position": "low", "camera_movement": "push in", "duration_seconds": 4, "description": "甲皱眉", "action_chain": "甲由笑转怒", "opening_state": "甲站立", "continuity_carrier": "茶杯", "dialogue_covered": ["先坐下"], "vfx_markers": []},
+                {"source_scene_number": 1, "order": 1, "task": "建立", "shot_size": "wide", "camera_position": "high", "camera_movement": "static", "duration_seconds": 6, "description": "客厅全貌", "action_chain": "甲进门", "opening_state": "空镜", "continuity_carrier": "门", "dialogue_covered": [], "vfx_markers": ["{FX:rain}"]},
+                {"source_scene_number": 2, "order": 1, "task": "建立", "shot_size": "medium", "camera_position": "eye", "camera_movement": "pan", "duration_seconds": 5, "description": "卧室", "action_chain": "乙转身", "opening_state": "乙背对", "continuity_carrier": "床", "dialogue_covered": ["我不坐"], "vfx_markers": []},
+            ],
+            "batches": [
+                {"source_scene_number": 1, "batch_index": 1, "shot_orders": [1, 2], "estimated_seconds": 10},
+                {"source_scene_number": 2, "batch_index": 1, "shot_orders": [1], "estimated_seconds": 5},
+            ],
+        }
+        workspace = self.service.apply_shot_design("project-1", result, source_run_id="agent_x")
+        scene1, scene2 = workspace["scenes"]
+
+        self.assertEqual([shot["order"] for shot in scene1["shots"]], [1, 2])
+        self.assertEqual(scene1["shots"][0]["camera"], "static")
+        self.assertEqual(scene1["shots"][1]["camera"], "push in")
+        self.assertEqual(scene1["shots"][0]["duration_seconds"], 6.0)
+        self.assertEqual(scene1["shots"][1]["dialogue_covered"], ["先坐下"])
+        self.assertTrue(all(shot["source_run_id"] == "agent_x" for shot in scene1["shots"]))
+        self.assertEqual(scene1["batches"], [{"batch_index": 1, "shot_orders": [1, 2], "estimated_seconds": 10.0}])
+        self.assertEqual(len(scene2["shots"]), 1)
+        self.assertEqual(scene2["shots"][0]["vfx_markers"], [])
+
+    def test_apply_shot_design_ignores_unknown_scene_numbers(self) -> None:
+        self.service.update_script("project-1", "剧本", "场景1 客厅 夜\n甲：先坐下")
+        workspace = self.service.apply_shot_design("project-1", {"shots": [{"source_scene_number": 9, "order": 1, "task": "x", "shot_size": "wide", "camera_position": "high", "camera_movement": "static", "duration_seconds": 5, "description": "d", "action_chain": "a", "opening_state": "o", "continuity_carrier": "c", "dialogue_covered": [], "vfx_markers": []}], "batches": []})
+        self.assertEqual(workspace["scenes"][0]["shots"], [])
+
+    def test_apply_batch_prompts_appends_prompts_with_scene_link(self) -> None:
+        workspace = self.service.update_script("project-1", "剧本", "场景1 客厅 夜\n甲：先坐下")
+        scene_id = workspace["scenes"][0]["scene_id"]
+        result = {
+            "batch_prompts": [
+                {"source_scene_number": 1, "episode": 1, "batch_index": 1, "shot_orders": [1, 2], "estimated_seconds": 10, "content": "Base settings...\nStoryboard: 甲进门。", "metadata": {"shot_count": 2, "dialogue_summary": "先坐下", "characters": "甲", "emotional_direction": "克制", "scene": "客厅"}},
+                {"source_scene_number": 1, "episode": 1, "batch_index": 2, "shot_orders": [3], "estimated_seconds": 5, "content": "   ", "metadata": {"shot_count": 1, "dialogue_summary": "", "characters": "甲", "emotional_direction": "平", "scene": "客厅"}},
+            ]
+        }
+        workspace = self.service.apply_batch_prompts("project-1", result, source_run_id="agent_y", model="tier-2")
+        prompts = workspace["generated_prompts"]
+
+        self.assertEqual(len(prompts), 1)
+        prompt = prompts[0]
+        self.assertEqual(prompt["scene_id"], scene_id)
+        self.assertIsNone(prompt["shot_id"])
+        self.assertEqual(prompt["shot_orders"], [1, 2])
+        self.assertEqual(prompt["batch_index"], 1)
+        self.assertEqual(prompt["model_used"], "tier-2")
+        self.assertEqual(prompt["source_run_id"], "agent_y")
+        self.assertEqual(prompt["metadata"]["shot_count"], 2)
+        self.assertEqual(prompt["generation_count"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

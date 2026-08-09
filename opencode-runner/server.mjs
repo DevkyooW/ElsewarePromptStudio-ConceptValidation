@@ -1,4 +1,6 @@
 import { createServer } from 'node:http'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
 import { createOpencode } from '@opencode-ai/sdk/v2'
 import Ajv from 'ajv'
 
@@ -6,6 +8,9 @@ const port = Number.parseInt(process.env.PORT || '4095', 10)
 const maxBodyBytes = 2 * 1024 * 1024
 const activeRuns = new Map()
 const cancelledRuns = new Set()
+const sandboxRoot = process.env.SANDBOX_ROOT || '/sandbox/runs'
+const idleTimeoutMs = Number.parseInt(process.env.IDLE_TIMEOUT_MS || '180000', 10)
+let cachedRuntime = null
 
 function sendJson(response, status, body) {
   response.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
@@ -82,27 +87,45 @@ function extractResult(message, schema) {
   return text
 }
 
-async function executeRun(body) {
-  validateRun(body)
-  const externalRunId = typeof body.external_run_id === 'string' ? body.external_run_id : ''
-  if (externalRunId && cancelledRuns.has(externalRunId)) throw new Error('OpenCode run was terminated')
+async function runtimeFor(provider) {
   const providerId = 'elseware-9router'
-  const modelId = body.provider.model
-  const npm = body.provider.protocol === 'anthropic' ? '@ai-sdk/anthropic' : '@ai-sdk/openai-compatible'
+  const modelId = provider.model
+  const key = createHash('sha256').update(JSON.stringify(provider)).digest('hex')
+  if (cachedRuntime?.key === key) return cachedRuntime.opencode
+  if (cachedRuntime) {
+    cachedRuntime.opencode.server.close()
+    cachedRuntime = null
+  }
+  const runtimeDirectory = `${sandboxRoot}/runtime`
+  await rm(runtimeDirectory, { recursive: true, force: true })
+  await mkdir(runtimeDirectory, { recursive: true, mode: 0o700 })
+  // OpenCode discovers a project by walking upward. A minimal repository
+  // boundary prevents discovery from escaping the sandbox and scanning `/`.
+  await mkdir(`${runtimeDirectory}/.git/refs/heads`, { recursive: true, mode: 0o700 })
+  await writeFile(`${runtimeDirectory}/.git/HEAD`, 'ref: refs/heads/sandbox\n', { mode: 0o600 })
+  await writeFile(`${runtimeDirectory}/.git/config`, '[core]\n\trepositoryformatversion = 0\n\tbare = false\n', { mode: 0o600 })
+  const npm = provider.protocol === 'anthropic' ? '@ai-sdk/anthropic' : '@ai-sdk/openai-compatible'
   const providerConfig = {
     npm,
     name: 'Elseware system model connection',
     options: {
-      baseURL: body.provider.base_url.replace(/\/$/, ''),
-      apiKey: body.provider.api_key || '',
+      baseURL: provider.base_url.replace(/\/$/, ''),
+      apiKey: provider.api_key || '',
     },
     models: { [modelId]: { name: modelId } },
   }
 
-  const opencode = await createOpencode({
-    hostname: '127.0.0.1',
-    port: 4096,
-    config: {
+  // Keep one process in the empty sandbox. Starting the OpenCode binary reads
+  // hundreds of MB from its image, so per-task cold starts can saturate disks.
+  const serviceDirectory = process.cwd()
+  process.chdir(runtimeDirectory)
+  let opencode
+  try {
+    opencode = await createOpencode({
+      hostname: '127.0.0.1',
+      port: 4096,
+      timeout: 120000,
+      config: {
       provider: { [providerId]: providerConfig },
       enabled_providers: [providerId],
       model: `${providerId}/${modelId}`,
@@ -116,8 +139,22 @@ async function executeRun(body) {
         external_directory: 'deny',
         webfetch: 'deny',
       },
-    },
-  })
+      },
+    })
+  } finally {
+    process.chdir(serviceDirectory)
+  }
+  cachedRuntime = { key, opencode }
+  return opencode
+}
+
+async function executeRun(body) {
+  validateRun(body)
+  const externalRunId = typeof body.external_run_id === 'string' ? body.external_run_id : ''
+  if (externalRunId && cancelledRuns.has(externalRunId)) throw new Error('OpenCode run was terminated')
+  const providerId = 'elseware-9router'
+  const modelId = body.provider.model
+  const opencode = await runtimeFor(body.provider)
 
   try {
     const session = unwrap(await opencode.client.session.create({
@@ -138,19 +175,39 @@ async function executeRun(body) {
       parts: [{ type: 'text', text: body.prompt }],
     }
     if (body.schema) promptBody.format = { type: 'json_schema', schema: body.schema }
-    const message = await opencode.client.session.prompt({
-      sessionID: session.id,
-      ...promptBody,
+    let idleTimer
+    let rejectIdle
+    const idleTimeout = new Promise((_, reject) => { rejectIdle = reject })
+    const resetIdleTimeout = () => {
+      clearTimeout(idleTimer)
+      idleTimer = setTimeout(async () => {
+        try { await opencode.client.session.abort({ sessionID: session.id }) } catch { /* Server cleanup follows. */ }
+        rejectIdle(new Error(`OpenCode produced no response for ${Math.round(idleTimeoutMs / 1000)} seconds`))
+      }, idleTimeoutMs)
+    }
+    const subscription = await opencode.client.event.subscribe()
+    const eventTask = (async () => {
+      for await (const event of subscription.stream) {
+        if (event?.properties?.sessionID === session.id) resetIdleTimeout()
+      }
+    })().catch(() => undefined)
+    resetIdleTimeout()
+    const message = await Promise.race([
+      opencode.client.session.prompt({ sessionID: session.id, ...promptBody }),
+      idleTimeout,
+    ]).finally(async () => {
+      clearTimeout(idleTimer)
+      await subscription.stream.return()
+      await eventTask
     })
     return extractResult(message, body.schema || null)
   } finally {
     if (externalRunId) activeRuns.delete(externalRunId)
-    opencode.server.close()
   }
 }
 
-// OpenCode's embedded server uses a fixed loopback port. Serializing runs keeps
-// configurations and credentials isolated until per-run container jobs land.
+// OpenCode's embedded server uses a fixed loopback port. Runs are serialized;
+// each receives a distinct session inside the same tightly confined runtime.
 let queue = Promise.resolve()
 function enqueue(body) {
   const run = queue.then(() => executeRun(body))

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import hashlib
 import re
+import mimetypes
 import shutil
 import uuid
 import zipfile
@@ -523,6 +524,99 @@ class WorkspaceService:
         })
         return self.save(project_id, workspace)
 
+    def apply_shot_design(self, project_id: str, result: dict, *, source_run_id: str | None = None) -> dict:
+        """Normalize shot-design agent JSON into per-scene shot plans and batch groupings."""
+        workspace = self.load(project_id)
+        scenes_by_number = {
+            int(scene.get("scene_number", index)): scene
+            for index, scene in enumerate(workspace.get("scenes", []), start=1)
+        }
+        shots_by_scene: dict[int, list[dict]] = {}
+        for index, source in enumerate(result.get("shots", []), start=1):
+            try:
+                scene_number = int(source.get("source_scene_number", 0))
+            except (TypeError, ValueError):
+                continue
+            if scene_number not in scenes_by_number:
+                continue
+            camera_movement = str(source.get("camera_movement", "") or "")
+            shot_size = str(source.get("shot_size", "") or "")
+            try:
+                duration = float(source.get("duration_seconds", 5) or 5)
+            except (TypeError, ValueError):
+                duration = 5.0
+            shots_by_scene.setdefault(scene_number, []).append({
+                "shot_id": str(uuid.uuid4()),
+                "order": int(source.get("order", index) or index),
+                "task": str(source.get("task", "") or ""),
+                "shot_size": shot_size,
+                "camera_position": str(source.get("camera_position", "") or ""),
+                "camera_movement": camera_movement,
+                # Legacy single-field camera kept for the template prompt generator.
+                "camera": camera_movement or shot_size or "medium shot",
+                "duration_seconds": duration,
+                "description": str(source.get("description", "") or ""),
+                "action_chain": str(source.get("action_chain", "") or ""),
+                "opening_state": str(source.get("opening_state", "") or ""),
+                "continuity_carrier": str(source.get("continuity_carrier", "") or ""),
+                "dialogue_covered": list(source.get("dialogue_covered", []) or []),
+                "vfx_markers": list(source.get("vfx_markers", []) or []),
+                "source_run_id": source_run_id,
+            })
+        batches_by_scene: dict[int, list[dict]] = {}
+        for source in result.get("batches", []):
+            try:
+                scene_number = int(source.get("source_scene_number", 0))
+            except (TypeError, ValueError):
+                continue
+            if scene_number not in scenes_by_number:
+                continue
+            batches_by_scene.setdefault(scene_number, []).append({
+                "batch_index": int(source.get("batch_index", 1) or 1),
+                "shot_orders": [int(order) for order in (source.get("shot_orders", []) or [])],
+                "estimated_seconds": float(source.get("estimated_seconds", 0) or 0),
+            })
+        for scene_number, scene in scenes_by_number.items():
+            if scene_number not in shots_by_scene:
+                continue
+            scene["shots"] = sorted(shots_by_scene[scene_number], key=lambda item: item["order"])
+            scene["batches"] = sorted(batches_by_scene.get(scene_number, []), key=lambda item: item["batch_index"])
+        return self.save(project_id, workspace)
+
+    def apply_batch_prompts(self, project_id: str, result: dict, *, source_run_id: str | None = None, model: str = "agent") -> dict:
+        """Append agent-generated Batch prompts to the workspace prompt list."""
+        workspace = self.load(project_id)
+        scene_id_by_number = {
+            int(scene.get("scene_number", index)): scene.get("scene_id")
+            for index, scene in enumerate(workspace.get("scenes", []), start=1)
+        }
+        now = datetime.now(timezone.utc).isoformat()
+        for source in result.get("batch_prompts", []):
+            try:
+                scene_number = int(source.get("source_scene_number", 0))
+            except (TypeError, ValueError):
+                scene_number = 0
+            content = str(source.get("content", "") or "").strip()
+            if not content:
+                continue
+            workspace["generated_prompts"].append({
+                "prompt_id": str(uuid.uuid4()),
+                "scene_id": scene_id_by_number.get(scene_number),
+                "shot_id": None,
+                "shot_orders": [int(order) for order in (source.get("shot_orders", []) or [])],
+                "episode": int(source.get("episode", 1) or 1),
+                "batch_index": int(source.get("batch_index", 1) or 1),
+                "estimated_seconds": float(source.get("estimated_seconds", 0) or 0),
+                "content": content,
+                "metadata": source.get("metadata", {}) or {},
+                "generation_count": 1,
+                "model_used": model,
+                "source_run_id": source_run_id,
+                "generated_at": now,
+                "annotation_id": None,
+            })
+        return self.save(project_id, workspace)
+
     def replace_prompt_content(self, project_id: str, prompt_id: str, content: str, model: str) -> dict:
         workspace = self.load(project_id)
         prompt = next((item for item in workspace["generated_prompts"] if item["prompt_id"] == prompt_id), None)
@@ -663,6 +757,142 @@ class WorkspaceService:
             "scenes": [{"scene_id": scene["scene_id"], "episode": scene.get("episode", 1), "scene_number": scene.get("scene_number", 1), "title": scene.get("title", "")} for scene in workspace["scenes"]],
             "knowledge": [{"knowledge_id": item["knowledge_id"], "kind": item.get("kind", "general"), "title": item["title"]} for item in workspace["knowledge"]],
         }
+
+    # ==================== VFX Reference Library (project level) ====================
+
+    _VFX_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
+
+    def _vfx_assets_dir(self, project_id: str) -> Path:
+        return self._project_dir(project_id) / "vfx-assets"
+
+    def vfx_import_dir(self, project_id: str, run_id: str) -> Path:
+        return self._project_dir(project_id) / "vfx-imports" / run_id
+
+    def list_vfx_references(self, project_id: str) -> list[dict]:
+        return list(self.load(project_id).get("vfx_references", []))
+
+    def add_vfx_reference(
+        self,
+        project_id: str,
+        source_path: Path,
+        filename: str,
+        media_type: str,
+        name: str,
+        description: str,
+        *,
+        fx_family: str = "",
+        category: str = "custom",
+        exclude: str = "",
+        source: str = "manual",
+    ) -> dict:
+        name = name.strip()
+        description = description.strip()
+        if not name:
+            raise ValueError("Reference name is required")
+        if len(name) > 180:
+            raise ValueError("Reference name is too long")
+        if len(description) > 20000:
+            raise ValueError("Reference description is too long")
+        extension = Path(filename).suffix.lower()
+        if extension not in self._VFX_IMAGE_EXTENSIONS:
+            raise ValueError("Only PNG, JPG, or WEBP images are supported VFX references")
+        workspace = self.load(project_id)
+        target_dir = self._vfx_assets_dir(project_id)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        reference_id = str(uuid.uuid4())
+        target = target_dir / f"{reference_id}{extension}"
+        shutil.copyfile(source_path, target)
+        item = {
+            "reference_id": reference_id,
+            "name": name,
+            "description": description,
+            "fx_family": str(fx_family or "").strip(),
+            "category": str(category or "custom").strip() or "custom",
+            "exclude": str(exclude or "").strip(),
+            "filename": filename,
+            "media_type": media_type,
+            "size_bytes": target.stat().st_size,
+            "source": source,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        workspace.setdefault("vfx_references", []).append(item)
+        self.save(project_id, workspace)
+        return item
+
+    def delete_vfx_reference(self, project_id: str, reference_id: str) -> bool:
+        workspace = self.load(project_id)
+        references = workspace.get("vfx_references", [])
+        item = next((entry for entry in references if entry.get("reference_id") == reference_id), None)
+        if not item:
+            return False
+        workspace["vfx_references"] = [entry for entry in references if entry.get("reference_id") != reference_id]
+        self.save(project_id, workspace)
+        for path in self._vfx_assets_dir(project_id).glob(f"{reference_id}.*"):
+            path.unlink(missing_ok=True)
+        return True
+
+    def get_vfx_reference_path(self, project_id: str, reference_id: str) -> tuple[dict, Path] | None:
+        workspace = self.load(project_id)
+        item = next((entry for entry in workspace.get("vfx_references", []) if entry.get("reference_id") == reference_id), None)
+        if not item:
+            return None
+        matches = list(self._vfx_assets_dir(project_id).glob(f"{reference_id}.*"))
+        return (item, matches[0]) if matches else None
+
+    def vfx_reference_context(self, project_id: str) -> str:
+        references = self.load(project_id).get("vfx_references", [])
+        if not references:
+            return ""
+        lines = ["PROJECT VFX REFERENCES (project-specific; prefer these over general library candidates when they cover the same effect):"]
+        for item in references:
+            family = item.get("fx_family") or "(no tag)"
+            lines.append(f"- {item['name']} [{item.get('category', 'custom')}] {family}: {item.get('description', '')}")
+            if item.get("exclude"):
+                lines.append(f"  exclude: {item['exclude']}")
+        return "\n".join(lines)
+
+    def apply_vfx_import(self, project_id: str, result: dict, *, source_run_id: str | None = None) -> dict:
+        """Materialize agent-parsed entries from an extracted import archive."""
+        if not source_run_id:
+            raise ValueError("A VFX import apply requires its source run")
+        extracted_root = self.vfx_import_dir(project_id, source_run_id)
+        if not extracted_root.is_dir():
+            raise ValueError("The imported archive was already cleaned up; upload it again")
+        workspace = self.load(project_id)
+        existing_files = {Path(entry.get("filename", "")).name for entry in workspace.get("vfx_references", [])}
+        created = 0
+        for entry in result.get("entries", []):
+            if not isinstance(entry, dict):
+                continue
+            file_path = str(entry.get("file", "") or "")
+            candidate = Path(file_path)
+            if not file_path or candidate.is_absolute() or ".." in candidate.parts:
+                continue
+            source = (extracted_root / candidate).resolve()
+            try:
+                source.relative_to(extracted_root.resolve())
+            except ValueError:
+                continue
+            if not source.is_file() or source.suffix.lower() not in self._VFX_IMAGE_EXTENSIONS:
+                continue
+            if source.name in existing_files:
+                continue  # never duplicate an identical uploaded file
+            self.add_vfx_reference(
+                project_id,
+                source,
+                source.name,
+                mimetypes.guess_type(source.name)[0] or "application/octet-stream",
+                str(entry.get("name", "") or source.stem),
+                str(entry.get("description", "") or ""),
+                fx_family=str(entry.get("fx_family", "") or ""),
+                category=str(entry.get("category", "") or "imported"),
+                exclude=str(entry.get("exclude", "") or ""),
+                source="import",
+            )
+            existing_files.add(source.name)
+            created += 1
+        shutil.rmtree(extracted_root, ignore_errors=True)
+        return self.load(project_id)
 
     @staticmethod
     def _asset_matches_scope(asset: dict, scenes: list[dict], knowledge_ids: set[str]) -> bool:

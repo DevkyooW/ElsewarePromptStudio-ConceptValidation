@@ -21,6 +21,9 @@
     --brand-800: 8 65% 28%;
     --brand-900: 8 60% 20%;
 
+    /* Adaptive foreground for brand-gradient banners (set by ThemeProvider) */
+    --banner-foreground: 0 0% 100%;
+
     /* Light theme surface — clean white with cool grey accents */
     --background: 0 0% 100%;
     --foreground: 220 25% 8%;
@@ -181,6 +184,17 @@
       linear-gradient(135deg, hsl(var(--brand-700)) 0%, hsl(var(--brand-900)) 100%);
   }
 
+  /* Adaptive black/white text on brand-gradient banners (contrast detected) */
+  .banner-fg {
+    color: hsl(var(--banner-foreground));
+  }
+  .banner-fg-muted {
+    color: hsl(var(--banner-foreground) / 0.85);
+  }
+  .banner-fg-subtle {
+    color: hsl(var(--banner-foreground) / 0.7);
+  }
+
   /* Soft glassmorphism for elevated tiles in dark mode */
   .glass-surface {
     background: hsl(var(--card) / 0.7);
@@ -236,4 +250,24 @@
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* Compact landscape phones: preserve vertical room for content and controls. */
+@media (max-height: 520px) and (orientation: landscape) and (max-width: 932px) {
+  .mobile-bottom-nav {
+    left: 0;
+    right: auto;
+    top: 3.5rem;
+    bottom: 0;
+    width: 4.5rem;
+    flex-direction: column;
+    overflow-x: hidden;
+    overflow-y: auto;
+    border-top: 0;
+    border-right: 1px solid hsl(var(--border));
+    padding: .4rem;
+  }
+  .mobile-bottom-nav a { min-width: 0; flex: 0 0 auto; }
+  main { padding-left: 4.5rem; }
+  main > div { padding-bottom: 1rem !important; padding-top: .75rem !important; }
 }

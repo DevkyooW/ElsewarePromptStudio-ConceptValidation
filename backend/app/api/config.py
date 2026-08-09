@@ -21,7 +21,7 @@ router = APIRouter(
     dependencies=[Depends(get_current_user)],
 )
 
-ADMIN_ONLY_SECTIONS = {"database", "redis", "security", "storage", "agents"}
+ADMIN_ONLY_SECTIONS = {"database", "redis", "security", "storage", "agents", "imagegen"}
 
 
 def _require_section_access(section: str, current_user: CurrentUser, module: Optional[str] = None) -> None:

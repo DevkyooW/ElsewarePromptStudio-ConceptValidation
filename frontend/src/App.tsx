@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+﻿import { lazy, Suspense, useEffect, useState } from 'react'
 import { Routes, Route, Navigate, useNavigate } from 'react-router-dom'
 import { AppLayout } from '@/components/layout/AppLayout'
 import { useAppStore } from '@/stores/appStore'
@@ -16,6 +16,8 @@ const ProjectsPage = lazy(() => import('@/pages/ProjectsPage').then(({ ProjectsP
 const TeamPage = lazy(() => import('@/pages/TeamPage').then(({ TeamPage }) => ({ default: TeamPage })))
 const AccountPage = lazy(() => import('@/pages/AccountPage').then(({ AccountPage }) => ({ default: AccountPage })))
 const ProjectWorkspacePage = lazy(() => import('@/pages/ProjectWorkspacePage').then(({ ProjectWorkspacePage }) => ({ default: ProjectWorkspacePage })))
+const TaskCenterPage = lazy(() => import('@/pages/TaskCenterPage').then(({ TaskCenterPage }) => ({ default: TaskCenterPage })))
+const ImageGenPage = lazy(() => import('@/pages/ImageGenPage').then(({ ImageGenPage }) => ({ default: ImageGenPage })))
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { isOnboarded } = useAppStore()
@@ -93,6 +95,8 @@ function AppRoutes() {
         <Route index element={<Dashboard />} />
         <Route path="projects" element={<ProjectsPage />} />
         <Route path="projects/:projectId" element={<ProjectWorkspacePage />} />
+        <Route path="tasks" element={<TaskCenterPage />} />
+        <Route path="imagegen" element={<ImageGenPage />} />
         <Route path="config" element={<ConfigPage />} />
         <Route path="annotations" element={<AnnotationsPage />} />
         <Route path="team" element={<TeamPage />} />
@@ -114,3 +118,4 @@ function PageLoading() {
 export default function App() {
   return <AppRoutes />
 }
+

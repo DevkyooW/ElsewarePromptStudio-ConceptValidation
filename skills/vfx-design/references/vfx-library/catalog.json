@@ -1,0 +1,41 @@
+{
+  "version": "4.3",
+  "source": "DevkyooW/GenVideo-prompt-skills :: seedance2-drama-prompts-unencrypted/references/vfx-library",
+  "description": "Optional, independent VFX reference image library. Conditional discovery: the runtime verifies each asset file before binding it into a prompt; library absence must never block generation.",
+  "reference_boundary": "Extract reusable motion, silhouette, material, light, particle, scale, occlusion, and environment-interaction properties only. Never transfer source characters, creatures, costumes, locations, framing, colors, or narrative identity. Official project assets and confirmed spatial relationships override every library image. Black-background assets are extraction references; their black background must not remain in the final shot.",
+  "categories": [
+    {"id": "core", "label": "Core effect forms"},
+    {"id": "teleport", "label": "Teleport and spatial displacement"},
+    {"id": "atmosphere-motion", "label": "Atmospheric motion and large-subject interaction"},
+    {"id": "scale-composition", "label": "Scale and composition"},
+    {"id": "materialization", "label": "Materialization texture"}
+  ],
+  "entries": [
+    {"category": "core", "asset": "assets/core/fx-energy-burst-blue.png", "fx_family": "{FX:energy-burst}", "reusable": "bright core, radial streaks, expanding translucent pressure shell", "exclude": "HUD, butterflies, game architecture"},
+    {"category": "core", "asset": "assets/core/fx-water-pressure-pattern.png", "fx_family": "{FX:water-pressure}", "reusable": "pressure front, compressed water, directional foam network", "exclude": "rulers, analysis overlay"},
+    {"category": "core", "asset": "assets/core/fx-hemisphere-barrier-cyan.png", "fx_family": "{FX:magic-barrier}", "reusable": "translucent dome, energy veins, refraction, localized impact ripples", "exclude": "digital grid, futuristic platform"},
+    {"category": "core", "asset": "assets/core/dark-dragon-purple-fog.png", "fx_family": "{FX:hostile-fog-aura}", "reusable": "near-black silhouette, purple backscatter, fog wrapping a large form", "exclude": "source creature identity and anatomy"},
+    {"category": "core", "asset": "assets/core/fx-golden-energy-trail.jpg", "fx_family": "{FX:energy-trail}", "reusable": "thin filaments, looping residual path, sparkling breakup", "exclude": "logo-like loops, uniform glitter"},
+    {"category": "core", "asset": "assets/core/fx-golden-energy-trail-highres.png", "fx_family": "{FX:energy-trail}", "reusable": "higher-resolution filament density, black-background extraction", "exclude": "background, fixed symbol, full-frame bloom"},
+    {"category": "core", "asset": "assets/core/fx-golden-cloud-lightning-v1.png", "fx_family": "{FX:intra-cloud-lightning}", "reusable": "localized cloud illumination, irregular branching, brief afterglow", "exclude": "full-sky exposure and laser-straight bolts"},
+    {"category": "core", "asset": "assets/core/fx-golden-dragon-wake-v1.png", "fx_family": "{FX:high-speed-particle-wake}", "reusable": "directional sparks, needle filaments, bright-to-dark taper, heat distortion", "exclude": "source creature, flame plume, uniform glitter"},
+    {"category": "teleport", "asset": "assets/teleport/fx_inplace_lightning_snap_black_v2.png", "fx_family": "{FX:inplace-lightning-snap}", "reusable": "compact non-humanoid electrical crease, instantaneous local disappearance", "exclude": "travel path, portal, human silhouette"},
+    {"category": "teleport", "asset": "assets/teleport/fx_dual_speed_lightning_teleport_black_v1.png", "fx_family": "{FX:speed-lightning-teleport}", "reusable": "directional high-speed electrical trail and staggered discharge", "exclude": "identity, destination composition"},
+    {"category": "teleport", "asset": "assets/teleport/fx_dual_person_inward_teleport_black_v2.png", "fx_family": "{FX:inward-teleport}", "reusable": "inward contraction, paired timing, black-background extraction", "exclude": "fixed body identity and costume"},
+    {"category": "teleport", "asset": "assets/teleport/fx_dual_person_inward_teleport_v1.png", "fx_family": "{FX:inward-teleport}", "reusable": "contextual person-to-effect proportion and contraction staging", "exclude": "source characters and setting"},
+    {"category": "atmosphere-motion", "asset": "assets/atmosphere-motion/shot07_dragon_group_dive_v1.png", "fx_family": "", "reusable": "high-speed group dive formation through atmosphere; use only the named behavior", "exclude": "creature models, ships, riders, full compositions"},
+    {"category": "atmosphere-motion", "asset": "assets/atmosphere-motion/shot07_fleet_meets_dragon_group_v2.png", "fx_family": "", "reusable": "fleet-to-large-group encounter scale and formation; use only the named behavior", "exclude": "creature models, ships, riders, full compositions"},
+    {"category": "atmosphere-motion", "asset": "assets/atmosphere-motion/shot07_fleet_meets_dragon_group_v3.png", "fx_family": "", "reusable": "fleet-to-large-group encounter scale and formation (variant); use only the named behavior", "exclude": "creature models, ships, riders, full compositions"},
+    {"category": "atmosphere-motion", "asset": "assets/atmosphere-motion/shot08_golden_cloud_opening_v1.png", "fx_family": "", "reusable": "cloud opening behavior and formation scale; use only the named behavior", "exclude": "creature models, ships, riders, full compositions"},
+    {"category": "atmosphere-motion", "asset": "assets/atmosphere-motion/shot08_golden_cloud_vortex_v2.png", "fx_family": "", "reusable": "cloud vortex behavior and formation scale; use only the named behavior", "exclude": "creature models, ships, riders, full compositions"},
+    {"category": "atmosphere-motion", "asset": "assets/atmosphere-motion/shot09_golden_dragon_dive_v1.png", "fx_family": "", "reusable": "high-speed dive through atmosphere; use only the named behavior", "exclude": "creature models, ships, riders, full compositions"},
+    {"category": "atmosphere-motion", "asset": "assets/atmosphere-motion/shot20_golden_dragon_landed_portside_v1.png", "fx_family": "", "reusable": "landing pressure and subject-to-vehicle scale; use only the named behavior", "exclude": "creature models, ships, riders, full compositions"},
+    {"category": "atmosphere-motion", "asset": "assets/atmosphere-motion/shot20_golden_dragon_landed_portside_v2.png", "fx_family": "", "reusable": "landing pressure and subject-to-vehicle scale (variant); use only the named behavior", "exclude": "creature models, ships, riders, full compositions"},
+    {"category": "scale-composition", "asset": "assets/scale-composition/giant-double-cloud-occlusion.png", "fx_family": "", "reusable": "giant embedded in a dense medium: lower-body physical occlusion, two cloud layers, oppressive upper cloud ceiling", "exclude": "source creature, full composition"},
+    {"category": "scale-composition", "asset": "assets/scale-composition/giant-energy-standoff-close.png", "fx_family": "", "reusable": "close standoff: energy contrast, low-angle scale, foreground/background power relation", "exclude": "source creature, full composition"},
+    {"category": "scale-composition", "asset": "assets/scale-composition/giant-energy-standoff-medium.png", "fx_family": "", "reusable": "medium standoff: readable attacker-to-giant separation and cloud depth", "exclude": "source creature, full composition"},
+    {"category": "scale-composition", "asset": "assets/scale-composition/giant-energy-standoff-scale.png", "fx_family": "", "reusable": "extreme size contrast: tiny airborne figure versus giant, scale evidence through negative space", "exclude": "source creature, full composition"},
+    {"category": "scale-composition", "asset": "assets/scale-composition/giant-standoff-ultrawide.png", "fx_family": "", "reusable": "ultrawide relationship frame: cloud-field depth, off-center confrontation, large empty approach space", "exclude": "source creature, full composition"},
+    {"category": "materialization", "asset": "assets/materialization/lightning-materialization-pattern.png", "fx_family": "{FX:weapon-materialization}", "reusable": "contour topology, branching lines, erosion-front reveal, progressive density", "exclude": "source background color, flat printed surface, source composition"}
+  ]
+}

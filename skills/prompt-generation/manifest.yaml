@@ -1,0 +1,21 @@
+id: prompt-generation
+title: Prompt Generation
+version: 1.0.0
+stages:
+  - prompt_generation
+inputs:
+  - active_script_revision
+  - source_registry
+  - scene_shots
+  - project_contract
+  - production_configuration
+  - knowledge
+  - linked_assets
+outputs:
+  - batch_prompts_draft
+apply_mode: review_required
+references:
+  - references/template-spec.md
+  - references/writing-guide.md
+  - references/facial-performance-guide.md
+  - references/style-anchor-guide.md

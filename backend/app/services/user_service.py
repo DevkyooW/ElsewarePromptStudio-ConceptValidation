@@ -137,6 +137,15 @@ class UserService:
         )
         users[user.user_id] = user
         self._save_users(users)
+        if not user.is_system_admin:
+            # Every new account starts with a small image-generation trial.
+            # Import lazily to keep account bootstrap independent of quota IO.
+            from .image_quota_service import ImageQuotaService
+            ImageQuotaService(str(self.data_dir)).set_rules(
+                [user.user_id],
+                [{"window": "total", "limit": 3}],
+                reset_usage=True,
+            )
         return user
 
     def authenticate(self, email: str, password: str) -> Optional[UserAccount]:
@@ -226,6 +235,18 @@ class UserService:
         endpoint = preferences.get("custom_provider_endpoint")
         if isinstance(endpoint, str):
             result["custom_provider_endpoint"] = endpoint.strip()[:2048]
+        imagegen_mode = preferences.get("imagegen_mode")
+        if imagegen_mode in {"default", "custom"}:
+            result["imagegen_mode"] = imagegen_mode
+        imagegen_endpoint = preferences.get("imagegen_endpoint")
+        if isinstance(imagegen_endpoint, str):
+            result["imagegen_endpoint"] = imagegen_endpoint.strip()[:2048]
+        imagegen_api_key = preferences.get("imagegen_api_key")
+        if isinstance(imagegen_api_key, str):
+            result["imagegen_api_key"] = imagegen_api_key.strip()[:4096]
+        imagegen_model = preferences.get("imagegen_model")
+        if isinstance(imagegen_model, str):
+            result["imagegen_model"] = imagegen_model.strip()[:512]
         api_key = preferences.get("custom_provider_api_key")
         if isinstance(api_key, str):
             result["custom_provider_api_key"] = api_key.strip()[:4096]

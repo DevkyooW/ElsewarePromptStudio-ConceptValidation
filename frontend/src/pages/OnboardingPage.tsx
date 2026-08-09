@@ -29,7 +29,7 @@ export function OnboardingPage() {
       <div className="w-full max-w-2xl">
         <div className="mb-10 flex flex-col items-center text-center">
           <div className="bg-brand-gradient mb-5 grid h-14 w-14 place-items-center rounded-2xl shadow-lg">
-            <Sparkles className="h-6 w-6 text-white" />
+            <Sparkles className="h-6 w-6 banner-fg" />
           </div>
           <h1 className="text-3xl font-bold tracking-tight md:text-4xl">
             Elseware Prompt Studio

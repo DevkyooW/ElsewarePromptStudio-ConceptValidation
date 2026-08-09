@@ -1,6 +1,6 @@
-import { ChangeEvent, FormEvent, useEffect, useState } from 'react'
+import { ChangeEvent, FormEvent, useEffect, useState, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { ArrowLeft, Bot, BookOpen, Download, FileText, FolderOpen, ImagePlus, Info, Link2, MessageSquare, Monitor, Pencil, RotateCcw, Sparkles, Terminal, Trash2, Upload, Users, WandSparkles, X } from 'lucide-react'
+import { ArrowLeft, Bot, BookOpen, Clapperboard, Download, FileText, Flame, FolderOpen, ImagePlus, Info, Link2, MessageSquare, Monitor, Pencil, RotateCcw, Sparkles, Terminal, Trash2, Upload, Users, WandSparkles, X } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { Badge } from '@/components/ui/Badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
@@ -24,8 +24,15 @@ import {
   getAgentRun,
   getAssetCatalog,
   importScript,
+  createVfxReference,
+  deleteVfxReference,
+  importVfxLibrary,
+  listVfxReferences,
+  vfxReferenceFileUrl,
   runScriptAnalysisAgent,
   runSceneAnalysisAgent,
+  runShotDesignAgent,
+  runPromptGenerationAgent,
   sendAgentMessage,
   removeAssetAssociation,
   saveScript,
@@ -37,12 +44,14 @@ import {
   type ProjectCapability,
   type AgentRun,
   type AssetCatalog,
+  type VfxReference,
 } from '@/api/projects'
+import { VfxDraftsPanel } from '@/components/vfx/VfxDraftsPanel'
 import { useAppStore } from '@/stores/appStore'
 import { useLanguage } from '@/i18n/LanguageProvider'
 import { productionConfigFrom, projectWorkingLanguage } from '@/lib/projectConfig'
 
-type Tab = 'details' | 'script' | 'breakdown' | 'knowledge' | 'assets' | 'prompts'
+type Tab = 'details' | 'script' | 'breakdown' | 'knowledge' | 'assets' | 'prompts' | 'vfx'
 
 const tabs: Array<{ id: Tab; label: string; icon: typeof FileText }> = [
   { id: 'details', label: 'Project details', icon: Info },
@@ -51,6 +60,7 @@ const tabs: Array<{ id: Tab; label: string; icon: typeof FileText }> = [
   { id: 'knowledge', label: 'Knowledge', icon: BookOpen },
   { id: 'assets', label: 'Assets', icon: FolderOpen },
   { id: 'prompts', label: 'Generated prompts', icon: Sparkles },
+  { id: 'vfx', label: 'VFX library', icon: Flame },
 ]
 
 export function ProjectWorkspacePage() {
@@ -61,6 +71,12 @@ export function ProjectWorkspacePage() {
   const [project, setProject] = useState<Project | null>(null)
   const [capabilities, setCapabilities] = useState<ProjectCapability[]>([])
   const [tab, setTab] = useState<Tab>('script')
+  const [vfxReferences, setVfxReferences] = useState<VfxReference[]>([])
+  const [vfxName, setVfxName] = useState('')
+  const [vfxDescription, setVfxDescription] = useState('')
+  const [vfxFamily, setVfxFamily] = useState('')
+  const [vfxCategory, setVfxCategory] = useState('custom')
+  const [vfxFile, setVfxFile] = useState<File | null>(null)
   const [title, setTitle] = useState('')
   const [script, setScript] = useState('')
   const [knowledgeTitle, setKnowledgeTitle] = useState('')
@@ -82,6 +98,13 @@ export function ProjectWorkspacePage() {
   const [editingScene, setEditingScene] = useState<Workspace['scenes'][number] | null>(null)
   const [manualScene, setManualScene] = useState<Workspace['scenes'][number] | null>(null)
   const [manualPrompt, setManualPrompt] = useState('')
+
+  async function loadVfxReferences() {
+    if (!projectId) return
+    try { setVfxReferences(await listVfxReferences(projectId)) } catch { /* Preserve last known list. */ }
+  }
+
+  useEffect(() => { loadVfxReferences() }, [projectId])
 
   async function load() {
     if (!projectId) return
@@ -228,6 +251,52 @@ export function ProjectWorkspacePage() {
     finally { setBusy(false) }
   }
 
+  async function runShotDesign(scene: Workspace['scenes'][number]) {
+    if (!projectId) return
+    setBusy(true); setError(null)
+    try { setActiveAgentRun(await runShotDesignAgent(projectId, [scene.scene_id])); setOutputOpen(true) }
+    catch (err: any) { setError(err.response?.data?.detail || t('Unable to run shot design agent')) }
+    finally { setBusy(false) }
+  }
+
+  async function runPromptGeneration() {
+    if (!projectId) return
+    setBusy(true); setError(null)
+    try { setActiveAgentRun(await runPromptGenerationAgent(projectId)); setOutputOpen(true) }
+    catch (err: any) { setError(err.response?.data?.detail || t('Unable to run prompt generation agent')) }
+    finally { setBusy(false) }
+  }
+
+  async function submitVfxReference(event: FormEvent) {
+    event.preventDefault()
+    if (!projectId || !vfxFile) return
+    setBusy(true); setError(null)
+    try {
+      await createVfxReference(projectId, vfxFile, vfxName, vfxDescription, vfxFamily, vfxCategory)
+      setVfxName(''); setVfxDescription(''); setVfxFamily(''); setVfxCategory('custom'); setVfxFile(null)
+      await loadVfxReferences()
+    } catch (err: any) { setError(err.response?.data?.detail || t('Unable to create VFX reference')) }
+    finally { setBusy(false) }
+  }
+
+  async function removeVfxReference(referenceId: string) {
+    if (!projectId) return
+    setBusy(true); setError(null)
+    try { await deleteVfxReference(projectId, referenceId); await loadVfxReferences() }
+    catch (err: any) { setError(err.response?.data?.detail || t('Unable to delete VFX reference')) }
+    finally { setBusy(false) }
+  }
+
+  async function runVfxImport(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!projectId || !file) return
+    setBusy(true); setError(null)
+    try { setActiveAgentRun(await importVfxLibrary(projectId, file)); setOutputOpen(true) }
+    catch (err: any) { setError(err.response?.data?.detail || t('Unable to import VFX archive')) }
+    finally { setBusy(false) }
+  }
+
   async function startManualSceneConversation() {
     if (!projectId || !manualScene || !manualPrompt.trim()) return
     setBusy(true); setError(null)
@@ -259,7 +328,7 @@ export function ProjectWorkspacePage() {
     setBusy(true); setError(null)
     try {
       const applied = await applyAgentRun(projectId, activeAgentRun.run_id)
-      setWorkspace(applied.workspace); setActiveAgentRun(applied.run); setTab('breakdown')
+      setWorkspace(applied.workspace); setActiveAgentRun(applied.run); if (applied.run.run_type === 'vfx_import') { loadVfxReferences(); setTab('vfx') } else setTab(applied.run.run_type === 'prompt_generation' ? 'prompts' : 'breakdown')
     } catch (err: any) { setError(err.response?.data?.detail || t('Unable to apply Agent draft')) }
     finally { setBusy(false) }
   }
@@ -306,7 +375,7 @@ export function ProjectWorkspacePage() {
 
       {tab === 'breakdown' && <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-semibold">{t('Scene analysis')}</h2><p className="text-sm text-muted-foreground">{t('Script breakdown stops at scenes. Shot design is a separate downstream workflow.')}</p></div>{can('script:write') && workspace.scenes.length > 0 && <Button variant="outline" onClick={clearAllAnalysis} disabled={busy}><Trash2 />{t('Delete all analysis results')}</Button>}</div>
-        {workspace.scenes.length === 0 ? <Card><CardContent className="py-16 text-center text-sm text-muted-foreground">{t('Save a script and detect source scenes first.')}</CardContent></Card> : workspace.scenes.map((scene) => <Card key={scene.scene_id}><CardHeader><div className="flex flex-wrap items-start justify-between gap-3"><div><CardTitle>{t('Scene {number}: {title}', { number: scene.scene_number, title: scene.title })}</CardTitle>{scene.location_resolution_status === 'resolved_from_previous' && <Badge className="mt-2" variant="secondary">{t('Resolved from scene {number}: {title}', { number: scene.continuation_of_source_scene_number ?? '', title: scene.resolved_title ?? '' })}</Badge>}</div><div className="flex flex-wrap gap-2">{can('script:write') && <Button size="sm" variant="outline" onClick={() => setEditingScene(scene)}><Pencil />{t('Edit')}</Button>}{can('agent:run') && <Button size="sm" variant="outline" onClick={() => runSingleSceneAnalysis(scene)} disabled={busy}><RotateCcw />{t('Regenerate')}</Button>}{can('agent:run') && <Button size="sm" variant="secondary" onClick={() => { setManualScene(scene); setManualPrompt('') }} disabled={busy}><MessageSquare />{t('Refine with Agent')}</Button>}</div></div><p className="text-sm text-muted-foreground">{scene.summary || t('No scene analysis yet.')}</p></CardHeader><CardContent className="grid gap-4 text-sm md:grid-cols-2"><SceneField label={t('Narrative goal')} value={scene.narrative_goal} /><SceneField label={t('Conflict')} value={scene.conflict} /><SceneField label={t('Emotional shift')} value={scene.emotional_shift} /><SceneField label={t('Continuity notes')} value={scene.continuity_notes} /><SceneField label={t('Characters')} value={scene.characters?.join(' · ')} /><SceneField label={t('Props and special terms')} value={[...(scene.props || []), ...(scene.special_terms || [])].join(' · ')} /></CardContent></Card>)}
+        {workspace.scenes.length === 0 ? <Card><CardContent className="py-16 text-center text-sm text-muted-foreground">{t('Save a script and detect source scenes first.')}</CardContent></Card> : workspace.scenes.map((scene) => <Card key={scene.scene_id}><CardHeader><div className="flex flex-wrap items-start justify-between gap-3"><div><CardTitle>{t('Scene {number}: {title}', { number: scene.scene_number, title: scene.title })}</CardTitle>{scene.location_resolution_status === 'resolved_from_previous' && <Badge className="mt-2" variant="secondary">{t('Resolved from scene {number}: {title}', { number: scene.continuation_of_source_scene_number ?? '', title: scene.resolved_title ?? '' })}</Badge>}</div><div className="flex flex-wrap gap-2">{can('script:write') && <Button size="sm" variant="outline" onClick={() => setEditingScene(scene)}><Pencil />{t('Edit')}</Button>}{can('agent:run') && <Button size="sm" variant="outline" onClick={() => runSingleSceneAnalysis(scene)} disabled={busy}><RotateCcw />{t('Regenerate')}</Button>}{can('agent:run') && <Button size="sm" variant="secondary" onClick={() => { setManualScene(scene); setManualPrompt('') }} disabled={busy}><MessageSquare />{t('Refine with Agent')}</Button>}{can('agent:run') && scene.summary && <Button size="sm" variant="outline" onClick={() => runShotDesign(scene)} disabled={busy}><Clapperboard />{t('Design shots')}</Button>}</div></div><p className="text-sm text-muted-foreground">{scene.summary || t('No scene analysis yet.')}</p></CardHeader><CardContent className="grid gap-4 text-sm md:grid-cols-2"><SceneField label={t('Narrative goal')} value={scene.narrative_goal} /><SceneField label={t('Conflict')} value={scene.conflict} /><SceneField label={t('Emotional shift')} value={scene.emotional_shift} /><SceneField label={t('Continuity notes')} value={scene.continuity_notes} /><SceneField label={t('Characters')} value={scene.characters?.join(' · ')} /><SceneField label={t('Props and special terms')} value={[...(scene.props || []), ...(scene.special_terms || [])].join(' · ')} /></CardContent>{scene.shots.length > 0 && <div className="border-t px-6 py-4"><p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t('Shots')}</p><div className="space-y-2">{scene.shots.map((shot) => <div className="rounded-lg border bg-muted/20 p-3 text-sm" key={shot.shot_id}><div className="flex flex-wrap items-center gap-2"><Badge variant="secondary">#{shot.order}</Badge><span className="font-medium">{shot.task || shot.description}</span><span className="text-xs text-muted-foreground">{shot.shot_size || shot.camera} · {shot.duration_seconds}s</span></div>{shot.description && shot.description !== shot.task && <p className="mt-1 text-muted-foreground">{shot.description}</p>}{shot.action_chain && <p className="mt-1 text-xs text-muted-foreground">{t('Action')}: {shot.action_chain}</p>}{(shot.dialogue_covered?.length ?? 0) > 0 && <p className="mt-1 text-xs text-primary">{t('Dialogue')}: {shot.dialogue_covered?.join(' / ')}</p>}</div>)}</div></div>}</Card>)}
       </div>}
 
       {tab === 'knowledge' && <div className="grid gap-6 lg:grid-cols-[360px_1fr]"><Card><CardHeader><CardTitle>{t('New knowledge entry')}</CardTitle></CardHeader><CardContent><form className="space-y-3" onSubmit={createKnowledge}><Input required placeholder={t('Title')} value={knowledgeTitle} onChange={(e) => setKnowledgeTitle(e.target.value)} /><select className="h-10 w-full rounded-xl border bg-background px-3 text-sm" value={knowledgeKind} onChange={(event) => setKnowledgeKind(event.target.value)}>{['general', 'character', 'relationship', 'plot', 'asset', 'setting', 'style'].map((kind) => <option key={kind} value={kind}>{t(`Knowledge kind: ${kind}`)}</option>)}</select><Textarea required placeholder={t('Characters, world setting, visual style, rules...')} value={knowledgeContent} onChange={(e) => setKnowledgeContent(e.target.value)} /><Input placeholder={t('Tags, separated by commas')} value={knowledgeTags} onChange={(e) => setKnowledgeTags(e.target.value)} />{workspace.assets.length > 0 && <fieldset className="space-y-2"><legend className="text-sm font-medium">{t('Linked assets')}</legend>{workspace.assets.map((asset) => <label className="flex items-center gap-2 text-sm" key={asset.asset_id}><input type="checkbox" checked={knowledgeAssetIds.includes(asset.asset_id)} onChange={(event) => setKnowledgeAssetIds((current) => event.target.checked ? [...current, asset.asset_id] : current.filter((id) => id !== asset.asset_id))} />{asset.filename}</label>)}</fieldset>}<Button className="w-full" disabled={busy}>{t('Add entry')}</Button></form></CardContent></Card><div className="space-y-3"><Button variant="outline" onClick={() => projectId && runDownload(() => downloadKnowledge(projectId))} disabled={busy}><Download />{t('Download knowledge base')}</Button>{workspace.knowledge.length === 0 ? <Card><CardContent className="py-12 text-center text-sm text-muted-foreground">{t('No knowledge entries yet.')}</CardContent></Card> : workspace.knowledge.map((item) => <Card key={item.knowledge_id}><CardContent className="p-5"><div className="flex items-center justify-between gap-3"><p className="font-semibold">{item.title}</p><span className="text-xs text-muted-foreground">{t(`Knowledge kind: ${item.kind || 'general'}`)}</span></div><p className="mt-2 whitespace-pre-wrap text-sm text-muted-foreground">{item.content}</p><p className="mt-3 text-xs text-muted-foreground">{item.tags.join(' · ')}</p>{item.asset_ids.length > 0 && <p className="mt-1 text-xs text-primary">{t('Linked assets')}: {item.asset_ids.map((id) => workspace.assets.find((asset) => asset.asset_id === id)?.filename).filter(Boolean).join(' · ')}</p>}</CardContent></Card>)}</div></div>}
@@ -321,10 +390,32 @@ export function ProjectWorkspacePage() {
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{workspace.assets.map((asset) => <Card key={asset.asset_id} className={activeAssetId === asset.asset_id ? 'border-primary' : ''}><CardContent className="p-4"><div className="flex items-start gap-2"><input type="checkbox" aria-label={t('Select asset')} checked={selectedAssets.includes(asset.asset_id)} onChange={(event) => setSelectedAssets((current) => event.target.checked ? [...current, asset.asset_id] : current.filter((id) => id !== asset.asset_id))} /><button className="min-w-0 flex-1 text-left" onClick={() => setActiveAssetId(asset.asset_id)}><p className="truncate font-medium">{asset.filename}</p><p className="mt-1 text-xs text-muted-foreground">{asset.media_type} · {(asset.size_bytes / 1024 / 1024).toFixed(2)} MB</p></button></div><div className="mt-3 space-y-1">{asset.associations.map((item) => <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground" key={item.association_id}><button className="min-w-0 flex-1 text-left hover:text-foreground" onClick={() => { setActiveAssetId(asset.asset_id); setEditingAssociation({ assetId: asset.asset_id, associationId: item.association_id }); setAssociation({ episode_start: item.episode_start?.toString() || '', episode_end: item.episode_end?.toString() || '', scene_id: item.scene_id || '', knowledge_id: item.knowledge_id || '', entity_type: item.entity_type, entity_title: item.entity_title || '' }) }}>{t(`Asset link: ${item.entity_type}`)} {item.entity_title || ''} {item.episode_start ? `· ${t('Episode {episode}', { episode: item.episode_start })}${item.episode_end && item.episode_end !== item.episode_start ? `-${item.episode_end}` : ''}` : ''}</button><button aria-label={t('Remove association')} onClick={() => deleteAssociation(asset.asset_id, item.association_id)}><Trash2 className="h-3.5 w-3.5" /></button></div>)}</div><Button className="mt-3 w-full" size="sm" variant="outline" onClick={() => projectId && runDownload(() => downloadAsset(projectId, asset.asset_id, asset.filename))} disabled={busy}><Download />{t('Download')}</Button></CardContent></Card>)}</div>
       </div>}
 
-      {tab === 'prompts' && <div className="space-y-4"><Button variant="outline" onClick={() => projectId && runDownload(() => downloadPrompts(projectId))} disabled={busy}><Download />{t('Download prompts')}</Button>{workspace.generated_prompts.length === 0 ? <Card><CardContent className="py-16 text-center text-sm text-muted-foreground">{t('Generate a prompt from a shot. It will automatically become the immutable baseline for an annotation.')}</CardContent></Card> : workspace.generated_prompts.slice().reverse().map((prompt) => <Card key={prompt.prompt_id}><CardHeader><CardTitle>{t('Generated prompt')}</CardTitle><p className="text-xs text-muted-foreground">{new Date(prompt.generated_at).toLocaleString()} {prompt.annotation_id ? `· ${t('Linked to annotation')}` : ''}</p></CardHeader><CardContent><pre className="whitespace-pre-wrap font-sans text-sm leading-6">{prompt.content}</pre></CardContent></Card>)}</div>}
+      {tab === 'prompts' && <div className="space-y-4"><Button variant="outline" onClick={() => projectId && runDownload(() => downloadPrompts(projectId))} disabled={busy}><Download />{t('Download prompts')}</Button>{can('agent:run') && workspace.scenes.some((scene) => scene.shots.length > 0) && <Button variant="secondary" onClick={runPromptGeneration} disabled={busy}><WandSparkles />{t('Generate Batch prompts')}</Button>}{workspace.generated_prompts.length === 0 ? <Card><CardContent className="py-16 text-center text-sm text-muted-foreground">{t('Generate a prompt from a shot. It will automatically become the immutable baseline for an annotation.')}</CardContent></Card> : workspace.generated_prompts.slice().reverse().map((prompt) => <Card key={prompt.prompt_id}><CardHeader><CardTitle>{t('Generated prompt')}</CardTitle><p className="text-xs text-muted-foreground">{new Date(prompt.generated_at).toLocaleString()} {prompt.annotation_id ? `· ${t('Linked to annotation')}` : ''}</p></CardHeader><CardContent><pre className="whitespace-pre-wrap font-sans text-sm leading-6">{prompt.content}</pre></CardContent></Card>)}</div>}
+      {tab === 'vfx' && <div className="space-y-4">
+        <Card><CardHeader><CardTitle>{t('VFX reference library')}</CardTitle><p className="text-xs text-muted-foreground">{t('Project-specific VFX references shared with the shot-design and prompt-generation agents.')}</p></CardHeader><CardContent className="space-y-4">
+          {can('assets:write') && <form className="grid gap-4 md:grid-cols-[240px_1fr]" onSubmit={submitVfxReference}>
+            <div className="space-y-3">
+              <label className="relative grid h-36 cursor-pointer place-items-center overflow-hidden rounded-xl border border-dashed text-center text-xs text-muted-foreground transition-colors hover:bg-accent">
+                {vfxFile ? <img src={URL.createObjectURL(vfxFile)} alt="" className="absolute inset-0 h-full w-full object-cover" /> : <span className="px-3">{t('Choose an image (PNG/JPG/WEBP)')}</span>}
+                <input type="file" accept=".png,.jpg,.jpeg,.webp" className="hidden" onChange={(event) => setVfxFile(event.target.files?.[0] || null)} />
+              </label>
+              <Input required placeholder={t('Reference name')} value={vfxName} onChange={(event) => setVfxName(event.target.value)} />
+              <Input placeholder={t('FX family tag, e.g. {FX:energy-burst}')} value={vfxFamily} onChange={(event) => setVfxFamily(event.target.value)} />
+              <Input placeholder={t('Category')} value={vfxCategory} onChange={(event) => setVfxCategory(event.target.value)} />
+            </div>
+            <div className="flex flex-col gap-3">
+              <Textarea required placeholder={t('Reusable visual properties: behavior, material, light, particles, scale...')} value={vfxDescription} onChange={(event) => setVfxDescription(event.target.value)} className="min-h-36 flex-1" />
+              <Button disabled={busy || !vfxFile}><ImagePlus />{t('Add reference')}</Button>
+            </div>
+          </form>}
+          {can('agent:run') && <label className="flex cursor-pointer flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 transition-colors hover:bg-accent"><span className="max-w-xl text-sm text-muted-foreground">{t('Import an external VFX knowledge base (.zip with index documents and images) — the Agent parses it into reviewable entries.')}</span><span className="flex items-center gap-2 text-sm font-medium text-primary"><Upload className="h-4 w-4" />{t('Import archive')}</span><input type="file" accept=".zip" className="hidden" onChange={runVfxImport} /></label>}
+        </CardContent></Card>
+        {vfxReferences.length === 0 ? <Card><CardContent className="py-16 text-center text-sm text-muted-foreground">{t('No VFX references yet.')}</CardContent></Card> : <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{vfxReferences.map((reference) => <Card key={reference.reference_id} className="overflow-hidden"><CardContent className="p-4"><VfxReferenceThumb projectId={projectId || ''} reference={reference} /><div className="mt-3 flex items-start justify-between gap-2"><div className="min-w-0"><p className="truncate text-sm font-semibold">{reference.name}</p><p className="truncate text-xs text-muted-foreground">{reference.category}{reference.fx_family ? ` · ${reference.fx_family}` : ''} · {reference.source === 'import' ? t('Imported') : t('Manual')}</p></div>{can('assets:write') && <Button variant="ghost" size="icon" onClick={() => removeVfxReference(reference.reference_id)} disabled={busy} aria-label={t('Delete')}><Trash2 className="h-3.5 w-3.5" /></Button>}</div><p className="mt-2 whitespace-pre-wrap text-xs leading-5 text-muted-foreground">{reference.description}</p>{reference.exclude && <p className="mt-1 text-xs text-destructive">{t('Exclude')}: {reference.exclude}</p>}</CardContent></Card>)}</div>}
+      </div>}
+        {projectId && <VfxDraftsPanel projectId={projectId} canWrite={can('assets:write')} references={vfxReferences} onReferencesChanged={loadVfxReferences} onError={(message) => setError(message)} />}
       {editingScene && <SceneEditDialog scene={editingScene} busy={busy} onClose={() => setEditingScene(null)} onSave={saveSceneChanges} />}
       {manualScene && <div className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4"><Card className="w-full max-w-2xl"><CardHeader><div className="flex items-center justify-between"><CardTitle>{t('Refine scene {number} with Agent', { number: manualScene.scene_number })}</CardTitle><Button variant="ghost" size="icon" onClick={() => setManualScene(null)}><X /></Button></div><p className="text-sm text-muted-foreground">{t('The Agent can read the full script and this scene analysis. Source names, dialogue, and source wording remain protected.')}</p></CardHeader><CardContent className="space-y-3"><Textarea className="min-h-36" value={manualPrompt} onChange={(event) => setManualPrompt(event.target.value)} placeholder={t('Tell the Agent what should be improved...')} /><div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setManualScene(null)}>{t('Cancel')}</Button><Button onClick={startManualSceneConversation} disabled={busy || !manualPrompt.trim()}><Bot />{t('Create Agent conversation')}</Button></div></CardContent></Card></div>}
-      {outputOpen && activeAgentRun && <AgentOutputDialog run={activeAgentRun} busy={busy} canApply={can('script:write')} onApply={applyActiveAgentRun} onMessage={continueActiveConversation} onClose={() => setOutputOpen(false)} />}
+      {outputOpen && activeAgentRun && <AgentOutputDialog run={activeAgentRun} busy={busy} canApply={activeAgentRun.run_type === 'prompt_generation' ? can('prompts:write') : activeAgentRun.run_type === 'vfx_import' ? can('assets:write') : can('script:write')} onApply={applyActiveAgentRun} onMessage={continueActiveConversation} onClose={() => setOutputOpen(false)} />}
     </div>
   )
 }
@@ -379,5 +470,43 @@ function AgentOutputDialog({ run, busy, canApply, onApply, onMessage, onClose }:
   const { t } = useLanguage()
   const [message, setMessage] = useState('')
   const output = run.output?.map((item) => item.content).join('') || t('Waiting for AI output...')
-  return <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true"><div className="flex h-[min(90vh,820px)] w-full max-w-5xl flex-col border bg-background shadow-xl"><div className="flex items-center justify-between border-b px-4 py-3"><div className="flex items-center gap-2"><Monitor className="h-4 w-4" /><div><p className="font-semibold">{t('Agent scene-analysis draft')}</p><p className="text-xs text-muted-foreground">{run.model} · {t(run.status)}</p></div></div><Button variant="ghost" size="icon" onClick={onClose} aria-label={t('Close')}><X /></Button></div><div className="grid min-h-0 flex-1 md:grid-cols-[1fr_1fr]"><pre className="min-h-48 overflow-auto bg-zinc-950 p-4 font-mono text-xs leading-5 text-zinc-100 whitespace-pre-wrap">{output}</pre><div className="overflow-auto p-4"><p className="text-sm font-medium">{t('Review scenes, knowledge, and entity mappings before applying.')}</p>{run.result ? <div className="mt-3 space-y-3"><div className="flex flex-wrap gap-2"><Badge variant="secondary">{t('{count} scene drafts', { count: run.result.scenes.length })}</Badge><Badge variant="secondary">{t('{count} knowledge drafts', { count: run.result.knowledge.length })}</Badge><Badge variant="secondary">{t('{count} mapping proposals', { count: run.result.entity_mapping_proposals.length })}</Badge></div>{run.result.scenes.map((scene) => <div className="rounded-xl border p-3" key={scene.source_scene_number}><p className="font-medium">{t('Scene {number}: {title}', { number: scene.source_scene_number, title: scene.title })}</p>{scene.resolved_scene_title !== scene.title && <p className="text-xs text-primary">{t('Resolved scene title')}: {scene.resolved_scene_title}</p>}<p className="mt-2 text-sm text-muted-foreground">{scene.summary}</p></div>)}</div> : <p className="mt-4 text-sm text-muted-foreground">{t('The structured draft will appear when the Agent finishes.')}</p>}</div></div>{run.run_type === 'manual_scene_refinement' && <div className="flex gap-2 border-t p-3"><Textarea className="min-h-10 flex-1" value={message} onChange={(event) => setMessage(event.target.value)} placeholder={t('Continue refining this scene...')} disabled={run.status === 'running'} /><Button onClick={async () => { await onMessage(message); setMessage('') }} disabled={busy || run.status === 'running' || !message.trim()}>{t('Send')}</Button></div>}{run.error && <div className="border-t border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">{run.error}</div>}<div className="flex justify-end gap-2 border-t p-3">{run.applied_at ? <Badge>{t('Applied')}</Badge> : run.status === 'completed' && run.result && canApply && <Button onClick={onApply} disabled={busy}>{t('Apply draft to project')}</Button>}<Button variant="outline" onClick={onClose}>{t('Close')}</Button></div></div></div>
+  const title = run.run_type === 'vfx_import' ? t('Agent VFX-import draft') : run.run_type === 'shot_design' ? t('Agent shot-design draft') : run.run_type === 'prompt_generation' ? t('Agent prompt-generation draft') : t('Agent scene-analysis draft')
+  const hint = run.run_type === 'vfx_import' ? t('Review the proposed reference entries before applying.') : run.run_type === 'shot_design' ? t('Review the shot plan and Batch grouping before applying.') : run.run_type === 'prompt_generation' ? t('Review the Batch prompts before applying.') : t('Review scenes, knowledge, and entity mappings before applying.')
+  let resultView: ReactNode = null
+  if (run.result) {
+    if (run.run_type === 'shot_design') {
+      const shots = run.result.shots ?? []
+      const batches = run.result.batches ?? []
+      resultView = <div className="mt-3 space-y-3"><div className="flex flex-wrap gap-2"><Badge variant="secondary">{t('{count} shots', { count: shots.length })}</Badge><Badge variant="secondary">{t('{count} batches', { count: batches.length })}</Badge></div>{shots.map((shot) => <div className="rounded-xl border p-3" key={`${shot.source_scene_number}-${shot.order}`}><div className="flex flex-wrap items-center gap-2"><Badge variant="secondary">S{shot.source_scene_number} ? #{shot.order}</Badge><span className="text-sm font-medium">{shot.task}</span><span className="text-xs text-muted-foreground">{shot.shot_size} ? {shot.camera_movement} ? {shot.duration_seconds}s</span></div><p className="mt-2 text-sm text-muted-foreground">{shot.description}</p></div>)}</div>
+    } else if (run.run_type === 'prompt_generation') {
+      const prompts = run.result.batch_prompts ?? []
+      resultView = <div className="mt-3 space-y-3"><div className="flex flex-wrap gap-2"><Badge variant="secondary">{t('{count} Batch prompts', { count: prompts.length })}</Badge></div>{prompts.map((item) => <div className="rounded-xl border p-3" key={`${item.source_scene_number}-${item.batch_index}`}><div className="flex flex-wrap items-center gap-2"><Badge variant="secondary">{t('Episode {episode}', { episode: item.episode })} ? Batch {item.batch_index}</Badge><span className="text-xs text-muted-foreground">{item.estimated_seconds}s ? {t('Shots')}: {item.shot_orders.join(', ')}</span></div><pre className="mt-2 whitespace-pre-wrap font-sans text-sm leading-6 text-muted-foreground">{item.content}</pre></div>)}</div>
+    } else if (run.run_type === 'vfx_import') {
+      const entries = run.result.entries ?? []
+      resultView = <div className="mt-3 space-y-3"><div className="flex flex-wrap gap-2"><Badge variant="secondary">{t('{count} reference entries', { count: entries.length })}</Badge></div>{entries.map((entry) => <div className="rounded-xl border p-3" key={entry.file}><div className="flex flex-wrap items-center gap-2"><Badge variant="secondary">{entry.category}</Badge><span className="text-sm font-medium">{entry.name}</span>{entry.fx_family && <span className="text-xs text-primary">{entry.fx_family}</span>}</div><p className="mt-1 break-all text-xs text-muted-foreground">{entry.file}</p><p className="mt-2 text-sm text-muted-foreground">{entry.description}</p>{entry.exclude && <p className="mt-1 text-xs text-destructive">{t('Exclude')}: {entry.exclude}</p>}</div>)}</div>
+    } else {
+      const scenes = run.result.scenes ?? []
+      const knowledge = run.result.knowledge ?? []
+      const proposals = run.result.entity_mapping_proposals ?? []
+      resultView = <div className="mt-3 space-y-3"><div className="flex flex-wrap gap-2"><Badge variant="secondary">{t('{count} scene drafts', { count: scenes.length })}</Badge><Badge variant="secondary">{t('{count} knowledge drafts', { count: knowledge.length })}</Badge><Badge variant="secondary">{t('{count} mapping proposals', { count: proposals.length })}</Badge></div>{scenes.map((scene) => <div className="rounded-xl border p-3" key={scene.source_scene_number}><p className="font-medium">{t('Scene {number}: {title}', { number: scene.source_scene_number, title: scene.title })}</p>{scene.resolved_scene_title !== scene.title && <p className="text-xs text-primary">{t('Resolved scene title')}: {scene.resolved_scene_title}</p>}<p className="mt-2 text-sm text-muted-foreground">{scene.summary}</p></div>)}</div>
+    }
+  }
+  return <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true"><div className="flex h-[min(90vh,820px)] w-full max-w-5xl flex-col border bg-background shadow-xl"><div className="flex items-center justify-between border-b px-4 py-3"><div className="flex items-center gap-2"><Monitor className="h-4 w-4" /><div><p className="font-semibold">{title}</p><p className="text-xs text-muted-foreground">{run.model} ? {t(run.status)}</p></div></div><Button variant="ghost" size="icon" onClick={onClose} aria-label={t('Close')}><X /></Button></div><div className="grid min-h-0 flex-1 md:grid-cols-[1fr_1fr]"><pre className="min-h-48 overflow-auto bg-zinc-950 p-4 font-mono text-xs leading-5 text-zinc-100 whitespace-pre-wrap">{output}</pre><div className="overflow-auto p-4"><p className="text-sm font-medium">{hint}</p>{run.result ? resultView : <p className="mt-4 text-sm text-muted-foreground">{t('The structured draft will appear when the Agent finishes.')}</p>}</div></div>{run.run_type === 'manual_scene_refinement' && <div className="flex gap-2 border-t p-3"><Textarea className="min-h-10 flex-1" value={message} onChange={(event) => setMessage(event.target.value)} placeholder={t('Continue refining this scene...')} disabled={run.status === 'running'} /><Button onClick={async () => { await onMessage(message); setMessage('') }} disabled={busy || run.status === 'running' || !message.trim()}>{t('Send')}</Button></div>}{run.error && <div className="border-t border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">{run.error}</div>}<div className="flex justify-end gap-2 border-t p-3">{run.applied_at ? <Badge>{t('Applied')}</Badge> : run.status === 'completed' && run.result && canApply && <Button onClick={onApply} disabled={busy}>{t('Apply draft to project')}</Button>}<Button variant="outline" onClick={onClose}>{t('Close')}</Button></div></div></div>
+}
+
+function VfxReferenceThumb({ projectId, reference }: { projectId: string; reference: VfxReference }) {
+  const [url, setUrl] = useState<string | null>(null)
+  useEffect(() => {
+    let active = true
+    let objectUrl = ''
+    const token = localStorage.getItem('token')
+    fetch(vfxReferenceFileUrl(projectId, reference.reference_id), { headers: token ? { Authorization: `Bearer ${token}` } : {} })
+      .then((response) => (response.ok ? response.blob() : Promise.reject(new Error('fetch failed'))))
+      .then((blob) => { if (active) { objectUrl = URL.createObjectURL(blob); setUrl(objectUrl) } })
+      .catch(() => undefined)
+    return () => { active = false; if (objectUrl) URL.revokeObjectURL(objectUrl) }
+  }, [projectId, reference.reference_id])
+  return url
+    ? <img src={url} alt={reference.name} className="h-36 w-full rounded-xl object-cover" />
+    : <div className="grid h-36 w-full place-items-center rounded-xl bg-muted px-3 text-center text-xs text-muted-foreground">{reference.filename}</div>
 }

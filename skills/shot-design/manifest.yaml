@@ -1,0 +1,23 @@
+id: shot-design
+title: Shot Design
+version: 1.0.0
+stages:
+  - shot_design
+inputs:
+  - active_script_revision
+  - source_registry
+  - scene_analysis
+  - project_contract
+  - production_configuration
+  - knowledge
+  - linked_assets
+outputs:
+  - scene_shots_draft
+apply_mode: review_required
+references:
+  - references/shot-design-method.md
+  - references/camera-movement-guide.md
+  - references/dialogue-pacing-guide.md
+  - references/action-scene-guide.md
+  - references/emotional-beat-guide.md
+  - references/multi-character-staging-guide.md

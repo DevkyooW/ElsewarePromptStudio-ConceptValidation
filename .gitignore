@@ -24,6 +24,9 @@ opencode-runner/node_modules/
 # Runtime state and generated assets
 data/
 .sessions/
+
+# Reference clones of external skill repos (not part of the app)
+.skill-ref/
 logs/
 *.log
 *.bak

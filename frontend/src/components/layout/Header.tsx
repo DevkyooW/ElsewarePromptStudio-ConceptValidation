@@ -47,18 +47,18 @@ export function Header() {
       : t('System ready')
 
   return (
-    <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-border/60 bg-background/70 px-6 backdrop-blur-md transition-colors">
+    <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between border-b border-border/60 bg-background/70 px-3 backdrop-blur-md transition-colors sm:h-16 sm:px-6">
       <div className="flex items-center gap-3">
         <div className="flex items-center gap-2.5">
           <div className="bg-brand-gradient grid h-8 w-8 place-items-center rounded-xl shadow-sm">
-            <Sparkles className="h-4 w-4 text-white" />
+            <Sparkles className="h-4 w-4 banner-fg" />
           </div>
-          <div className="flex flex-col leading-tight">
-            <span className="text-sm font-semibold tracking-tight">
+          <div className="hidden flex-col leading-tight min-[390px]:flex">
+            <span className="max-w-36 truncate text-sm font-semibold tracking-tight sm:max-w-none">
               Elseware Prompt Studio
             </span>
             <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-              v0.1.12
+              v0.1.19
             </span>
           </div>
         </div>
@@ -98,9 +98,9 @@ export function Header() {
           {notificationCount > 0 && <span className="absolute -right-1 -top-1 grid min-h-5 min-w-5 place-items-center rounded-full bg-destructive px-1 text-[9px] font-bold text-destructive-foreground">{notificationCount > 99 ? '99+' : notificationCount}</span>}
         </button>
 
-        <LanguageToggle />
+        <div className="hidden sm:block"><LanguageToggle /></div>
         <ThemeToggle />
-        <AccentColorPicker />
+        <div className="hidden lg:block"><AccentColorPicker /></div>
         <button aria-label={t('My account')} title={t('My account')} onClick={() => navigate('/account')} className="btn-press inline-flex h-9 w-9 items-center justify-center rounded-full border bg-card/60 text-muted-foreground shadow-sm backdrop-blur transition-colors hover:bg-card hover:text-foreground"><UserRound className="h-4 w-4" /></button>
         <button
           aria-label={t('Sign out')}
@@ -108,7 +108,7 @@ export function Header() {
             logout()
             navigate('/login')
           }}
-          className="btn-press relative inline-flex h-9 w-9 items-center justify-center rounded-full border bg-card/60 text-muted-foreground shadow-sm backdrop-blur transition-colors hover:bg-card hover:text-foreground"
+          className="btn-press relative hidden h-9 w-9 items-center justify-center rounded-full border bg-card/60 text-muted-foreground shadow-sm backdrop-blur transition-colors hover:bg-card hover:text-foreground sm:inline-flex"
         >
           <LogOut className="h-4 w-4" />
         </button>

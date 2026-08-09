@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, useCallback } from 'react'
 import { updateMyPreferences, type AccountPreferences } from '@/api/auth'
 import { useAuthStore } from '@/stores/authStore'
+import { brandScaleFromAccent, pickReadableForeground } from '@/lib/color'
 
 export type Theme = 'light' | 'dark' | 'system'
 export type ResolvedTheme = 'light' | 'dark'
@@ -54,10 +55,21 @@ function applyAccent(hsl: string) {
   const [hue = '8', saturation = '82%', lightness = '52%'] = hsl.split(/\s+/)
   const root = document.documentElement
   const dark = root.classList.contains('dark')
-  root.style.setProperty('--primary', `${hue} ${saturation} ${dark ? `${Math.min(78, Number(lightness.replace('%', '')) + 10)}%` : lightness}`)
-  root.style.setProperty('--ring', root.style.getPropertyValue('--primary'))
+  const primary = `${hue} ${saturation} ${dark ? `${Math.min(78, Number(lightness.replace('%', '')) + 10)}%` : lightness}`
+  root.style.setProperty('--primary', primary)
+  root.style.setProperty('--ring', primary)
   root.style.setProperty('--accent', `${hue} ${Math.min(50, Number(saturation.replace('%', '')))}% ${dark ? '18%' : '96%'}`)
   root.style.setProperty('--accent-foreground', `${hue} ${saturation} ${dark ? '78%' : '30%'}`)
+  // Contrast detection: pick a readable foreground for solid primary surfaces
+  root.style.setProperty('--primary-foreground', pickReadableForeground([primary]))
+  // Personalized brand ramp derived from the accent color
+  const brand = brandScaleFromAccent(hsl)
+  for (const [step, value] of Object.entries(brand)) {
+    root.style.setProperty(`--brand-${step}`, value)
+  }
+  // Banner/title adaptive black-white text via contrast detection
+  const stops = dark ? [brand['700'], brand['900']] : [brand['600'], brand['800']]
+  root.style.setProperty('--banner-foreground', pickReadableForeground(stops))
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null)

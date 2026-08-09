@@ -1,4 +1,4 @@
-"""
+﻿"""
 Elseware Prompt Studio - FastAPI Application Entry Point
 """
 
@@ -63,6 +63,11 @@ from .api.projects import router as projects_router
 from .api.users import router as users_router
 from .api.system import router as system_router
 from .api.agent_runs import router as agent_runs_router
+from .api.vfx_library import router as vfx_library_router
+from .api.vfx_drafts import router as vfx_drafts_router
+from .api.imagegen_hub import router as imagegen_hub_router
+from .api.image_tasks import router as image_tasks_router
+from .api.image_quotas import router as image_quotas_router
 
 app.include_router(auth_router)
 app.include_router(config_router)
@@ -71,6 +76,11 @@ app.include_router(projects_router)
 app.include_router(users_router)
 app.include_router(system_router)
 app.include_router(agent_runs_router)
+app.include_router(vfx_library_router)
+app.include_router(vfx_drafts_router)
+app.include_router(imagegen_hub_router)
+app.include_router(image_tasks_router)
+app.include_router(image_quotas_router)
 
 # Annotation module
 from .api.annotations import router as annotations_router
@@ -108,10 +118,19 @@ async def startup_event():
     try:
         from .services.project_agent_service import project_agent_service
         recovered = project_agent_service.recover_interrupted_runs()
+        from .services.vfx_draft_service import vfx_draft_service
+        vfx_draft_service.recover_interrupted()
         if recovered:
             logger.warning("Recovered %d interrupted project Agent run(s)", recovered)
     except Exception as e:
         logger.warning(f"Failed to recover persisted project Agent runs: {e}")
+
+    try:
+        from .services.image_generation_queue import image_generation_queue
+        image_generation_queue.recover()
+        logger.info("Image generation queue recovered (max_concurrent=3)")
+    except Exception as e:
+        logger.warning(f"Failed to recover image generation queue: {e}")
 
     # Start background comparison task manager
     try:
@@ -145,6 +164,11 @@ async def shutdown_event():
         await agent_service.stop()
     except Exception as e:  # noqa: BLE001
         logger.warning(f"Error during Agent SDK shutdown: {e}")
+    try:
+        from .services.image_generation_queue import image_generation_queue
+        await image_generation_queue.stop()
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"Error during image generation queue shutdown: {e}")
 
 
 # ==================== Health & Root ====================
@@ -188,3 +212,4 @@ async def global_exception_handler(request: Request, exc: Exception):
         status_code=500,
         content={"detail": "Internal server error"},
     )
+

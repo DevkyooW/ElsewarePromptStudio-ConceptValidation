@@ -1,0 +1,12 @@
+id: vfx-import
+title: VFX Library Import
+version: 1.0.0
+stages:
+  - vfx_import
+inputs:
+  - vfx_archive_manifest
+  - vfx_archive_documents
+outputs:
+  - vfx_reference_proposals
+apply_mode: review_required
+references: []

@@ -99,14 +99,14 @@ export function AnnotationList() {
         <div className="bg-brand-gradient px-8 py-10 md:px-12 md:py-12">
           <div className="flex flex-col items-start justify-between gap-6 md:flex-row md:items-center">
             <div className="max-w-xl">
-              <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-white/30 bg-white/15 px-3 py-1 text-xs font-medium text-white backdrop-blur">
+              <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-white/30 bg-white/15 px-3 py-1 text-xs font-medium banner-fg backdrop-blur">
                 <Sparkles className="h-3 w-3" />
                 <span>{t('Annotation workspace')}</span>
               </div>
-              <h1 className="text-3xl font-bold tracking-tight text-white md:text-4xl">
+              <h1 className="text-3xl font-bold tracking-tight banner-fg md:text-4xl">
                 {t('Annotations')}
               </h1>
-              <p className="mt-2 text-sm text-white/80 md:text-base">
+              <p className="mt-2 text-sm banner-fg-muted md:text-base">
                 {t('Track prompt edits, run AI comparisons across 7 quality dimensions, and export curated data for fine-tuning.')}
               </p>
             </div>

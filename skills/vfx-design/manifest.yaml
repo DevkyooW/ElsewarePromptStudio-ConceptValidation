@@ -1,0 +1,19 @@
+id: vfx-design
+title: VFX Design
+version: 1.0.0
+stages:
+  - shot_design
+  - prompt_generation
+inputs:
+  - scene_shots
+  - project_contract
+  - production_configuration
+  - linked_assets
+  - vfx_library_catalog
+outputs:
+  - vfx_shot_revisions
+  - vfx_reference_selections
+apply_mode: review_required
+references:
+  - references/vfx-library/README.md
+  - references/vfx-library/vfx-shot-design-principles.md

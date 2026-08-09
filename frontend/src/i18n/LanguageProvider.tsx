@@ -680,6 +680,7 @@ const zhCN: Record<string, string> = {
   'Resolution': '分辨率',
   'Resolution Tier': '分辨率倍率',
   'Resolution tier mode': '倍率模式',
+  'Exact resolution mode': '分辨率模式',
   'Send size as 1K, 1.5K or 2K. Disable for exact pixel dimensions.': '以 1K、1.5K 或 2K 发送 size；关闭后使用精确像素尺寸。',
   'Configure': '配置',
   'Model Capabilities': '模型能力',

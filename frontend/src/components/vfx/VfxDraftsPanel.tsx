@@ -5,6 +5,7 @@ import { Badge } from '@/components/ui/Badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
 import { Input } from '@/components/ui/Input'
 import { Textarea } from '@/components/ui/Textarea'
+import { Switch } from '@/components/ui/Switch'
 import { useLanguage } from '@/i18n/LanguageProvider'
 import type { VfxReference } from '@/api/projects'
 import {
@@ -198,7 +199,7 @@ export function VfxDraftsPanel({ projectId, canWrite, references, onReferencesCh
                   <option value="">{t('Select a model')}</option>
                   {status?.models.map((model) => <option key={`${model.provider_id}/${model.model_id}`} value={`${model.provider_id}/${model.model_id}`}>{model.display}</option>)}
                 </select>
-                <label className="flex items-center justify-between gap-2 text-xs"><span>{t('Resolution tier mode')}</span><input type="checkbox" checked={useResolutionTier} onChange={(event) => { setUseResolutionTier(event.target.checked); setImageSize(event.target.checked ? '2K' : '1024x1024') }} /></label>
+                <div className="flex items-center justify-between gap-2 text-xs"><span>{useResolutionTier ? t('Resolution tier mode') : t('Exact resolution mode')}</span><Switch className="scale-90" checked={useResolutionTier} onCheckedChange={(checked) => { setUseResolutionTier(checked); setImageSize(checked ? '2K' : '1024x1024') }} aria-label={t('Resolution tier mode')} /></div>
                 <select className="h-9 w-full rounded-lg border bg-background px-2 text-sm" value={imageSize} onChange={(event) => setImageSize(event.target.value)}>
                   {(useResolutionTier ? ['1K', '1.5K', '2K'] : ['1024x1024', '1536x1024', '1024x1536', '2048x2048']).map((size) => <option key={size} value={size}>{size}</option>)}
                 </select>

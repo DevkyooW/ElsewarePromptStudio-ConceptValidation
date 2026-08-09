@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
 import { Input } from '@/components/ui/Input'
 import { Textarea } from '@/components/ui/Textarea'
+import { Switch } from '@/components/ui/Switch'
 import { Badge } from '@/components/ui/Badge'
 import { useLanguage } from '@/i18n/LanguageProvider'
 import { useImageGenStore, type GenMode } from '@/stores/imagegenStore'
@@ -338,7 +339,7 @@ export function ImageGenPanel({ onRefresh }: Props) {
               )}
 
               <div className="rounded-xl border bg-muted/20 p-3">
-                <label className="flex cursor-pointer items-center justify-between gap-3 text-sm"><span><span className="block font-medium">{t('Resolution tier mode')}</span><span className="block text-xs text-muted-foreground">{t('Send size as 1K, 1.5K or 2K. Disable for exact pixel dimensions.')}</span></span><input type="checkbox" checked={useResolutionTier} onChange={(event) => setUseResolutionTier(event.target.checked)} /></label>
+                <div className="flex items-center justify-between gap-3 text-sm"><button type="button" className="min-w-0 text-left" onClick={() => setUseResolutionTier((value) => !value)}><span className="block font-medium">{useResolutionTier ? t('Resolution tier mode') : t('Exact resolution mode')}</span><span className="block text-xs text-muted-foreground">{t('Send size as 1K, 1.5K or 2K. Disable for exact pixel dimensions.')}</span></button><Switch checked={useResolutionTier} onCheckedChange={setUseResolutionTier} aria-label={t('Resolution tier mode')} /></div>
               </div>
 
               <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-3">

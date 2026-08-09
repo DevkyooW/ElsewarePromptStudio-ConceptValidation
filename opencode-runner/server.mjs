@@ -1,4 +1,6 @@
 import { createServer } from 'node:http'
+import { mkdir, rm } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
 import { createOpencode } from '@opencode-ai/sdk/v2'
 import Ajv from 'ajv'
 
@@ -6,6 +8,8 @@ const port = Number.parseInt(process.env.PORT || '4095', 10)
 const maxBodyBytes = 2 * 1024 * 1024
 const activeRuns = new Map()
 const cancelledRuns = new Set()
+const sandboxRoot = process.env.SANDBOX_ROOT || '/sandbox/runs'
+const runTimeoutMs = Number.parseInt(process.env.RUN_TIMEOUT_MS || '180000', 10)
 
 function sendJson(response, status, body) {
   response.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
@@ -88,6 +92,8 @@ async function executeRun(body) {
   if (externalRunId && cancelledRuns.has(externalRunId)) throw new Error('OpenCode run was terminated')
   const providerId = 'elseware-9router'
   const modelId = body.provider.model
+  const runDirectory = `${sandboxRoot}/${(externalRunId || randomUUID()).replace(/[^A-Za-z0-9_-]/g, '_')}`
+  await mkdir(runDirectory, { recursive: true, mode: 0o700 })
   const npm = body.provider.protocol === 'anthropic' ? '@ai-sdk/anthropic' : '@ai-sdk/openai-compatible'
   const providerConfig = {
     npm,
@@ -99,10 +105,16 @@ async function executeRun(body) {
     models: { [modelId]: { name: modelId } },
   }
 
-  const opencode = await createOpencode({
-    hostname: '127.0.0.1',
-    port: 4096,
-    config: {
+  // The OpenCode subprocess inherits cwd. Start it inside an empty per-run
+  // workspace so project discovery cannot scan /app, node_modules, or mounts.
+  const serviceDirectory = process.cwd()
+  process.chdir(runDirectory)
+  let opencode
+  try {
+    opencode = await createOpencode({
+      hostname: '127.0.0.1',
+      port: 4096,
+      config: {
       provider: { [providerId]: providerConfig },
       enabled_providers: [providerId],
       model: `${providerId}/${modelId}`,
@@ -116,8 +128,11 @@ async function executeRun(body) {
         external_directory: 'deny',
         webfetch: 'deny',
       },
-    },
-  })
+      },
+    })
+  } finally {
+    process.chdir(serviceDirectory)
+  }
 
   try {
     const session = unwrap(await opencode.client.session.create({
@@ -138,14 +153,21 @@ async function executeRun(body) {
       parts: [{ type: 'text', text: body.prompt }],
     }
     if (body.schema) promptBody.format = { type: 'json_schema', schema: body.schema }
-    const message = await opencode.client.session.prompt({
-      sessionID: session.id,
-      ...promptBody,
-    })
+    let timeout
+    const message = await Promise.race([
+      opencode.client.session.prompt({ sessionID: session.id, ...promptBody }),
+      new Promise((_, reject) => {
+        timeout = setTimeout(async () => {
+          try { await opencode.client.session.abort({ sessionID: session.id }) } catch { /* Server cleanup follows. */ }
+          reject(new Error(`OpenCode run exceeded ${Math.round(runTimeoutMs / 1000)} seconds`))
+        }, runTimeoutMs)
+      }),
+    ]).finally(() => clearTimeout(timeout))
     return extractResult(message, body.schema || null)
   } finally {
     if (externalRunId) activeRuns.delete(externalRunId)
     opencode.server.close()
+    await rm(runDirectory, { recursive: true, force: true })
   }
 }
 

@@ -126,6 +126,23 @@ services:
     container_name: elseware-opencode-runner
     environment:
       - PORT=4095
+      - HOME=/sandbox/home
+      - XDG_CONFIG_HOME=/sandbox/config
+      - XDG_CACHE_HOME=/sandbox/cache
+      - XDG_DATA_HOME=/sandbox/data
+      - SANDBOX_ROOT=/sandbox/runs
+      - RUN_TIMEOUT_MS=180000
+    read_only: true
+    tmpfs:
+      - /sandbox:rw,noexec,nosuid,nodev,size=256m,uid=1000,gid=1000,mode=0700
+      - /tmp:rw,noexec,nosuid,nodev,size=64m,uid=1000,gid=1000,mode=0700
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 512m
+    cpus: 1.0
     expose:
       - "4095"
     healthcheck:

@@ -20,9 +20,13 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   response => response,
   error => {
-    if (error.response?.status === 401) {
+    const requestUrl = String(error.config?.url || '')
+    const isCredentialSubmission = requestUrl.endsWith('/api/auth/login') || requestUrl.endsWith('/api/auth/register')
+    if (error.response?.status === 401 && !isCredentialSubmission) {
       localStorage.removeItem('token')
-      window.location.href = '/login'
+      if (window.location.pathname !== '/login') {
+        window.location.replace('/login')
+      }
     }
     return Promise.reject(error)
   }

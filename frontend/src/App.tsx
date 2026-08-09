@@ -1,5 +1,6 @@
 ﻿import { lazy, Suspense, useEffect, useState } from 'react'
 import { Routes, Route, Navigate, useNavigate } from 'react-router-dom'
+import axios from 'axios'
 import { AppLayout } from '@/components/layout/AppLayout'
 import { useAppStore } from '@/stores/appStore'
 import { useAuthStore } from '@/stores/authStore'
@@ -53,8 +54,14 @@ function AppRoutes() {
           try {
             const user = await getMe()
             setUser(user)
-          } catch {
-            logout()
+          } catch (error) {
+            // Rapid reloads abort in-flight requests. Only a confirmed 401 means
+            // the persisted credential is invalid and should destroy the session.
+            if (axios.isAxiosError(error) && error.response?.status === 401) {
+              logout()
+            } else if (!axios.isCancel(error)) {
+              console.error('Failed to restore authenticated user:', error)
+            }
           }
         }
       } catch (err) {

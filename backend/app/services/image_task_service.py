@@ -33,7 +33,7 @@ class ImageTaskService:
         temporary.write_text(json.dumps(tasks, ensure_ascii=False, indent=2), encoding="utf-8")
         temporary.replace(self.index)
 
-    def create(self, user_id: str, *, source: str, prompt: str, reference_paths: list[Path] | None = None, settings_data: dict[str, Any] | None = None) -> dict[str, Any]:
+    def create(self, user_id: str, *, source: str, prompt: str, reference_paths: list[Path] | None = None, settings_data: dict[str, Any] | None = None, prune: bool = True) -> dict[str, Any]:
         tasks = self._load()
         task_id = str(uuid.uuid4())
         references = []
@@ -48,8 +48,25 @@ class ImageTaskService:
         task = {"task_id": task_id, "user_id": user_id, "source": source, "status": "queued", "progress": 0, "prompt": prompt, "references": references, "settings": settings_data or {}, "outputs": [], "error": None, "created_at": _now(), "updated_at": _now()}
         tasks.append(task)
         self._save(tasks)
-        self._prune(user_id)
+        if prune:
+            self._prune(user_id)
         return task
+
+    def create_group(self, user_id: str, child_ids: list[str], *, prompt: str) -> dict[str, Any]:
+        tasks = self._load()
+        children = [task for task in tasks if task.get("task_id") in child_ids and task.get("user_id") == user_id and task.get("task_type") != "group"]
+        if len(children) != len(set(child_ids)) or len(children) < 2 or len(children) > 3:
+            raise ValueError("A multi-model task requires 2 to 3 valid child tasks")
+        group_id = str(uuid.uuid4())
+        now = _now()
+        group = {"task_id": group_id, "user_id": user_id, "source": "imagegen-hub", "task_type": "group", "child_ids": [child["task_id"] for child in children], "status": "queued", "progress": 0, "prompt": prompt, "references": [], "settings": {"models": [child.get("settings", {}) for child in children]}, "outputs": [], "error": None, "created_at": now, "updated_at": now}
+        for child in children:
+            child["parent_id"] = group_id
+        tasks.append(group)
+        self._save(tasks)
+        self._sync_group(group_id)
+        self._prune(user_id)
+        return self.get_by_id(group_id) or group
 
     def update(self, task_id: str, **changes: Any) -> dict[str, Any] | None:
         tasks = self._load()
@@ -58,10 +75,34 @@ class ImageTaskService:
                 task.update(changes)
                 task["updated_at"] = _now()
                 self._save(tasks)
+                parent_id = str(task.get("parent_id") or "")
+                if parent_id:
+                    self._sync_group(parent_id)
                 if task.get("status") in {"completed", "failed"}:
                     self._prune(str(task.get("user_id", "")))
                 return task
         return None
+
+    def _sync_group(self, group_id: str) -> None:
+        tasks = self._load()
+        group = next((task for task in tasks if task.get("task_id") == group_id and task.get("task_type") == "group"), None)
+        if not group:
+            return
+        child_ids = set(group.get("child_ids", []))
+        children = [task for task in tasks if task.get("task_id") in child_ids]
+        if not children:
+            return
+        statuses = [child.get("status", "queued") for child in children]
+        if all(status == "completed" for status in statuses):
+            status = "completed"
+        elif all(status in {"completed", "failed"} for status in statuses):
+            status = "failed" if all(item == "failed" for item in statuses) else "completed"
+        elif any(status == "running" for status in statuses):
+            status = "running"
+        else:
+            status = "queued"
+        group.update(status=status, progress=round(sum(int(child.get("progress", 0)) for child in children) / len(children)), error=None if status != "failed" else "All child tasks failed", updated_at=_now())
+        self._save(tasks)
 
     def complete(self, task_id: str, outputs: list[dict[str, Any]]) -> dict[str, Any] | None:
         stored = []
@@ -100,11 +141,14 @@ class ImageTaskService:
 
     def _prune(self, user_id: str) -> None:
         tasks = self._load()
-        owned = sorted((task for task in tasks if task.get("user_id") == user_id), key=lambda task: task.get("created_at", ""), reverse=True)
+        # A multi-model tree is one retained history item; its children expire with it.
+        owned = sorted((task for task in tasks if task.get("user_id") == user_id and not task.get("parent_id")), key=lambda task: task.get("created_at", ""), reverse=True)
         expired = owned[self.max_tasks_per_user:]
         if not expired:
             return
         expired_ids = {task["task_id"] for task in expired}
+        for task in expired:
+            expired_ids.update(task.get("child_ids", []))
         self._save([task for task in tasks if task.get("task_id") not in expired_ids])
         for task_id in expired_ids:
             shutil.rmtree(self.root / task_id, ignore_errors=True)

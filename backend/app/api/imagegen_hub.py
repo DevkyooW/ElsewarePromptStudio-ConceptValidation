@@ -7,6 +7,7 @@ Supports OpenAI Chat/Responses, Gemini, and Zizo skill integration.
 from __future__ import annotations
 
 import logging
+import json
 from pathlib import Path
 from typing import Optional
 
@@ -117,6 +118,23 @@ class AddModelRequest(BaseModel):
 class GenerateRequest(BaseModel):
     provider_id: str
     model_id: str
+    prompt: str = Field(..., min_length=1, max_length=16000)
+    negative_prompt: str = ""
+    size: str = "1024x1024"
+    n: int = Field(default=1, ge=1, le=15)
+    enable_web_search: bool = False
+    sequential_image_generation: bool = False
+
+
+class GenerateModelRequest(BaseModel):
+    provider_id: str
+    model_id: str
+    enable_web_search: bool = False
+    sequential_image_generation: bool = False
+
+
+class GenerateMultiRequest(BaseModel):
+    models: list[GenerateModelRequest] = Field(min_length=2, max_length=3)
     prompt: str = Field(..., min_length=1, max_length=16000)
     negative_prompt: str = ""
     size: str = "1024x1024"
@@ -312,6 +330,57 @@ async def generate_images(
         image_quota_service.release(current_user.user_id, reservation)
         raise
     return {"task_id": task["task_id"], "status": "queued", "message": "Image generation task submitted"}
+
+
+def _create_multi_tasks(current_user: CurrentUser, request: GenerateMultiRequest, reference_paths: list[Path] | None = None) -> dict:
+    if len({(model.provider_id, model.model_id) for model in request.models}) != len(request.models):
+        raise HTTPException(status_code=400, detail="Select different models for multi-model generation")
+    for model in request.models:
+        _require_model_access(model.provider_id, model.model_id, current_user)
+    reservation = image_quota_service.reserve(current_user.user_id, request.n * len(request.models))
+    try:
+        children = []
+        for model in request.models:
+            settings_data = request.model_dump(exclude={"models", "prompt"}) | {"provider_id": model.provider_id, "model_id": model.model_id, "enable_web_search": model.enable_web_search, "sequential_image_generation": model.sequential_image_generation}
+            children.append(image_task_service.create(current_user.user_id, source="imagegen-hub", prompt=request.prompt, reference_paths=reference_paths, settings_data=settings_data, prune=False))
+        group = image_task_service.create_group(current_user.user_id, [task["task_id"] for task in children], prompt=request.prompt)
+        for child in children:
+            image_generation_queue.enqueue(child["task_id"])
+        return {"task_id": group["task_id"], "child_task_ids": [task["task_id"] for task in children], "status": "queued", "message": "Multi-model image generation task submitted"}
+    except Exception:
+        image_quota_service.release(current_user.user_id, reservation)
+        raise
+
+
+@router.post("/generate-multi", status_code=202)
+async def generate_multi_images(request: GenerateMultiRequest, current_user: CurrentUser = Depends(get_current_user)):
+    try:
+        return _create_multi_tasks(current_user, request)
+    except ImageQuotaExceeded as error:
+        raise HTTPException(status_code=429, detail={"message": str(error), "quota": error.status}) from error
+
+
+@router.post("/generate-multi-with-references", status_code=202)
+async def generate_multi_with_references(
+    models: str = Form(...), prompt: str = Form(...), negative_prompt: str = Form(""), size: str = Form("1024x1024"), n: int = Form(1),
+    enable_web_search: bool = Form(False), sequential_image_generation: bool = Form(False), files: list[UploadFile] = File(...), current_user: CurrentUser = Depends(get_current_user),
+):
+    if len(files) > MAX_REFERENCES:
+        raise HTTPException(status_code=400, detail=f"Maximum {MAX_REFERENCES} reference images")
+    try:
+        request = GenerateMultiRequest(models=json.loads(models), prompt=prompt, negative_prompt=negative_prompt, size=size, n=n, enable_web_search=enable_web_search, sequential_image_generation=sequential_image_generation)
+    except (ValueError, TypeError) as error:
+        raise HTTPException(status_code=400, detail="Invalid multi-model request") from error
+    ref_paths = []
+    try:
+        for file in files:
+            ref_paths.append(imagegen_hub_service.save_upload(await file.read(), file.filename or "ref.png"))
+        return _create_multi_tasks(current_user, request, ref_paths)
+    except ImageQuotaExceeded as error:
+        raise HTTPException(status_code=429, detail={"message": str(error), "quota": error.status}) from error
+    finally:
+        for path in ref_paths:
+            path.unlink(missing_ok=True)
 
 
 @router.post("/generate-with-references", status_code=202)

@@ -63,7 +63,8 @@ export function ImageTasksPanel() {
     if (id) items.set(id, task.provider?.name || id)
     return items
   }, new Map<string, string>()).entries()).sort((a, b) => a[1].localeCompare(b[1])), [tasks])
-  const filteredTasks = useMemo(() => tasks.filter((task) => {
+  const filteredTasks = useMemo(() => {
+    const matches = (task: ImageTask) => {
     const model = String(task.settings.model_id || '')
     const provider = task.provider?.provider_id || String(task.settings.provider_id || '')
     const providerName = task.provider?.name || provider
@@ -72,9 +73,23 @@ export function ImageTasksPanel() {
     const created = new Date(task.created_at).getTime()
     const afterStart = !fromDate || created >= new Date(`${fromDate}T00:00:00`).getTime()
     const beforeEnd = !toDate || created <= new Date(`${toDate}T23:59:59.999`).getTime()
-    return (!query.trim() || haystack.includes(query.trim().toLowerCase())) && (!selectedUser || task.user_id === selectedUser) && (!selectedProvider || provider === selectedProvider) && (!selectedModel || model === selectedModel) && afterStart && beforeEnd
-  }), [tasks, query, selectedUser, selectedProvider, selectedModel, fromDate, toDate])
+      return (!query.trim() || haystack.includes(query.trim().toLowerCase())) && (!selectedUser || task.user_id === selectedUser) && (!selectedProvider || provider === selectedProvider) && (!selectedModel || model === selectedModel) && afterStart && beforeEnd
+    }
+    return tasks.filter((task) => !task.parent_id && (matches(task) || (task.child_ids || []).some((id) => { const child = tasks.find((item) => item.task_id === id); return child ? matches(child) : false })))
+  }, [tasks, query, selectedUser, selectedProvider, selectedModel, fromDate, toDate])
   const toggleExpanded = (taskId: string) => setExpanded((current) => { const next = new Set(current); next.has(taskId) ? next.delete(taskId) : next.add(taskId); return next })
+  function renderTask(task: ImageTask, nested = false) { return <article key={task.task_id} className={`space-y-4 rounded-2xl border bg-card p-4 shadow-sm ${nested ? 'ml-3 border-l-4 border-l-primary/30 sm:ml-6' : ''}`}>
+    <button className="flex w-full flex-wrap items-start gap-2 text-left" onClick={() => toggleExpanded(task.task_id)}><ImageIcon className="mt-0.5 h-5 w-5 text-primary" /><div className="min-w-0 flex-1"><p className="break-words text-sm font-medium">{task.prompt}</p><p className="mt-1 break-all font-mono text-xs text-primary">{t('Task ID')}: {task.task_id}</p><p className="mt-1 text-xs text-muted-foreground">{new Date(task.created_at).toLocaleString()} · {task.task_type === 'group' ? t('Multi-model parent task') : task.model_display || String(task.settings.model_id || '--')}</p>{task.submitted_by && <p className="text-xs text-muted-foreground">{t('Submitted by')}: {task.submitted_by.nickname || task.submitted_by.email} ({task.submitted_by.email})</p>}</div>{task.task_type === 'group' && <Badge variant="secondary">{(task.child_ids || []).length} {t('child tasks')}</Badge>}<Badge variant={task.status === 'failed' ? 'destructive' : task.status === 'completed' ? 'success' : 'secondary'}>{t(task.status)}</Badge><ChevronDown className={`h-4 w-4 transition-transform ${expanded.has(task.task_id) ? 'rotate-180' : ''}`} /></button>
+    <div className="space-y-1"><div className="flex justify-between text-xs"><span>{t('Progress')}</span><span>{task.progress}%</span></div><div className="h-2 overflow-hidden rounded-full bg-muted"><div className="h-full bg-primary transition-all" style={{ width: `${task.progress}%` }} /></div></div>
+    {expanded.has(task.task_id) && <>
+    {task.error && <p className="rounded-lg bg-destructive/10 p-2 text-xs text-destructive">{task.error}</p>}
+    <div className="rounded-xl border p-3"><p className="text-sm font-medium">{t('Prompt')}</p><p className="mt-2 whitespace-pre-wrap text-sm text-muted-foreground">{task.prompt}</p></div>
+    {task.task_type !== 'group' && <div className="rounded-xl border p-3"><p className="text-sm font-medium">{t('Model')}: {task.model_display || String(task.settings.model_id || '--')}</p><pre className="mt-3 overflow-x-auto whitespace-pre-wrap text-xs text-muted-foreground">{JSON.stringify(task.settings, null, 2)}</pre></div>}
+    {task.references.length > 0 && <div><p className="mb-2 text-sm font-medium">{t('Reference Images')}</p><div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{task.references.map((item, index) => <TaskImage key={index} task={task} kind="reference" index={index} name={item.name} />)}</div></div>}
+    {task.outputs.length > 0 && <div><p className="mb-2 text-sm font-medium">{t('Output Images')}</p><div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">{task.outputs.map((item, index) => <TaskImage key={index} task={task} kind="output" index={index} name={item.name} />)}</div></div>}
+    {task.task_type === 'group' && <div className="space-y-3"><p className="text-sm font-medium">{t('Child tasks')}</p>{(task.child_ids || []).map((id) => { const child = tasks.find((item) => item.task_id === id); return child ? renderTask(child, true) : null })}</div>}
+    </>}
+  </article> }
   return <div className="space-y-4">
     <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-xl font-semibold">{t('Image Generation Tasks')}</h2><p className="text-sm text-muted-foreground">{t('Each account retains its latest image-generation tasks.')}</p></div><Button variant="outline" size="sm" onClick={load}><RefreshCw className="mr-2 h-4 w-4" />{t('Refresh')}</Button></div>
     <div className="grid gap-3 rounded-2xl border bg-card p-4 sm:grid-cols-2 lg:grid-cols-6">
@@ -86,16 +101,6 @@ export function ImageTasksPanel() {
       <label className="space-y-1 text-xs text-muted-foreground"><span>{t('To date')}</span><Input type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} /></label>
     </div>
     {loadError && <div className="rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">{loadError}</div>}
-    {filteredTasks.length === 0 ? <div className="rounded-2xl border border-dashed p-10 text-center text-muted-foreground">{tasks.length ? t('No matching tasks.') : t('No image-generation tasks yet.')}</div> : filteredTasks.map((task) => <article key={task.task_id} className="space-y-4 rounded-2xl border bg-card p-4 shadow-sm">
-      <button className="flex w-full flex-wrap items-start gap-2 text-left" onClick={() => toggleExpanded(task.task_id)}><ImageIcon className="mt-0.5 h-5 w-5 text-primary" /><div className="min-w-0 flex-1"><p className="break-words text-sm font-medium">{task.prompt}</p><p className="mt-1 break-all font-mono text-xs text-primary">{t('Task ID')}: {task.task_id}</p><p className="mt-1 text-xs text-muted-foreground">{new Date(task.created_at).toLocaleString()} · {task.model_display || String(task.settings.model_id || '--')}</p>{task.submitted_by && <p className="text-xs text-muted-foreground">{t('Submitted by')}: {task.submitted_by.nickname || task.submitted_by.email} ({task.submitted_by.email})</p>}</div><Badge variant={task.status === 'failed' ? 'destructive' : 'secondary'}>{t(task.status)}</Badge><ChevronDown className={`h-4 w-4 transition-transform ${expanded.has(task.task_id) ? 'rotate-180' : ''}`} /></button>
-      <div className="space-y-1"><div className="flex justify-between text-xs"><span>{t('Progress')}</span><span>{task.progress}%</span></div><div className="h-2 overflow-hidden rounded-full bg-muted"><div className="h-full bg-primary transition-all" style={{ width: `${task.progress}%` }} /></div></div>
-      {expanded.has(task.task_id) && <>
-      {task.error && <p className="rounded-lg bg-destructive/10 p-2 text-xs text-destructive">{task.error}</p>}
-      <div className="rounded-xl border p-3"><p className="text-sm font-medium">{t('Prompt')}</p><p className="mt-2 whitespace-pre-wrap text-sm text-muted-foreground">{task.prompt}</p></div>
-      <div className="rounded-xl border p-3"><p className="text-sm font-medium">{t('Model')}: {task.model_display || String(task.settings.model_id || '--')}</p><pre className="mt-3 overflow-x-auto whitespace-pre-wrap text-xs text-muted-foreground">{JSON.stringify(task.settings, null, 2)}</pre></div>
-      {task.references.length > 0 && <div><p className="mb-2 text-sm font-medium">{t('Reference Images')}</p><div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{task.references.map((item, index) => <TaskImage key={index} task={task} kind="reference" index={index} name={item.name} />)}</div></div>}
-      {task.outputs.length > 0 && <div><p className="mb-2 text-sm font-medium">{t('Output Images')}</p><div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">{task.outputs.map((item, index) => <TaskImage key={index} task={task} kind="output" index={index} name={item.name} />)}</div></div>}
-      </>}
-    </article>)}
+    {filteredTasks.length === 0 ? <div className="rounded-2xl border border-dashed p-10 text-center text-muted-foreground">{tasks.length ? t('No matching tasks.') : t('No image-generation tasks yet.')}</div> : filteredTasks.map((task) => renderTask(task))}
   </div>
 }

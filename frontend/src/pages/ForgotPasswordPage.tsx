@@ -34,7 +34,7 @@ export function ForgotPasswordPage() {
           <CardTitle>{t('Recover password')}</CardTitle>
         </CardHeader>
         <CardContent className="space-y-6">
-          {message && <div className="rounded-2xl border bg-muted/40 p-3 text-sm">{message}</div>}
+          {message && <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-emerald-700 dark:text-emerald-400">{message}</div>}
           {error && <div className="rounded-2xl border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">{error}</div>}
           <form className="space-y-3" onSubmit={applyReset}>
             <p className="text-sm text-muted-foreground">{t('Ask an administrator for a password reset key, then enter it below.')}</p>

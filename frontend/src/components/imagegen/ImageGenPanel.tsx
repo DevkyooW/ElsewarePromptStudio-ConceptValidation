@@ -21,8 +21,11 @@ import { useImageGenStore, type GenMode } from '@/stores/imagegenStore'
 import {
   fetchGeneratedImageBlob,
   generateImages,
+  generateMultiImages,
+  generateMultiWithReferences,
   generateWithReferences,
   getAllConfiguredModels,
+  type MultiImageTaskSubmission,
 } from '@/api/imagegenHub'
 import { listImageTasks } from '@/api/imageTasks'
 import { applyForImageQuota, getMyImageQuota, type ImageQuotaApplication, type ImageQuotaStatus } from '@/api/imageQuotas'
@@ -100,6 +103,8 @@ export function ImageGenPanel({ onRefresh }: Props) {
   const [resolutionTier, setResolutionTier] = useState('2K')
   const [submittedTaskIds, setSubmittedTaskIds] = useState<string[]>([])
   const [submissionNotice, setSubmissionNotice] = useState('')
+  const [multiModel, setMultiModel] = useState(false)
+  const [selectedModels, setSelectedModels] = useState<typeof allModels>([])
   const [quota, setQuota] = useState<ImageQuotaStatus | null>(null)
   const [pendingQuotaApplication, setPendingQuotaApplication] = useState<ImageQuotaApplication | null>(null)
   const [quotaDialogOpen, setQuotaDialogOpen] = useState(false)
@@ -109,6 +114,13 @@ export function ImageGenPanel({ onRefresh }: Props) {
   const sizesByRatio = selectedModel?.preset === 'volcengine-ark' ? ARK_SIZES : GENERIC_SIZES
   const availableSizes = sizesByRatio[aspectRatio]
   const requestedSize = useResolutionTier ? resolutionTier : imageSize
+  const activeModels = multiModel ? selectedModels : selectedModel ? [selectedModel] : []
+
+  useEffect(() => {
+    if (selectedModel && !selectedModels.some((model) => model.provider_id === selectedModel.provider_id && model.model_id === selectedModel.model_id)) {
+      setSelectedModels((current) => [selectedModel, ...current].slice(0, 3))
+    }
+  }, [selectedModel])
 
   const handleAspectRatioChange = useCallback((ratio: AspectRatio) => {
     const currentArea = pixelArea(imageSize)
@@ -174,7 +186,7 @@ export function ImageGenPanel({ onRefresh }: Props) {
 
   const handleGenerate = useCallback(async (e: FormEvent) => {
     e.preventDefault()
-    if (!selectedModel || !prompt.trim()) return
+    if (!activeModels.length || !prompt.trim()) return
     if (sequentialImageGeneration && (mode !== 'img2img' || referenceFiles.length !== 1)) {
       setError(t('One-to-many generation requires exactly one reference image.'))
       return
@@ -184,43 +196,28 @@ export function ImageGenPanel({ onRefresh }: Props) {
     setIsGenerating(true)
 
     try {
-      let submission
-      if (mode === 'img2img' && referenceFiles.length > 0) {
-        submission = await generateWithReferences(
-          selectedModel.provider_id,
-          selectedModel.model_id,
-          prompt,
-          negativePrompt,
-          requestedSize,
-          imageCount,
-          referenceFiles,
-          enableWebSearch,
-          sequentialImageGeneration
-        )
-      } else {
-        submission = await generateImages({
-          provider_id: selectedModel.provider_id,
-          model_id: selectedModel.model_id,
-          prompt,
-          negative_prompt: negativePrompt,
-          size: requestedSize,
-          n: imageCount,
-          enable_web_search: enableWebSearch,
-          sequential_image_generation: sequentialImageGeneration,
-        })
-      }
-      setSubmittedTaskIds((ids) => [...ids, submission.task_id])
+      const modelRequests = activeModels.map((model) => ({ provider_id: model.provider_id, model_id: model.model_id, enable_web_search: enableWebSearch && model.supports_web_search, sequential_image_generation: sequentialImageGeneration && model.supports_sequential_images }))
+      const submission = activeModels.length > 1
+        ? mode === 'img2img' && referenceFiles.length > 0
+          ? await generateMultiWithReferences(modelRequests, prompt, negativePrompt, requestedSize, imageCount, referenceFiles)
+          : await generateMultiImages({ models: modelRequests, prompt, negative_prompt: negativePrompt, size: requestedSize, n: imageCount })
+        : mode === 'img2img' && referenceFiles.length > 0
+          ? await generateWithReferences(activeModels[0].provider_id, activeModels[0].model_id, prompt, negativePrompt, requestedSize, imageCount, referenceFiles, enableWebSearch && activeModels[0].supports_web_search, sequentialImageGeneration && activeModels[0].supports_sequential_images)
+          : await generateImages({ provider_id: activeModels[0].provider_id, model_id: activeModels[0].model_id, prompt, negative_prompt: negativePrompt, size: requestedSize, n: imageCount, enable_web_search: enableWebSearch && activeModels[0].supports_web_search, sequential_image_generation: sequentialImageGeneration && activeModels[0].supports_sequential_images })
+      const childIds = activeModels.length > 1 ? (submission as MultiImageTaskSubmission).child_task_ids : [submission.task_id]
+      setSubmittedTaskIds((ids) => [...ids, ...childIds])
       sessionStorage.setItem('task-center-tab', 'image')
       const recentTaskKey = `submitted-image-task-ids:${userId || 'anonymous'}`
       const recentTaskIds = JSON.parse(sessionStorage.getItem(recentTaskKey) || '[]') as string[]
-      sessionStorage.setItem(recentTaskKey, JSON.stringify([submission.task_id, ...recentTaskIds.filter((id) => id !== submission.task_id)].slice(0, 25)))
+      const visibleIds = [submission.task_id, ...childIds]
+      sessionStorage.setItem(recentTaskKey, JSON.stringify([...visibleIds, ...recentTaskIds.filter((id) => !visibleIds.includes(id))].slice(0, 25)))
       setSubmissionNotice(t('Task submitted successfully. Task ID: {id}', { id: submission.task_id }))
     } catch (err: unknown) {
       setError(getRequestErrorMessage(err))
     } finally {
       setIsGenerating(false)
     }
-  }, [selectedModel, prompt, negativePrompt, mode, referenceFiles, requestedSize, imageCount, enableWebSearch, sequentialImageGeneration, userId])
+  }, [activeModels, prompt, negativePrompt, mode, referenceFiles, requestedSize, imageCount, enableWebSearch, sequentialImageGeneration, userId])
 
   const handleDownload = useCallback(async (filename: string) => {
     try {
@@ -279,16 +276,19 @@ export function ImageGenPanel({ onRefresh }: Props) {
               <div className="space-y-1.5">
                 <label className="text-sm font-medium">{t('Model')}</label>
                 {configured ? (
-                  <ImageModelPicker
+                  <div className="space-y-2"><div className="flex flex-wrap items-center gap-2"><div className="min-w-0 flex-1"><ImageModelPicker
                     models={allModels}
                     value={selectedModel}
                     userId={userId}
+                    multiple={multiModel}
+                    values={selectedModels}
+                    onMultipleChange={setSelectedModels}
                     onChange={(model) => {
                       setSelectedModel(model)
                       setEnableWebSearch(false)
                       setSequentialImageGeneration(false)
                     }}
-                  />
+                  /></div><Button type="button" size="sm" variant={multiModel ? 'default' : 'outline'} onClick={() => { setMultiModel((current) => !current); if (!selectedModels.length && selectedModel) setSelectedModels([selectedModel]) }}>{t('Multi-model generation')}</Button></div>{multiModel && <p className="text-xs text-muted-foreground">{t('Select up to 3 models. The same prompt is submitted to every selected model.')}</p>}</div>
                 ) : (
                   <p className="rounded-xl border border-dashed p-3 text-xs text-muted-foreground">
                     {t('No models configured. Go to Provider Settings to add providers and models.')}
@@ -428,12 +428,12 @@ export function ImageGenPanel({ onRefresh }: Props) {
                   {error}
                 </div>
               )}
-              {submissionNotice && <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/30 bg-primary/5 p-3 text-xs text-primary"><span>{submissionNotice}<br />{t('You can continue submitting tasks and view progress in Task Center.')}</span><Button type="button" size="sm" variant="outline" onClick={() => { window.location.href = '/tasks?tab=image' }}>{t('View all tasks')}</Button></div>}
+              {submissionNotice && <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-700 dark:text-emerald-400"><span>{submissionNotice}<br />{t('You can continue submitting tasks and view progress in Task Center.')}</span><Button type="button" size="sm" variant="outline" onClick={() => { window.location.href = '/tasks?tab=image' }}>{t('View all tasks')}</Button></div>}
 
               <Button
                 type="submit"
                 className="w-full"
-                disabled={isGenerating || !selectedModel || !prompt.trim()}
+                disabled={isGenerating || !activeModels.length || !prompt.trim()}
               >
                 {isGenerating ? (
                   <>
@@ -460,11 +460,9 @@ export function ImageGenPanel({ onRefresh }: Props) {
               <span className="text-muted-foreground">{t('Mode')}</span>
               <Badge variant="secondary">{mode === 'text2img' ? t('Text to Image') : t('Image to Image')}</Badge>
             </div>
-            <div className="flex justify-between">
+            <div className="flex items-start justify-between gap-3">
               <span className="text-muted-foreground">{t('Model')}</span>
-              <span className="truncate text-right font-mono text-xs">
-                {selectedModel ? selectedModel.display : '--'}
-              </span>
+              <div className="space-y-1 text-right font-mono text-xs">{activeModels.length ? activeModels.map((model) => <div key={`${model.provider_id}/${model.model_id}`}>{model.display}<span className="ml-2 text-muted-foreground">{requestedSize} × {imageCount}</span></div>) : '--'}</div>
             </div>
             <div className="flex justify-between">
               <span className="text-muted-foreground">{t('Size Mode')}</span>

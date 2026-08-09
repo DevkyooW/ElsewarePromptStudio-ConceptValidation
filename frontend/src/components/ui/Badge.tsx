@@ -12,10 +12,10 @@ const badgeVariants = cva(
         secondary:
           "border-transparent bg-secondary text-secondary-foreground",
         destructive:
-          "border-transparent bg-destructive/10 text-destructive",
+          "border-transparent bg-red-500/10 text-red-600 dark:text-red-400",
         outline: "text-foreground",
         success:
-          "border-transparent bg-[hsl(var(--success)/0.12)] text-[hsl(var(--success))]",
+          "border-transparent bg-emerald-500/12 text-emerald-600 dark:text-emerald-400",
         warning:
           "border-transparent bg-[hsl(var(--warning)/0.15)] text-[hsl(var(--warning))]",
         brand:

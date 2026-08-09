@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 from fastapi.responses import FileResponse
 
 from ..core.auth import CurrentUser, get_current_user
@@ -7,6 +8,11 @@ from ..services.imagegen_hub_service import imagegen_hub_service
 from ..services.user_service import user_service
 
 router = APIRouter(prefix="/api/image-tasks", tags=["image-tasks"])
+
+
+class ImageTaskGroupRequest(BaseModel):
+    child_ids: list[str] = Field(min_length=2, max_length=3)
+    prompt: str = Field(min_length=1)
 
 
 def _present_task(task: dict, current_user: CurrentUser, users: dict | None = None) -> dict:
@@ -29,6 +35,15 @@ async def list_image_tasks(current_user: CurrentUser = Depends(get_current_user)
     tasks = image_task_service.list_for_user(current_user.user_id, current_user.is_admin())
     users = {user.user_id: user for user in user_service.list_users()} if current_user.is_admin() else None
     return {"tasks": [_present_task(task, current_user, users) for task in tasks], "retention_per_user": image_task_service.max_tasks_per_user}
+
+
+@router.post("/groups", status_code=201)
+async def create_image_task_group(request: ImageTaskGroupRequest, current_user: CurrentUser = Depends(get_current_user)):
+    try:
+        task = image_task_service.create_group(current_user.user_id, request.child_ids, prompt=request.prompt)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    return {"task": _present_task(task, current_user)}
 
 
 @router.get("/{task_id}")

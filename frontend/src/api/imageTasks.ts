@@ -17,6 +17,14 @@ export interface ImageTask {
   provider?: { provider_id: string; name: string }
   model_display?: string
   submitted_by?: { user_id: string; nickname: string; email: string }
+  task_type?: 'group'
+  parent_id?: string
+  child_ids?: string[]
+}
+
+export async function createImageTaskGroup(childIds: string[], prompt: string): Promise<ImageTask> {
+  const response = await api.post('/api/image-tasks/groups', { child_ids: childIds, prompt })
+  return response.data.task
 }
 
 export async function listImageTasks(): Promise<ImageTask[]> {

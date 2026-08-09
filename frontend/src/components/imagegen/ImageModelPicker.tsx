@@ -9,6 +9,9 @@ interface Props {
   onChange: (model: AllModelEntry | null) => void
   className?: string
   userId?: string
+  multiple?: boolean
+  values?: AllModelEntry[]
+  onMultipleChange?: (models: AllModelEntry[]) => void
 }
 
 function modelKey(model: AllModelEntry) {
@@ -20,13 +23,14 @@ function providerName(model: AllModelEntry) {
   return model.display.endsWith(suffix) ? model.display.slice(0, -suffix.length) : model.provider_id
 }
 
-export function ImageModelPicker({ models, value, onChange, className = '', userId }: Props) {
+export function ImageModelPicker({ models, value, onChange, className = '', userId, multiple = false, values = [], onMultipleChange }: Props) {
   const { t } = useLanguage()
   const rootRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [providerFilters, setProviderFilters] = useState<string[]>([])
+  const selected = multiple ? values : value ? [value] : []
   const preferenceKey = `preferred-image-model:${userId || 'anonymous'}`
   const providers = useMemo(() => Array.from(models.reduce((items, model) => {
     items.set(model.provider_id, providerName(model))
@@ -64,7 +68,7 @@ export function ImageModelPicker({ models, value, onChange, className = '', user
 
   return <div ref={rootRef} className={`relative ${className}`}>
     <button type="button" className="flex min-h-10 w-full items-center justify-between gap-2 rounded-xl border bg-background px-3 py-2 text-left text-sm" onClick={() => { setOpen((current) => !current); window.setTimeout(() => inputRef.current?.focus(), 0) }}>
-      <span className={value ? '' : 'text-muted-foreground'}>{value?.display || t('Select a model')}</span>
+      <span className={selected.length ? '' : 'text-muted-foreground'}>{multiple && selected.length ? t('{count} models selected', { count: selected.length }) : value?.display || t('Select a model')}</span>
       <ChevronDown className={`h-4 w-4 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
     </button>
     {open && <div className="absolute z-50 mt-1 w-full min-w-[280px] rounded-xl border bg-popover p-2 text-popover-foreground shadow-xl">
@@ -77,7 +81,15 @@ export function ImageModelPicker({ models, value, onChange, className = '', user
         {providers.map(([id, name]) => <button type="button" key={id} onClick={() => toggleProvider(id)} className={`rounded-full border px-2 py-1 text-xs ${providerFilters.includes(id) ? 'border-primary bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-accent'}`}>{name}</button>)}
       </div>
       <div className="mt-2 max-h-64 overflow-y-auto">
-        {filtered.length ? filtered.map((model) => <button type="button" key={modelKey(model)} className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-accent" onClick={() => { localStorage.setItem(preferenceKey, modelKey(model)); onChange(model); setOpen(false); setQuery('') }}><Check className={`h-4 w-4 shrink-0 ${value && modelKey(value) === modelKey(model) ? 'opacity-100 text-primary' : 'opacity-0'}`} /><span className="min-w-0"><span className="block truncate">{model.model_id}</span><span className="block truncate text-xs text-muted-foreground">{providerName(model)}</span></span></button>) : <p className="p-4 text-center text-xs text-muted-foreground">{t('No matching models')}</p>}
+        {filtered.length ? filtered.map((model) => {
+          const active = selected.some((item) => modelKey(item) === modelKey(model))
+          return <button type="button" key={modelKey(model)} className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-accent disabled:opacity-50" disabled={multiple && !active && selected.length >= 3} onClick={() => {
+            if (multiple) {
+              const next = active ? selected.filter((item) => modelKey(item) !== modelKey(model)) : [...selected, model]
+              if (next.length) { localStorage.setItem(preferenceKey, modelKey(next[0])); onMultipleChange?.(next); onChange(next[0]) }
+            } else { localStorage.setItem(preferenceKey, modelKey(model)); onChange(model); setOpen(false); setQuery('') }
+          }}><Check className={`h-4 w-4 shrink-0 ${active ? 'opacity-100 text-primary' : 'opacity-0'}`} /><span className="min-w-0"><span className="block truncate">{model.model_id}</span><span className="block truncate text-xs text-muted-foreground">{providerName(model)}</span></span></button>
+        }) : <p className="p-4 text-center text-xs text-muted-foreground">{t('No matching models')}</p>}
       </div>
     </div>}
   </div>

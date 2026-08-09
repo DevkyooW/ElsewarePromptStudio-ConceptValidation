@@ -391,7 +391,7 @@ function AgentTaskCenterPage() {
         <div
           className={cn(
             'fixed bottom-6 left-1/2 z-[70] -translate-x-1/2 rounded-xl border px-4 py-2.5 text-sm shadow-xl',
-            notice.kind === 'error' ? 'border-destructive/40 bg-destructive/10 text-destructive' : 'border-border bg-card',
+            notice.kind === 'error' ? 'border-red-500/40 bg-red-500/10 text-red-600 dark:text-red-400' : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
           )}
         >
           {notice.text}

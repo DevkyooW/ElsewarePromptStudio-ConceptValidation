@@ -149,6 +149,7 @@ export async function getAllConfiguredModels(): Promise<AllModelEntry[]> {
 // ---- Image Generation ----
 
 export interface ImageTaskSubmission { task_id: string; status: 'queued'; message: string }
+export interface MultiImageTaskSubmission extends ImageTaskSubmission { child_task_ids: string[] }
 
 export async function generateImages(data: {
   provider_id: string
@@ -194,6 +195,24 @@ export async function generateWithReferences(
     headers: { 'Content-Type': 'multipart/form-data' },
     timeout: 600000,
   })
+  return response.data
+}
+
+export async function generateMultiImages(data: {
+  models: Array<{ provider_id: string; model_id: string; enable_web_search?: boolean; sequential_image_generation?: boolean }>; prompt: string; negative_prompt?: string; size?: string; n?: number
+}): Promise<MultiImageTaskSubmission> {
+  const response = await api.post('/api/imagegen-hub/generate-multi', data)
+  return response.data
+}
+
+export async function generateMultiWithReferences(
+  models: Array<{ provider_id: string; model_id: string; enable_web_search?: boolean; sequential_image_generation?: boolean }>, prompt: string, negativePrompt: string, size: string, n: number, files: File[]
+): Promise<MultiImageTaskSubmission> {
+  const formData = new FormData()
+  formData.append('models', JSON.stringify(models))
+  formData.append('prompt', prompt); formData.append('negative_prompt', negativePrompt); formData.append('size', size); formData.append('n', String(n))
+  files.forEach((file) => formData.append('files', file))
+  const response = await api.post('/api/imagegen-hub/generate-multi-with-references', formData)
   return response.data
 }
 

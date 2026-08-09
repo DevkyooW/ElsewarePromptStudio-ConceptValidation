@@ -25,3 +25,21 @@ def test_completed_task_keeps_downloadable_output_copy(tmp_path: Path) -> None:
     stored = service.file(task["task_id"], "output", 0, "user-1")
     assert stored is not None and stored.read_bytes() == b"png"
     assert service.file(task["task_id"], "output", 0, "user-2") is None
+
+
+def test_multi_model_group_tracks_child_progress_and_status(tmp_path: Path) -> None:
+    service = ImageTaskService(str(tmp_path), max_tasks_per_user=25)
+    first = service.create("user-1", source="imagegen-hub", prompt="draw", settings_data={"provider_id": "one", "model_id": "a"})
+    second = service.create("user-1", source="imagegen-hub", prompt="draw", settings_data={"provider_id": "two", "model_id": "b"})
+    group = service.create_group("user-1", [first["task_id"], second["task_id"]], prompt="draw")
+
+    assert service.get_by_id(first["task_id"])["parent_id"] == group["task_id"]
+    service.update(first["task_id"], status="completed", progress=100)
+    service.update(second["task_id"], status="running", progress=20)
+    assert service.get_by_id(group["task_id"])["status"] == "running"
+    assert service.get_by_id(group["task_id"])["progress"] == 60
+
+    service.update(second["task_id"], status="failed", progress=100, error="provider error")
+    stored = service.get_by_id(group["task_id"])
+    assert stored["status"] == "completed"
+    assert stored["progress"] == 100

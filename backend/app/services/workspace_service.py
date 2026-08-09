@@ -147,6 +147,23 @@ class WorkspaceService:
         }
         return self.save(project_id, workspace)
 
+    def apply_agent_script_draft(self, project_id: str, result: dict, *, auto_activate: bool = False) -> dict:
+        content = str(result.get("revised_script") or "").strip()
+        if not content:
+            raise ValueError("Agent returned no revised script")
+        workspace = self.load(project_id)
+        if not workspace.get("script_draft"):
+            self.create_script_draft(project_id)
+            workspace = self.load(project_id)
+        workspace["script_draft"]["content"] = self._to_markdown(content)
+        workspace["script_draft"]["title"] = str(result.get("revised_title") or workspace["script_draft"].get("title") or "")[:180]
+        workspace["script_draft"]["updated_by_agent"] = True
+        workspace["script_draft"]["change_summary"] = str(result.get("change_summary") or "")
+        self.save(project_id, workspace)
+        if auto_activate:
+            return self.update_script(project_id, workspace["script_draft"]["title"], workspace["script_draft"]["content"])
+        return workspace
+
     def compare_script_revisions(self, project_id: str, left_id: str, right_id: str) -> dict:
         workspace = self.load(project_id)
         versions = {item["revision_id"]: item for item in workspace.get("script_revisions", [])}

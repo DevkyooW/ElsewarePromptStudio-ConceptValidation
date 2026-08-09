@@ -194,7 +194,7 @@ export interface AgentRun {
   engine: string
   model: string
   status: 'running' | 'completed' | 'failed' | 'cancelled'
-  run_type?: 'scene_analysis' | 'semantic_breakdown' | 'manual_scene_refinement' | 'shot_design' | 'prompt_generation' | 'vfx_import'
+  run_type?: 'scene_analysis' | 'semantic_breakdown' | 'manual_scene_refinement' | 'script_revision_edit' | 'shot_design' | 'prompt_generation' | 'vfx_import'
   scene_numbers?: number[]
   scene_ids?: string[]
   conversation_messages?: Array<{ role: 'user' | 'assistant'; content: string; at: string }>
@@ -477,6 +477,11 @@ export async function runScriptAnalysisAgent(projectId: string): Promise<AgentRu
 
 export async function runSceneAnalysisAgent(projectId: string, sceneNumbers: number[] = [], prompt = '', manualConversation = false): Promise<AgentRun> {
   const response = await api.post(`/api/projects/${projectId}/agents/scene-analysis`, { scene_numbers: sceneNumbers, prompt, manual_conversation: manualConversation })
+  return response.data.run
+}
+
+export async function runScriptRevisionEditAgent(projectId: string, prompt: string): Promise<AgentRun> {
+  const response = await api.post(`/api/projects/${projectId}/agents/script-revision-edit`, { prompt })
   return response.data.run
 }
 

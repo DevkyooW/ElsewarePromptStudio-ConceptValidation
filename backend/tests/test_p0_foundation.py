@@ -78,6 +78,25 @@ class SourceRevisionTests(unittest.TestCase):
         self.assertEqual(workspace["scenes"][0]["script_revision_id"], workspace["active_script_revision_id"])
         self.assertFalse(workspace["scenes"][0]["script_change_affected"])
 
+    def test_agent_script_edit_creates_draft_without_activating_by_default(self) -> None:
+        original = self.service.update_script("project-1", "剧本", "场景1\n旧内容")
+        active_id = original["active_script_revision_id"]
+        workspace = self.service.apply_agent_script_draft("project-1", {
+            "revised_title": "Agent 改稿", "revised_script": "场景1\n新内容", "change_summary": "更新内容",
+        })
+        self.assertEqual(workspace["active_script_revision_id"], active_id)
+        self.assertEqual(workspace["script"]["content"].strip(), "场景1\n旧内容")
+        self.assertEqual(workspace["script_draft"]["content"].strip(), "场景1\n新内容")
+
+    def test_agent_script_edit_can_activate_only_when_explicitly_authorized(self) -> None:
+        self.service.update_script("project-1", "剧本", "场景1\n旧内容")
+        workspace = self.service.apply_agent_script_draft("project-1", {
+            "revised_title": "Agent 改稿", "revised_script": "场景1\n新内容",
+        }, auto_activate=True)
+        self.assertEqual(len(workspace["script_revisions"]), 2)
+        self.assertIsNone(workspace["script_draft"])
+        self.assertEqual(workspace["script"]["content"].strip(), "场景1\n新内容")
+
     def test_continuation_heading_preserves_source_title_and_resolves_previous_scene(self) -> None:
         script = "场景1 客厅 夜\n甲：先坐下\n\n场景2 接上文\n乙：我不坐"
         self.service.update_script("project-1", "剧本", script)

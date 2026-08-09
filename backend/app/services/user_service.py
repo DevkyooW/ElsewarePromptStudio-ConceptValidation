@@ -229,6 +229,8 @@ class UserService:
         mode = preferences.get("ai_provider_mode")
         if mode in {"9router", "custom"}:
             result["ai_provider_mode"] = mode
+        if isinstance(preferences.get("agent_yolo_mode"), bool):
+            result["agent_yolo_mode"] = preferences["agent_yolo_mode"]
         protocol = preferences.get("custom_provider_protocol")
         if protocol in {"openai", "anthropic"}:
             result["custom_provider_protocol"] = protocol

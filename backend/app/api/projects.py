@@ -746,6 +746,31 @@ async def run_scene_analysis_agent(
     return {"run": run}
 
 
+@router.post("/{project_id}/agents/script-revision-edit")
+async def run_script_revision_edit_agent(project_id: str, request: AgentMessageRequest, current_user: CurrentUser = Depends(get_current_user)):
+    _require_capability(project_id, current_user, ProjectCapability.AGENT_RUN)
+    _require_capability(project_id, current_user, ProjectCapability.SCRIPT_WRITE)
+    run = project_agent_service.start_run(project_id, current_user.user_id, run_type="script_revision_edit", manual_conversation=True, prompt=request.prompt)
+
+    async def execute() -> None:
+        try:
+            result = await project_agent_service.run_script_analysis(
+                project_id, on_output=lambda content: project_agent_service.append_output(project_id, run["run_id"], content),
+                script_revision_id=run.get("script_revision_id"), user_instruction=request.prompt, run_id=run["run_id"], script_revision_edit=True,
+            )
+            account = user_service.get_by_id(current_user.user_id)
+            workspace_service.apply_agent_script_draft(project_id, result["result"], auto_activate=bool(account and account.preferences.get("agent_yolo_mode")))
+            project_agent_service.finish_run(project_id, run["run_id"], result=result["result"])
+        except asyncio.CancelledError:
+            return
+        except (ValueError, AgentProviderError, httpx.HTTPError) as error:
+            project_agent_service.finish_run(project_id, run["run_id"], error=str(error))
+
+    task = asyncio.create_task(execute())
+    project_agent_service.register_task(project_id, run["run_id"], task)
+    return {"run": run}
+
+
 @router.post("/{project_id}/agents/shot-design")
 async def run_shot_design_agent(
     project_id: str,
@@ -860,7 +885,11 @@ async def continue_agent_conversation(
                 user_instruction=request.prompt,
                 conversation_history=history,
                 run_id=run_id,
+                script_revision_edit=run.get("run_type") == "script_revision_edit",
             )
+            if run.get("run_type") == "script_revision_edit":
+                account = user_service.get_by_id(current_user.user_id)
+                workspace_service.apply_agent_script_draft(project_id, result["result"], auto_activate=bool(account and account.preferences.get("agent_yolo_mode")))
             project_agent_service.finish_run(project_id, run_id, result=result["result"])
         except asyncio.CancelledError:
             return

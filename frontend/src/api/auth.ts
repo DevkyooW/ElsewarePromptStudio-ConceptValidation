@@ -27,6 +27,7 @@ export interface AccountPreferences {
   custom_provider_protocol: 'openai' | 'anthropic'
   custom_provider_endpoint: string
   custom_provider_api_key: string
+  agent_yolo_mode: boolean
   imagegen_mode?: 'default' | 'custom'
   imagegen_endpoint?: string
   imagegen_api_key?: string

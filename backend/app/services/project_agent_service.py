@@ -328,8 +328,8 @@ class ProjectAgentService:
         run = self.get_run(project_id, run_id)
         if not run:
             raise ValueError("Agent run not found")
-        if run.get("run_type") != "manual_scene_refinement":
-            raise ValueError("Only a manual refinement conversation accepts messages")
+        if run.get("run_type") not in {"manual_scene_refinement", "script_revision_edit"}:
+            raise ValueError("This Agent run does not accept conversation messages")
         if run.get("status") == "running":
             raise ValueError("Wait for the current Agent turn to finish")
         now = datetime.now(timezone.utc).isoformat()
@@ -559,6 +559,7 @@ class ProjectAgentService:
         conversation_history: list[dict[str, Any]] | None = None,
         run_id: str | None = None,
         semantic_breakdown: bool = False,
+        script_revision_edit: bool = False,
     ) -> dict[str, Any]:
         engine = engine or self.selected_engine()
         emit = on_output or (lambda _content: None)
@@ -606,7 +607,13 @@ class ProjectAgentService:
             f"PROJECT KNOWLEDGE BASE:\n{knowledge_context or 'No knowledge entries.'}\n\n"
             f"KB-LINKED ASSETS: {asset_context or 'None'}\n\n{project_contract}\n\n{resolved_skill_context}"
         )
-        if semantic_breakdown:
+        if script_revision_edit:
+            system = (
+                "You are Elseware's script revision editor. Follow the user's requested edits while preserving all unrelated source wording exactly. "
+                "Return JSON only with revised_title, revised_script, and change_summary. revised_script must contain the complete script, not a patch. "
+                "Never claim to save, activate, publish, or delete a script version; you only propose draft text.\n\n" + project_contract + "\n\n" + resolved_skill_context
+            )
+        elif semantic_breakdown:
             system = (
                 "You are Elseware's semantic script-breakdown agent. Read the complete authoritative script and split it into episodes and scenes "
                 "using headings plus narrative transitions. Return JSON only with keys scenes, knowledge, and entity_mapping_proposals. Every scene "

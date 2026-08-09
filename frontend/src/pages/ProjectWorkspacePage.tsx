@@ -11,7 +11,8 @@ import {
   addAssetAssociation,
   applyAgentRun,
   analyzeScript,
-  clearSceneAnalysis,
+  clearSceneSummaries,
+  deleteAllScenes,
   downloadAsset,
   downloadAssets,
   downloadKnowledge,
@@ -315,11 +316,27 @@ export function ProjectWorkspacePage() {
     finally { setBusy(false) }
   }
 
-  async function clearAllAnalysis() {
-    if (!projectId || !window.confirm(t('Delete all scene analysis results?'))) return
+  async function clearAllSummaries() {
+    if (!projectId || !window.confirm(t('Clear all scene content summaries?'))) return
     setBusy(true); setError(null)
-    try { setWorkspace(await clearSceneAnalysis(projectId)) }
-    catch (err: any) { setError(err.response?.data?.detail || t('Unable to clear scene analysis')) }
+    try { setWorkspace(await clearSceneSummaries(projectId)) }
+    catch (err: any) { setError(err.response?.data?.detail || t('Unable to clear scene summaries')) }
+    finally { setBusy(false) }
+  }
+
+  async function removeAllScenes() {
+    if (!projectId || !window.confirm(t('Delete all scene entries? This cannot be undone.'))) return
+    setBusy(true); setError(null)
+    try { setWorkspace(await deleteAllScenes(projectId)) }
+    catch (err: any) { setError(err.response?.data?.detail || t('Unable to delete scene entries')) }
+    finally { setBusy(false) }
+  }
+
+  async function generateAllSceneSummaries() {
+    if (!projectId || !workspace || workspace.scenes.length === 0) return
+    setBusy(true); setError(null)
+    try { setActiveAgentRun(await runSceneAnalysisAgent(projectId)); setOutputOpen(true) }
+    catch (err: any) { setError(err.response?.data?.detail || t('Unable to generate scene summaries')) }
     finally { setBusy(false) }
   }
 
@@ -391,7 +408,7 @@ export function ProjectWorkspacePage() {
       </CardContent></Card>}
 
       {tab === 'breakdown' && <div className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-semibold">{t('Scene analysis')}</h2><p className="text-sm text-muted-foreground">{t('Script breakdown stops at scenes. Shot design is a separate downstream workflow.')}</p></div>{can('script:write') && workspace.scenes.length > 0 && <Button variant="outline" onClick={clearAllAnalysis} disabled={busy}><Trash2 />{t('Delete all analysis results')}</Button>}</div>
+        <div className="space-y-4"><div><h2 className="text-lg font-semibold">{t('Scene analysis')}</h2><p className="text-sm text-muted-foreground">{t('Script breakdown stops at scenes. Shot design is a separate downstream workflow.')}</p></div>{workspace.scenes.length > 0 && <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-muted/20 p-3"><div className="flex flex-wrap gap-2">{can('script:write') && <Button variant="outline" onClick={clearAllSummaries} disabled={busy}><RotateCcw />{t('Clear all scene summaries')}</Button>}{can('script:write') && <Button variant="destructive" onClick={removeAllScenes} disabled={busy}><Trash2 />{t('Delete all scene entries')}</Button>}</div>{can('agent:run') && <Button className="ml-auto shadow-sm" onClick={generateAllSceneSummaries} disabled={busy}><Sparkles />{t('Generate all scene summaries')}</Button>}</div>}</div>
         {workspace.scenes.length === 0 ? <Card><CardContent className="py-16 text-center text-sm text-muted-foreground">{t('Save a script and detect source scenes first.')}</CardContent></Card> : workspace.scenes.map((scene) => <Card key={scene.scene_id}><CardHeader><div className="flex flex-wrap items-start justify-between gap-3"><div><CardTitle>{t('Scene {number}: {title}', { number: scene.scene_number, title: scene.title })}</CardTitle>{scene.location_resolution_status === 'resolved_from_previous' && <Badge className="mt-2" variant="secondary">{t('Resolved from scene {number}: {title}', { number: scene.continuation_of_source_scene_number ?? '', title: scene.resolved_title ?? '' })}</Badge>}</div><div className="flex flex-wrap gap-2">{can('script:write') && <Button size="sm" variant="outline" onClick={() => setEditingScene(scene)}><Pencil />{t('Edit')}</Button>}{can('agent:run') && <Button size="sm" variant="outline" onClick={() => runSingleSceneAnalysis(scene)} disabled={busy}><RotateCcw />{t('Regenerate')}</Button>}{can('agent:run') && <Button size="sm" variant="secondary" onClick={() => { setManualScene(scene); setManualPrompt('') }} disabled={busy}><MessageSquare />{t('Refine with Agent')}</Button>}{can('agent:run') && scene.summary && <Button size="sm" variant="outline" onClick={() => runShotDesign(scene)} disabled={busy}><Clapperboard />{t('Design shots')}</Button>}</div></div><p className="text-sm text-muted-foreground">{scene.summary || t('No scene analysis yet.')}</p></CardHeader><CardContent className="grid gap-4 text-sm md:grid-cols-2"><SceneField label={t('Narrative goal')} value={scene.narrative_goal} /><SceneField label={t('Conflict')} value={scene.conflict} /><SceneField label={t('Emotional shift')} value={scene.emotional_shift} /><SceneField label={t('Continuity notes')} value={scene.continuity_notes} /><SceneField label={t('Characters')} value={scene.characters?.join(' · ')} /><SceneField label={t('Props and special terms')} value={[...(scene.props || []), ...(scene.special_terms || [])].join(' · ')} /></CardContent>{scene.shots.length > 0 && <div className="border-t px-6 py-4"><p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t('Shots')}</p><div className="space-y-2">{scene.shots.map((shot) => <div className="rounded-lg border bg-muted/20 p-3 text-sm" key={shot.shot_id}><div className="flex flex-wrap items-center gap-2"><Badge variant="secondary">#{shot.order}</Badge><span className="font-medium">{shot.task || shot.description}</span><span className="text-xs text-muted-foreground">{shot.shot_size || shot.camera} · {shot.duration_seconds}s</span></div>{shot.description && shot.description !== shot.task && <p className="mt-1 text-muted-foreground">{shot.description}</p>}{shot.action_chain && <p className="mt-1 text-xs text-muted-foreground">{t('Action')}: {shot.action_chain}</p>}{(shot.dialogue_covered?.length ?? 0) > 0 && <p className="mt-1 text-xs text-primary">{t('Dialogue')}: {shot.dialogue_covered?.join(' / ')}</p>}</div>)}</div></div>}</Card>)}
       </div>}
 

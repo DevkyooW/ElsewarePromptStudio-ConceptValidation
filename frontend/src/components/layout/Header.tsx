@@ -58,7 +58,7 @@ export function Header() {
               Elseware Prompt Studio
             </span>
             <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-              v0.1.28
+              v0.1.29
             </span>
           </div>
         </div>

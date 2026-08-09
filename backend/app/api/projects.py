@@ -335,6 +335,18 @@ async def clear_script_analysis(project_id: str, current_user: CurrentUser = Dep
     return {"workspace": workspace_service.clear_scene_analysis(project_id)}
 
 
+@router.delete("/{project_id}/script/scene-summaries")
+async def clear_script_scene_summaries(project_id: str, current_user: CurrentUser = Depends(get_current_user)):
+    _require_capability(project_id, current_user, ProjectCapability.SCRIPT_WRITE)
+    return {"workspace": workspace_service.clear_scene_summaries(project_id)}
+
+
+@router.delete("/{project_id}/script/scenes")
+async def delete_script_scenes(project_id: str, current_user: CurrentUser = Depends(get_current_user)):
+    _require_capability(project_id, current_user, ProjectCapability.SCRIPT_WRITE)
+    return {"workspace": workspace_service.delete_all_scenes(project_id)}
+
+
 @router.put("/{project_id}/scenes/{scene_id}/analysis")
 async def update_scene_analysis(
     project_id: str,

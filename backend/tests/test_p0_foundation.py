@@ -71,6 +71,28 @@ class SourceRevisionTests(unittest.TestCase):
         self.assertEqual(workspace["scenes"][0]["display_label"], "EP01 Sc01")
         self.assertEqual(workspace["scenes"][0]["summary"], "甲打招呼")
 
+    def test_clear_summaries_preserves_other_scene_analysis(self) -> None:
+        self.service.update_script("project-1", "剧本", "场景1 客厅\n甲：你好")
+        workspace = self.service.analyze_script("project-1")
+        scene = workspace["scenes"][0]
+        self.service.update_scene_analysis("project-1", scene["scene_id"], {"summary": "问候", "conflict": "迟疑"})
+
+        workspace = self.service.clear_scene_summaries("project-1")
+
+        self.assertEqual(workspace["scenes"][0]["summary"], "")
+        self.assertEqual(workspace["scenes"][0]["conflict"], "迟疑")
+
+    def test_delete_all_scenes_preserves_script_and_removes_scene_records(self) -> None:
+        script = "场景1 客厅\n甲：你好"
+        self.service.update_script("project-1", "剧本", script)
+        self.service.analyze_script("project-1")
+
+        workspace = self.service.delete_all_scenes("project-1")
+
+        self.assertEqual(workspace["scenes"], [])
+        self.assertEqual(workspace["script"]["content"].strip(), script)
+        self.assertEqual(workspace["source_registry"]["scene_mentions"], [])
+
     def test_single_scene_agent_result_merges_and_clear_keeps_source_scenes(self) -> None:
         script = "场景1 客厅 夜\n甲：先坐下\n\n场景2 接上文\n乙：我不坐"
         self.service.update_script("project-1", "剧本", script)

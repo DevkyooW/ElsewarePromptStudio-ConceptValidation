@@ -283,6 +283,16 @@ export async function clearSceneAnalysis(projectId: string): Promise<Workspace> 
   return response.data.workspace
 }
 
+export async function clearSceneSummaries(projectId: string): Promise<Workspace> {
+  const response = await api.delete(`/api/projects/${projectId}/script/scene-summaries`)
+  return response.data.workspace
+}
+
+export async function deleteAllScenes(projectId: string): Promise<Workspace> {
+  const response = await api.delete(`/api/projects/${projectId}/script/scenes`)
+  return response.data.workspace
+}
+
 export async function updateSceneAnalysis(projectId: string, sceneId: string, data: Partial<Workspace['scenes'][number]>): Promise<Workspace> {
   const response = await api.put(`/api/projects/${projectId}/scenes/${sceneId}/analysis`, data)
   return response.data.workspace

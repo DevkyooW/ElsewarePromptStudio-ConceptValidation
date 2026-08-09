@@ -531,6 +531,34 @@ class WorkspaceService:
         workspace.setdefault("source_registry", {})["entity_mapping_proposals"] = []
         return self.save(project_id, workspace)
 
+    def clear_scene_summaries(self, project_id: str) -> dict:
+        """Clear only scene content summaries, preserving segmentation and other analysis."""
+        workspace = self.load(project_id)
+        for scene in workspace.get("scenes", []):
+            scene["summary"] = ""
+            scene["analysis_updated_at"] = datetime.now(timezone.utc).isoformat()
+        return self.save(project_id, workspace)
+
+    def delete_all_scenes(self, project_id: str) -> dict:
+        """Delete scene records and scene-scoped derived data without changing the script revision."""
+        workspace = self.load(project_id)
+        scene_ids = {scene.get("scene_id") for scene in workspace.get("scenes", [])}
+        workspace["scenes"] = []
+        workspace["analysis_history"] = []
+        workspace["generated_prompts"] = [
+            prompt for prompt in workspace.get("generated_prompts", [])
+            if prompt.get("scene_id") not in scene_ids
+        ]
+        for asset in workspace.get("assets", []):
+            asset["associations"] = [
+                association for association in asset.get("associations", [])
+                if association.get("scene_id") not in scene_ids
+            ]
+        registry = workspace.setdefault("source_registry", {})
+        registry["scene_mentions"] = []
+        registry["entity_mapping_proposals"] = []
+        return self.save(project_id, workspace)
+
     def update_scene_analysis(self, project_id: str, scene_id: str, changes: dict) -> dict:
         workspace = self.load(project_id)
         scene = next((item for item in workspace.get("scenes", []) if item.get("scene_id") == scene_id), None)

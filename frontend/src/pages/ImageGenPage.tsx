@@ -2,13 +2,28 @@
 import { Image, Settings, Sparkles } from 'lucide-react'
 import { useLanguage } from '@/i18n/LanguageProvider'
 import { useImageGenStore } from '@/stores/imagegenStore'
-import { getAllConfiguredModels, listProviders } from '@/api/imagegenHub'
+import { getAllConfiguredModels, listProviders, type ProviderSummary } from '@/api/imagegenHub'
 import { ImageGenPanel } from '@/components/imagegen/ImageGenPanel'
 import { ImageGenConfigPanel } from '@/components/imagegen/ImageGenConfigPanel'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 
 type Tab = 'generate' | 'config'
+
+function modelsFromProviders(providers: ProviderSummary[]) {
+  return providers.flatMap((provider) => provider.models.map((model) => {
+    const capabilities = provider.model_capabilities?.[model]
+    return {
+      display: `${provider.name}/${model}`,
+      provider_id: provider.provider_id,
+      model_id: model,
+      protocol: provider.protocol,
+      preset: provider.preset,
+      supports_web_search: Boolean(capabilities?.web_search),
+      supports_sequential_images: Boolean(capabilities?.sequential_image_generation),
+    }
+  }))
+}
 
 export function ImageGenPage() {
   const { t } = useLanguage()
@@ -23,6 +38,16 @@ export function ImageGenPage() {
     loadData()
   }, [userId])
 
+  useEffect(() => {
+    const refresh = () => { if (document.visibilityState === 'visible') loadData() }
+    window.addEventListener('focus', refresh)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      window.removeEventListener('focus', refresh)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [userId])
+
   async function loadData() {
     try {
       const [providerResult, modelResult] = await Promise.allSettled([
@@ -31,8 +56,13 @@ export function ImageGenPage() {
       ])
       if (providerResult.status === 'fulfilled') setProviders(providerResult.value)
       if (modelResult.status === 'fulfilled') {
-        setAllModels(modelResult.value)
-        setSelectedModel(modelResult.value[0] || null)
+        const models = modelResult.value.length > 0 || providerResult.status !== 'fulfilled' ? modelResult.value : modelsFromProviders(providerResult.value)
+        setAllModels(models)
+        setSelectedModel(models[0] || null)
+      } else if (providerResult.status === 'fulfilled') {
+        const fallbackModels = modelsFromProviders(providerResult.value)
+        setAllModels(fallbackModels)
+        setSelectedModel(fallbackModels[0] || null)
       }
     } catch {
       // ignore

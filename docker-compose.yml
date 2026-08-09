@@ -142,7 +142,15 @@ services:
       - no-new-privileges:true
     pids_limit: 128
     mem_limit: 512m
-    cpus: 1.0
+    cpus: 0.75
+    blkio_config:
+      weight: 100
+      device_read_bps:
+        - path: /dev/vda
+          rate: 4mb
+      device_write_bps:
+        - path: /dev/vda
+          rate: 2mb
     expose:
       - "4095"
     healthcheck:

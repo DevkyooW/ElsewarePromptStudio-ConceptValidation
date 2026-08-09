@@ -1,5 +1,5 @@
 import { createServer } from 'node:http'
-import { mkdir, rm } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { createOpencode } from '@opencode-ai/sdk/v2'
 import Ajv from 'ajv'
@@ -99,6 +99,11 @@ async function runtimeFor(provider) {
   const runtimeDirectory = `${sandboxRoot}/runtime`
   await rm(runtimeDirectory, { recursive: true, force: true })
   await mkdir(runtimeDirectory, { recursive: true, mode: 0o700 })
+  // OpenCode discovers a project by walking upward. A minimal repository
+  // boundary prevents discovery from escaping the sandbox and scanning `/`.
+  await mkdir(`${runtimeDirectory}/.git/refs/heads`, { recursive: true, mode: 0o700 })
+  await writeFile(`${runtimeDirectory}/.git/HEAD`, 'ref: refs/heads/sandbox\n', { mode: 0o600 })
+  await writeFile(`${runtimeDirectory}/.git/config`, '[core]\n\trepositoryformatversion = 0\n\tbare = false\n', { mode: 0o600 })
   const npm = provider.protocol === 'anthropic' ? '@ai-sdk/anthropic' : '@ai-sdk/openai-compatible'
   const providerConfig = {
     npm,
@@ -119,7 +124,7 @@ async function runtimeFor(provider) {
     opencode = await createOpencode({
       hostname: '127.0.0.1',
       port: 4096,
-      timeout: 30000,
+      timeout: 120000,
       config: {
       provider: { [providerId]: providerConfig },
       enabled_providers: [providerId],

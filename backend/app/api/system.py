@@ -4,8 +4,15 @@ from fastapi import APIRouter, Depends
 
 from ..core.auth import CurrentUser, get_current_user
 from ..services.system_monitor import system_monitor
+from ..core.config import settings
 
 router = APIRouter(prefix="/api/system", tags=["system"])
+
+
+@router.get("/info")
+async def get_system_info(_: CurrentUser = Depends(get_current_user)):
+    """Return display metadata sourced from the single global configuration."""
+    return {"name": settings.APP_NAME, "version": settings.APP_VERSION}
 
 
 @router.get("/resources")

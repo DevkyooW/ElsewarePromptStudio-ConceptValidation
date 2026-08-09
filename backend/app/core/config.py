@@ -23,7 +23,8 @@ class Settings(BaseSettings):
 
     # ==================== Application ====================
     APP_NAME: str = "Elseware Prompt Studio"
-    APP_VERSION: str = "0.1.32"
+    # Runtime value is required from config/global.yaml; never duplicate it here.
+    APP_VERSION: str = ""
     DEBUG: bool = False
     LOG_LEVEL: str = "INFO"
     IMAGE_TASK_RETENTION_PER_USER: int = 25
@@ -133,7 +134,7 @@ def load_settings_from_yaml() -> Settings:
         if "global" in all_config:
             g = all_config["global"]
             overrides["APP_NAME"] = g.get("app_name", "Elseware Prompt Studio")
-            overrides["APP_VERSION"] = g.get("version", "0.1.32")
+            overrides["APP_VERSION"] = str(g["version"])
             overrides["DEBUG"] = g.get("debug", False)
             overrides["LOG_LEVEL"] = g.get("log_level", "INFO")
             overrides["IMAGE_TASK_RETENTION_PER_USER"] = g.get("image_task_retention_per_user", 25)

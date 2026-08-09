@@ -28,3 +28,8 @@ export async function getSystemResourceStatus(): Promise<SystemResourceStatus> {
   const response = await api.get('/api/system/resources')
   return response.data
 }
+
+export async function getSystemInfo(): Promise<{ name: string; version: string }> {
+  const response = await api.get('/api/system/info')
+  return response.data
+}

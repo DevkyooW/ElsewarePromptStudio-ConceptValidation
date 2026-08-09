@@ -24,8 +24,8 @@
 # ============================================================================
 set -euo pipefail
 
-VERSION="0.1.13"
 ROOT="$(cd "$(dirname "$0")" && pwd)"
+VERSION=$(awk -F': *' '/^version:/ {print $2; exit}' "$ROOT/config/global.yaml")
 STATE_FILE="$ROOT/deploy.state"
 ACTION="${1:-deploy}"
 
@@ -189,7 +189,6 @@ generate_env() {
   fi
   cat > "$ROOT/.env" <<EOF
 APP_NAME="Elseware Prompt Studio"
-APP_VERSION=$VERSION
 DEBUG=false
 DATABASE_URL=postgresql+asyncpg://postgres:$pgpw@postgres:5432/elseware
 REDIS_URL=redis://:$redispw@redis:6379/0

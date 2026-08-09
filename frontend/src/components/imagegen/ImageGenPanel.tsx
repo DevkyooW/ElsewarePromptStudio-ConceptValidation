@@ -207,6 +207,7 @@ export function ImageGenPanel({ onRefresh }: Props) {
         })
       }
       setSubmittedTaskIds((ids) => [...ids, submission.task_id])
+      sessionStorage.setItem('task-center-tab', 'image')
       setSubmissionNotice(t('Task submitted successfully. Task ID: {id}', { id: submission.task_id }))
     } catch (err: unknown) {
       setError(getRequestErrorMessage(err))
@@ -430,7 +431,7 @@ export function ImageGenPanel({ onRefresh }: Props) {
                   {error}
                 </div>
               )}
-              {submissionNotice && <div className="rounded-xl border border-primary/30 bg-primary/5 p-3 text-xs text-primary">{submissionNotice}<br />{t('You can continue submitting tasks and view progress in Task Center.')}</div>}
+              {submissionNotice && <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/30 bg-primary/5 p-3 text-xs text-primary"><span>{submissionNotice}<br />{t('You can continue submitting tasks and view progress in Task Center.')}</span><Button type="button" size="sm" variant="outline" onClick={() => { window.location.href = '/tasks?tab=image' }}>{t('View all tasks')}</Button></div>}
 
               <Button
                 type="submit"

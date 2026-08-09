@@ -23,7 +23,7 @@ class Settings(BaseSettings):
 
     # ==================== Application ====================
     APP_NAME: str = "Elseware Prompt Studio"
-    APP_VERSION: str = "0.1.19"
+    APP_VERSION: str = "0.1.20"
     DEBUG: bool = False
     LOG_LEVEL: str = "INFO"
 
@@ -132,7 +132,7 @@ def load_settings_from_yaml() -> Settings:
         if "global" in all_config:
             g = all_config["global"]
             overrides["APP_NAME"] = g.get("app_name", "Elseware Prompt Studio")
-            overrides["APP_VERSION"] = g.get("version", "0.1.19")
+            overrides["APP_VERSION"] = g.get("version", "0.1.20")
             overrides["DEBUG"] = g.get("debug", False)
             overrides["LOG_LEVEL"] = g.get("log_level", "INFO")
 

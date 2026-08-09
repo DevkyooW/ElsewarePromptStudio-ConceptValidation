@@ -404,8 +404,10 @@ function AgentTaskCenterPage() {
 export function TaskCenterPage() {
   const { t } = useLanguage()
   const [params, setParams] = useSearchParams()
-  const taskType = params.get('tab') === 'image' ? 'image' : 'agent'
-  return <div className="space-y-5"><div className="flex gap-1 overflow-x-auto rounded-2xl border bg-muted/30 p-1"><button onClick={() => setParams({ tab: 'agent' })} className={cn('rounded-xl px-4 py-2 text-sm font-medium', taskType === 'agent' ? 'bg-background shadow-sm' : 'text-muted-foreground')}>{t('Agent Tasks')}</button><button onClick={() => setParams({ tab: 'image' })} className={cn('rounded-xl px-4 py-2 text-sm font-medium', taskType === 'image' ? 'bg-background shadow-sm' : 'text-muted-foreground')}>{t('Image Generation Tasks')}</button></div>{taskType === 'agent' ? <AgentTaskCenterPage /> : <ImageTasksPanel />}</div>
+  const requestedTab = params.get('tab') || sessionStorage.getItem('task-center-tab')
+  const taskType = requestedTab === 'image' ? 'image' : 'agent'
+  const selectTab = (tab: 'agent' | 'image') => { sessionStorage.setItem('task-center-tab', tab); setParams({ tab }) }
+  return <div className="space-y-5"><div className="flex gap-1 overflow-x-auto rounded-2xl border bg-muted/30 p-1"><button onClick={() => selectTab('agent')} className={cn('rounded-xl px-4 py-2 text-sm font-medium', taskType === 'agent' ? 'bg-background shadow-sm' : 'text-muted-foreground')}>{t('Agent Tasks')}</button><button onClick={() => selectTab('image')} className={cn('rounded-xl px-4 py-2 text-sm font-medium', taskType === 'image' ? 'bg-background shadow-sm' : 'text-muted-foreground')}>{t('Image Generation Tasks')}</button></div>{taskType === 'agent' ? <AgentTaskCenterPage /> : <ImageTasksPanel />}</div>
 }
 
 function TaskRow({

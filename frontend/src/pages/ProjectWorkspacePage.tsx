@@ -11,6 +11,9 @@ import {
   addAssetAssociation,
   applyAgentRun,
   analyzeScript,
+  activateScriptVersion,
+  compareScriptVersions,
+  createScriptVersion,
   clearSceneSummaries,
   deleteAllScenes,
   downloadAsset,
@@ -46,6 +49,7 @@ import {
   type AgentRun,
   type AssetCatalog,
   type VfxReference,
+  type ScriptVersionComparison,
 } from '@/api/projects'
 import { VfxDraftsPanel } from '@/components/vfx/VfxDraftsPanel'
 import { useAppStore } from '@/stores/appStore'
@@ -99,6 +103,10 @@ export function ProjectWorkspacePage() {
   const [editingScene, setEditingScene] = useState<Workspace['scenes'][number] | null>(null)
   const [manualScene, setManualScene] = useState<Workspace['scenes'][number] | null>(null)
   const [manualPrompt, setManualPrompt] = useState('')
+  const [comparisonOpen, setComparisonOpen] = useState(false)
+  const [comparisonLeft, setComparisonLeft] = useState('')
+  const [comparisonRight, setComparisonRight] = useState('')
+  const [comparison, setComparison] = useState<ScriptVersionComparison | null>(null)
 
   async function loadVfxReferences() {
     if (!projectId) return
@@ -115,8 +123,8 @@ export function ProjectWorkspacePage() {
       setWorkspace(next)
       setProject(projectData)
       setCapabilities(response.capabilities)
-      setTitle(next.script.title)
-      setScript(next.script.content)
+      setTitle(next.script_draft?.title ?? next.script.title)
+      setScript(next.script_draft?.content ?? next.script.content)
       setActiveAgentRun((current) => current || next.agent_runs.find((run) => !run.applied_at) || null)
       setCurrentProject(projectId)
       try { setAssetCatalog(await getAssetCatalog(projectId)) } catch { setAssetCatalog(null) }
@@ -153,11 +161,37 @@ export function ProjectWorkspacePage() {
     finally { setBusy(false) }
   }
 
+  async function startNewScriptVersion() {
+    if (!projectId) return
+    setBusy(true); setError(null)
+    try {
+      const next = await createScriptVersion(projectId)
+      setWorkspace(next); setTitle(next.script_draft?.title || next.script.title); setScript(next.script_draft?.content || next.script.content)
+    } catch (err: any) { setError(err.response?.data?.detail || t('Unable to create script version')) }
+    finally { setBusy(false) }
+  }
+
+  async function openVersionComparison() {
+    if (!projectId || !comparisonLeft || !comparisonRight) return
+    setBusy(true); setError(null)
+    try { setComparison(await compareScriptVersions(projectId, comparisonLeft, comparisonRight)); setComparisonOpen(true) }
+    catch (err: any) { setError(err.response?.data?.detail || t('Unable to compare script versions')) }
+    finally { setBusy(false) }
+  }
+
+  async function switchScriptVersion(revisionId: string) {
+    if (!projectId || revisionId === workspace?.active_script_revision_id) return
+    const rollback = window.confirm(t('Switching script versions may make downstream content inconsistent. Select OK to roll back downstream content, or Cancel to keep it and mark affected scenes for review.'))
+    setBusy(true); setError(null)
+    try { const next = await activateScriptVersion(projectId, revisionId, rollback); setWorkspace(next); setTitle(next.script.title); setScript(next.script.content) }
+    catch (err: any) { setError(err.response?.data?.detail || t('Unable to switch script version')) }
+    finally { setBusy(false) }
+  }
+
   async function runBreakdown() {
     if (!projectId) return
     setBusy(true); setError(null)
     try {
-      await saveScript(projectId, title, script)
       try {
         setWorkspace(await analyzeScript(projectId, false))
       } catch (error: any) {
@@ -231,8 +265,10 @@ export function ProjectWorkspacePage() {
   async function importScriptFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0]
     if (!projectId || !file) return
+    if (workspace?.script_revisions.length && !workspace.script_draft) { setError(t('Create a new script version before importing a replacement file')); event.target.value = ''; return }
+    if (workspace?.script_draft && !window.confirm(t('The uploaded file will replace all text in the current draft. Continue?'))) { event.target.value = ''; return }
     setBusy(true); setError(null)
-    try { setWorkspace(await importScript(projectId, file)) }
+    try { const next = await importScript(projectId, file); setWorkspace(next); setTitle(next.script_draft?.title ?? next.script.title); setScript(next.script_draft?.content ?? next.script.content) }
     catch (err: any) { setError(err.response?.data?.detail || t('Unable to import script')) }
     finally { setBusy(false); event.target.value = '' }
   }
@@ -348,6 +384,14 @@ export function ProjectWorkspacePage() {
     finally { setBusy(false) }
   }
 
+  async function ignoreSceneRevisionUpdate(scene: Workspace['scenes'][number]) {
+    if (!projectId) return
+    setBusy(true); setError(null)
+    try { setWorkspace(await updateSceneAnalysis(projectId, scene.scene_id, { revision_alignment_status: 'ignored' })) }
+    catch (err: any) { setError(err.response?.data?.detail || t('Unable to align scene version')) }
+    finally { setBusy(false) }
+  }
+
   async function applyActiveAgentRun() {
     if (!projectId || !activeAgentRun) return
     setBusy(true); setError(null)
@@ -376,6 +420,7 @@ export function ProjectWorkspacePage() {
   }
 
   const can = (capability: ProjectCapability) => capabilities.includes(capability)
+  const scriptEditable = !workspace?.script_revisions.length || Boolean(workspace?.script_draft)
 
   if (!workspace) return <div className="py-16 text-center text-sm text-muted-foreground">{t('Loading project workspace...')}</div>
 
@@ -402,14 +447,17 @@ export function ProjectWorkspacePage() {
           <div><p className="text-xs text-muted-foreground">{t('Scene source variants')}</p><p className="mt-1 font-medium">{workspace.source_registry.scene_mentions.length}</p></div>
           <p className="text-xs text-muted-foreground sm:col-span-3">{t('Saving creates a new immutable source revision. Character names and dialogue remain exact; scene and special-term variants may be mapped without overwriting their original wording.')}</p>
         </div>
-        <Input placeholder={t('Script title')} value={title} onChange={(e) => setTitle(e.target.value)} disabled={!can('script:write')} />
-        <Textarea className="min-h-[360px]" placeholder={t('Paste or write the script. Separate scenes with blank lines.')} value={script} onChange={(e) => setScript(e.target.value)} disabled={!can('script:write')} />
-        <div className="flex flex-wrap gap-3">{can('script:write') && <label className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border px-3 text-sm font-medium"><Upload className="h-4 w-4" />{t('Import script')}<Input className="hidden" type="file" accept=".pdf,.txt,.doc,.docx,.md,.markdown" onChange={importScriptFile} /></label>}{can('script:read') && <Button variant="outline" onClick={() => projectId && runDownload(() => downloadScript(projectId))} disabled={busy}><Download />{t('Download script')}</Button>}{can('script:write') && <Button onClick={saveCurrentScript} disabled={busy || !script.trim()}>{t('Save script')}</Button>}{can('script:write') && <Button variant="outline" onClick={runBreakdown} disabled={busy || !script.trim()}><WandSparkles />{t('Rule-based breakdown')}</Button>}{can('agent:run') && <Button variant="secondary" onClick={runAgentAnalysis} disabled={busy || !script.trim()}><Bot />{t('Semantic analysis breakdown')}</Button>}</div>
+        <div className="flex flex-wrap items-center gap-2">{workspace.script_revisions.map((revision) => <Button key={revision.revision_id} size="sm" variant={revision.revision_id === workspace.active_script_revision_id ? 'default' : 'outline'} onClick={() => switchScriptVersion(revision.revision_id)} disabled={busy || Boolean(workspace.script_draft)}>v{revision.revision_number}</Button>)}{workspace.script_draft && <Badge variant="secondary">v{workspace.script_draft.revision_number} · {t('Draft')}</Badge>}<div className="ml-auto flex flex-wrap gap-2">{can('script:write') && workspace.script_revisions.length > 0 && !workspace.script_draft && <Button variant="outline" onClick={startNewScriptVersion} disabled={busy}><FileText />{t('Create new version')}</Button>}{workspace.script_revisions.length > 1 && <Button variant="outline" onClick={() => { setComparisonLeft(workspace.script_revisions[workspace.script_revisions.length - 2]?.revision_id || ''); setComparisonRight(workspace.script_revisions[workspace.script_revisions.length - 1]?.revision_id || '') }} disabled={busy}>{t('Version comparison')}</Button>}</div></div>
+        {workspace.script_revisions.length > 1 && <div className="flex flex-wrap gap-2"><select className="h-10 rounded-xl border bg-background px-3 text-sm" value={comparisonLeft} onChange={(e) => setComparisonLeft(e.target.value)}><option value="">{t('Select left version')}</option>{workspace.script_revisions.map((item) => <option value={item.revision_id} key={item.revision_id}>v{item.revision_number}</option>)}</select><select className="h-10 rounded-xl border bg-background px-3 text-sm" value={comparisonRight} onChange={(e) => setComparisonRight(e.target.value)}><option value="">{t('Select right version')}</option>{workspace.script_revisions.map((item) => <option value={item.revision_id} key={item.revision_id}>v{item.revision_number}</option>)}</select><Button variant="outline" onClick={openVersionComparison} disabled={!comparisonLeft || !comparisonRight || comparisonLeft === comparisonRight}>{t('Compare')}</Button></div>}
+        <Input placeholder={t('Script title')} value={title} onChange={(e) => setTitle(e.target.value)} disabled={!can('script:write') || !scriptEditable} />
+        <Textarea className="min-h-[360px]" placeholder={t('Paste or write the script. Separate scenes with blank lines.')} value={script} onChange={(e) => setScript(e.target.value)} disabled={!can('script:write') || !scriptEditable} />
+        {workspace.script_draft && script !== workspace.script.content && <div className="rounded-xl border p-3"><p className="mb-2 text-xs font-medium text-muted-foreground">{t('Modified text preview')}</p><LiveDiffText before={workspace.script.content} after={script} /></div>}
+        <div className="flex flex-wrap gap-3">{can('script:write') && scriptEditable && <label className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border px-3 text-sm font-medium"><Upload className="h-4 w-4" />{t('Import script')}<Input className="hidden" type="file" accept=".pdf,.txt,.doc,.docx,.md,.markdown" onChange={importScriptFile} /></label>}{can('script:read') && <Button variant="outline" onClick={() => projectId && runDownload(() => downloadScript(projectId))} disabled={busy}><Download />{t('Download script')}</Button>}{can('script:write') && scriptEditable && <Button onClick={saveCurrentScript} disabled={busy || !script.trim()}>{t('Save and lock version')}</Button>}{can('script:write') && !workspace.script_draft && workspace.active_script_revision_id && <Button variant="outline" onClick={runBreakdown} disabled={busy || !script.trim()}><WandSparkles />{t('Rule-based breakdown')}</Button>}{can('agent:run') && !workspace.script_draft && workspace.active_script_revision_id && <Button variant="secondary" onClick={runAgentAnalysis} disabled={busy || !script.trim()}><Bot />{t('Semantic analysis breakdown')}</Button>}</div>
       </CardContent></Card>}
 
       {tab === 'breakdown' && <div className="space-y-4">
         <div className="space-y-4"><div><h2 className="text-lg font-semibold">{t('Scene analysis')}</h2><p className="text-sm text-muted-foreground">{t('Script breakdown stops at scenes. Shot design is a separate downstream workflow.')}</p></div>{workspace.scenes.length > 0 && <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-muted/20 p-3"><div className="flex flex-wrap gap-2">{can('script:write') && <Button variant="outline" onClick={clearAllSummaries} disabled={busy}><RotateCcw />{t('Clear all scene summaries')}</Button>}{can('script:write') && <Button variant="destructive" onClick={removeAllScenes} disabled={busy}><Trash2 />{t('Delete all scene entries')}</Button>}</div>{can('agent:run') && <Button className="ml-auto shadow-sm" onClick={generateAllSceneSummaries} disabled={busy}><Sparkles />{t('Generate all scene summaries')}</Button>}</div>}</div>
-        {workspace.scenes.length === 0 ? <Card><CardContent className="py-16 text-center text-sm text-muted-foreground">{t('Save a script and detect source scenes first.')}</CardContent></Card> : workspace.scenes.map((scene) => <Card key={scene.scene_id}><CardHeader><div className="flex flex-wrap items-start justify-between gap-3"><div><CardTitle>{t('Scene {number}: {title}', { number: scene.scene_number, title: scene.title })}</CardTitle>{scene.location_resolution_status === 'resolved_from_previous' && <Badge className="mt-2" variant="secondary">{t('Resolved from scene {number}: {title}', { number: scene.continuation_of_source_scene_number ?? '', title: scene.resolved_title ?? '' })}</Badge>}</div><div className="flex flex-wrap gap-2">{can('script:write') && <Button size="sm" variant="outline" onClick={() => setEditingScene(scene)}><Pencil />{t('Edit')}</Button>}{can('agent:run') && <Button size="sm" variant="outline" onClick={() => runSingleSceneAnalysis(scene)} disabled={busy}><RotateCcw />{t('Regenerate')}</Button>}{can('agent:run') && <Button size="sm" variant="secondary" onClick={() => { setManualScene(scene); setManualPrompt('') }} disabled={busy}><MessageSquare />{t('Refine with Agent')}</Button>}{can('agent:run') && scene.summary && <Button size="sm" variant="outline" onClick={() => runShotDesign(scene)} disabled={busy}><Clapperboard />{t('Design shots')}</Button>}</div></div><p className="text-sm text-muted-foreground">{scene.summary || t('No scene analysis yet.')}</p></CardHeader><CardContent className="grid gap-4 text-sm md:grid-cols-2"><SceneField label={t('Narrative goal')} value={scene.narrative_goal} /><SceneField label={t('Conflict')} value={scene.conflict} /><SceneField label={t('Emotional shift')} value={scene.emotional_shift} /><SceneField label={t('Continuity notes')} value={scene.continuity_notes} /><SceneField label={t('Characters')} value={scene.characters?.join(' · ')} /><SceneField label={t('Props and special terms')} value={[...(scene.props || []), ...(scene.special_terms || [])].join(' · ')} /></CardContent>{scene.shots.length > 0 && <div className="border-t px-6 py-4"><p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t('Shots')}</p><div className="space-y-2">{scene.shots.map((shot) => <div className="rounded-lg border bg-muted/20 p-3 text-sm" key={shot.shot_id}><div className="flex flex-wrap items-center gap-2"><Badge variant="secondary">#{shot.order}</Badge><span className="font-medium">{shot.task || shot.description}</span><span className="text-xs text-muted-foreground">{shot.shot_size || shot.camera} · {shot.duration_seconds}s</span></div>{shot.description && shot.description !== shot.task && <p className="mt-1 text-muted-foreground">{shot.description}</p>}{shot.action_chain && <p className="mt-1 text-xs text-muted-foreground">{t('Action')}: {shot.action_chain}</p>}{(shot.dialogue_covered?.length ?? 0) > 0 && <p className="mt-1 text-xs text-primary">{t('Dialogue')}: {shot.dialogue_covered?.join(' / ')}</p>}</div>)}</div></div>}</Card>)}
+        {workspace.scenes.length === 0 ? <Card><CardContent className="py-16 text-center text-sm text-muted-foreground">{t('Save a script and detect source scenes first.')}</CardContent></Card> : workspace.scenes.map((scene) => <Card key={scene.scene_id} className={scene.revision_alignment_status === 'needs_review' ? 'border-primary bg-primary/5' : ''}><CardHeader><div className="flex flex-wrap items-start justify-between gap-3"><div><CardTitle>{t('Scene {number}: {title}', { number: scene.scene_number, title: scene.title })}</CardTitle>{scene.revision_alignment_status === 'needs_review' && <Badge className="mt-2">{t('Script version updated · review required')}</Badge>}{scene.location_resolution_status === 'resolved_from_previous' && <Badge className="mt-2" variant="secondary">{t('Resolved from scene {number}: {title}', { number: scene.continuation_of_source_scene_number ?? '', title: scene.resolved_title ?? '' })}</Badge>}</div><div className="flex flex-wrap gap-2">{can('script:write') && <Button size="sm" variant="outline" onClick={() => setEditingScene(scene)}><Pencil />{t('Edit')}</Button>}{can('agent:run') && <Button size="sm" variant="outline" onClick={() => runSingleSceneAnalysis(scene)} disabled={busy}><RotateCcw />{t('Regenerate')}</Button>}{can('agent:run') && <Button size="sm" variant="secondary" onClick={() => { setManualScene(scene); setManualPrompt('') }} disabled={busy}><MessageSquare />{t('Refine with Agent')}</Button>}{scene.revision_alignment_status === 'needs_review' && <Button size="sm" variant="ghost" onClick={() => ignoreSceneRevisionUpdate(scene)} disabled={busy}>{t('Ignore update')}</Button>}{can('agent:run') && scene.summary && <Button size="sm" variant="outline" onClick={() => runShotDesign(scene)} disabled={busy}><Clapperboard />{t('Design shots')}</Button>}</div></div><p className="text-sm text-muted-foreground">{scene.summary || t('No scene analysis yet.')}</p></CardHeader><CardContent className="grid gap-4 text-sm md:grid-cols-2"><SceneField label={t('Narrative goal')} value={scene.narrative_goal} /><SceneField label={t('Conflict')} value={scene.conflict} /><SceneField label={t('Emotional shift')} value={scene.emotional_shift} /><SceneField label={t('Continuity notes')} value={scene.continuity_notes} /><SceneField label={t('Characters')} value={scene.characters?.join(' · ')} /><SceneField label={t('Props and special terms')} value={[...(scene.props || []), ...(scene.special_terms || [])].join(' · ')} /></CardContent>{scene.shots.length > 0 && <div className="border-t px-6 py-4"><p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t('Shots')}</p><div className="space-y-2">{scene.shots.map((shot) => <div className="rounded-lg border bg-muted/20 p-3 text-sm" key={shot.shot_id}><div className="flex flex-wrap items-center gap-2"><Badge variant="secondary">#{shot.order}</Badge><span className="font-medium">{shot.task || shot.description}</span><span className="text-xs text-muted-foreground">{shot.shot_size || shot.camera} · {shot.duration_seconds}s</span></div>{shot.description && shot.description !== shot.task && <p className="mt-1 text-muted-foreground">{shot.description}</p>}{shot.action_chain && <p className="mt-1 text-xs text-muted-foreground">{t('Action')}: {shot.action_chain}</p>}{(shot.dialogue_covered?.length ?? 0) > 0 && <p className="mt-1 text-xs text-primary">{t('Dialogue')}: {shot.dialogue_covered?.join(' / ')}</p>}</div>)}</div></div>}</Card>)}
       </div>}
 
       {tab === 'knowledge' && <div className="grid gap-6 lg:grid-cols-[360px_1fr]"><Card><CardHeader><CardTitle>{t('New knowledge entry')}</CardTitle></CardHeader><CardContent><form className="space-y-3" onSubmit={createKnowledge}><Input required placeholder={t('Title')} value={knowledgeTitle} onChange={(e) => setKnowledgeTitle(e.target.value)} /><select className="h-10 w-full rounded-xl border bg-background px-3 text-sm" value={knowledgeKind} onChange={(event) => setKnowledgeKind(event.target.value)}>{['general', 'character', 'relationship', 'plot', 'asset', 'setting', 'style'].map((kind) => <option key={kind} value={kind}>{t(`Knowledge kind: ${kind}`)}</option>)}</select><Textarea required placeholder={t('Characters, world setting, visual style, rules...')} value={knowledgeContent} onChange={(e) => setKnowledgeContent(e.target.value)} /><Input placeholder={t('Tags, separated by commas')} value={knowledgeTags} onChange={(e) => setKnowledgeTags(e.target.value)} />{workspace.assets.length > 0 && <fieldset className="space-y-2"><legend className="text-sm font-medium">{t('Linked assets')}</legend>{workspace.assets.map((asset) => <label className="flex items-center gap-2 text-sm" key={asset.asset_id}><input type="checkbox" checked={knowledgeAssetIds.includes(asset.asset_id)} onChange={(event) => setKnowledgeAssetIds((current) => event.target.checked ? [...current, asset.asset_id] : current.filter((id) => id !== asset.asset_id))} />{asset.filename}</label>)}</fieldset>}<Button className="w-full" disabled={busy}>{t('Add entry')}</Button></form></CardContent></Card><div className="space-y-3"><Button variant="outline" onClick={() => projectId && runDownload(() => downloadKnowledge(projectId))} disabled={busy}><Download />{t('Download knowledge base')}</Button>{workspace.knowledge.length === 0 ? <Card><CardContent className="py-12 text-center text-sm text-muted-foreground">{t('No knowledge entries yet.')}</CardContent></Card> : workspace.knowledge.map((item) => <Card key={item.knowledge_id}><CardContent className="p-5"><div className="flex items-center justify-between gap-3"><p className="font-semibold">{item.title}</p><span className="text-xs text-muted-foreground">{t(`Knowledge kind: ${item.kind || 'general'}`)}</span></div><p className="mt-2 whitespace-pre-wrap text-sm text-muted-foreground">{item.content}</p><p className="mt-3 text-xs text-muted-foreground">{item.tags.join(' · ')}</p>{item.asset_ids.length > 0 && <p className="mt-1 text-xs text-primary">{t('Linked assets')}: {item.asset_ids.map((id) => workspace.assets.find((asset) => asset.asset_id === id)?.filename).filter(Boolean).join(' · ')}</p>}</CardContent></Card>)}</div></div>}
@@ -449,9 +497,32 @@ export function ProjectWorkspacePage() {
         {projectId && <VfxDraftsPanel projectId={projectId} canWrite={can('assets:write')} references={vfxReferences} onReferencesChanged={loadVfxReferences} onError={(message) => setError(message)} />}
       {editingScene && <SceneEditDialog scene={editingScene} busy={busy} onClose={() => setEditingScene(null)} onSave={saveSceneChanges} />}
       {manualScene && <div className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4"><Card className="w-full max-w-2xl"><CardHeader><div className="flex items-center justify-between"><CardTitle>{t('Refine scene {number} with Agent', { number: manualScene.scene_number })}</CardTitle><Button variant="ghost" size="icon" onClick={() => setManualScene(null)}><X /></Button></div><p className="text-sm text-muted-foreground">{t('The Agent can read the full script and this scene analysis. Source names, dialogue, and source wording remain protected.')}</p></CardHeader><CardContent className="space-y-3"><Textarea className="min-h-36" value={manualPrompt} onChange={(event) => setManualPrompt(event.target.value)} placeholder={t('Tell the Agent what should be improved...')} /><div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setManualScene(null)}>{t('Cancel')}</Button><Button onClick={startManualSceneConversation} disabled={busy || !manualPrompt.trim()}><Bot />{t('Create Agent conversation')}</Button></div></CardContent></Card></div>}
+      {comparisonOpen && comparison && <ScriptComparisonDialog comparison={comparison} onClose={() => setComparisonOpen(false)} />}
       {outputOpen && activeAgentRun && <AgentOutputDialog run={activeAgentRun} busy={busy} canApply={activeAgentRun.run_type === 'prompt_generation' ? can('prompts:write') : activeAgentRun.run_type === 'vfx_import' ? can('assets:write') : can('script:write')} onApply={applyActiveAgentRun} onMessage={continueActiveConversation} onClose={() => setOutputOpen(false)} />}
     </div>
   )
+}
+
+function LiveDiffText({ before, after }: { before: string; after: string }) {
+  let start = 0
+  while (start < before.length && start < after.length && before[start] === after[start]) start += 1
+  let beforeEnd = before.length
+  let afterEnd = after.length
+  while (beforeEnd > start && afterEnd > start && before[beforeEnd - 1] === after[afterEnd - 1]) { beforeEnd -= 1; afterEnd -= 1 }
+  return <pre className="max-h-64 overflow-auto whitespace-pre-wrap font-sans text-sm leading-6">{after.slice(0, start)}<mark className="rounded bg-primary/25 text-foreground">{after.slice(start, afterEnd) || '∅'}</mark>{after.slice(afterEnd)}</pre>
+}
+
+function ScriptComparisonDialog({ comparison, onClose }: { comparison: ScriptVersionComparison; onClose: () => void }) {
+  const { t } = useLanguage()
+  const render = (side: 'left' | 'right') => {
+    const text = comparison[side].content
+    const ranges = comparison.changes.map((change) => side === 'left' ? [change.left_start, change.left_end] : [change.right_start, change.right_end])
+    const nodes: ReactNode[] = []; let cursor = 0
+    ranges.forEach(([start, end], index) => { nodes.push(text.slice(cursor, start)); nodes.push(<mark className="bg-primary/25 text-foreground" key={index}>{text.slice(start, end) || '∅'}</mark>); cursor = end })
+    nodes.push(text.slice(cursor)); return nodes
+  }
+
+  return <div className="fixed inset-0 z-50 bg-black/50 p-4" role="dialog" aria-modal="true"><div className="mx-auto flex h-full max-w-7xl flex-col rounded-xl border bg-background shadow-xl"><div className="flex items-center justify-between border-b p-4"><div><p className="font-semibold">{t('Script version comparison')}</p><p className="text-xs text-muted-foreground">v{comparison.left.revision_number} ↔ v{comparison.right.revision_number}</p></div><Button size="icon" variant="ghost" onClick={onClose}><X /></Button></div><div className="grid min-h-0 flex-1 md:grid-cols-2"><pre className="overflow-auto whitespace-pre-wrap border-r p-4 font-sans text-sm leading-6">{render('left')}</pre><pre className="overflow-auto whitespace-pre-wrap p-4 font-sans text-sm leading-6">{render('right')}</pre></div></div></div>
 }
 
 function ProjectDetails({ project }: { project: Project }) {

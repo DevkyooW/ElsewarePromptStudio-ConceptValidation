@@ -82,6 +82,10 @@ class ScriptUpdateRequest(BaseModel):
     content: str = Field(min_length=1, max_length=200000)
 
 
+class ScriptRevisionActivateRequest(BaseModel):
+    rollback_downstream: bool = False
+
+
 class ScriptAnalysisRequest(BaseModel):
     use_ai: bool = True
     confirm_large_repairs: bool = False

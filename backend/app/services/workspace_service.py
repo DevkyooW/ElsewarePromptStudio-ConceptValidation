@@ -10,6 +10,7 @@ import mimetypes
 import shutil
 import uuid
 import zipfile
+from difflib import SequenceMatcher
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -45,6 +46,7 @@ class WorkspaceService:
             "script": {"title": "", "content": "", "updated_at": now},
             "script_revisions": [],
             "active_script_revision_id": None,
+            "script_draft": None,
             "source_registry": {
                 "registry_version": "1.0",
                 "strict_anchors": [],
@@ -102,6 +104,7 @@ class WorkspaceService:
             result["script"] = {"title": "", "content": "", "updated_at": ""}
             result["script_revisions"] = []
             result["active_script_revision_id"] = None
+            result["script_draft"] = None
             result["source_registry"] = {
                 "registry_version": "1.0", "strict_anchors": [],
                 "scene_mentions": [], "special_term_mentions": [], "entity_mapping_proposals": [],
@@ -119,6 +122,8 @@ class WorkspaceService:
 
     def update_script(self, project_id: str, title: str, content: str) -> dict:
         workspace = self.load(project_id)
+        if workspace.get("script_revisions") and not workspace.get("script_draft"):
+            raise ValueError("Create a new script version before editing the locked script")
         self._activate_script_revision(
             workspace,
             title=title.strip(),
@@ -126,6 +131,51 @@ class WorkspaceService:
             source_type="editor",
             script_format="markdown",
         )
+        return self.save(project_id, workspace)
+
+    def create_script_draft(self, project_id: str) -> dict:
+        workspace = self.load(project_id)
+        if not workspace.get("active_script_revision_id"):
+            raise ValueError("Upload or save the first script version before creating a new version")
+        if workspace.get("script_draft"):
+            return self.save(project_id, workspace)
+        active = next(item for item in workspace["script_revisions"] if item["revision_id"] == workspace["active_script_revision_id"])
+        workspace["script_draft"] = {
+            "draft_id": f"draft_{uuid.uuid4().hex}", "base_revision_id": active["revision_id"],
+            "revision_number": len(workspace["script_revisions"]) + 1, "title": active.get("title", ""),
+            "content": active.get("content", ""), "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        return self.save(project_id, workspace)
+
+    def compare_script_revisions(self, project_id: str, left_id: str, right_id: str) -> dict:
+        workspace = self.load(project_id)
+        versions = {item["revision_id"]: item for item in workspace.get("script_revisions", [])}
+        if workspace.get("script_draft"):
+            versions[workspace["script_draft"]["draft_id"]] = workspace["script_draft"]
+        if left_id not in versions or right_id not in versions:
+            raise ValueError("Script version not found")
+        left, right = versions[left_id], versions[right_id]
+        matcher = SequenceMatcher(None, left.get("content", ""), right.get("content", ""), autojunk=False)
+        changes = [{"tag": tag, "left_start": a, "left_end": b, "right_start": c, "right_end": d}
+                   for tag, a, b, c, d in matcher.get_opcodes() if tag != "equal"]
+        return {"left": left, "right": right, "changes": changes}
+
+    def activate_script_revision(self, project_id: str, revision_id: str, *, rollback_downstream: bool = False) -> dict:
+        workspace = self.load(project_id)
+        revision = next((item for item in workspace.get("script_revisions", []) if item["revision_id"] == revision_id), None)
+        if not revision:
+            raise ValueError("Script version not found")
+        previous_id = workspace.get("active_script_revision_id")
+        workspace["active_script_revision_id"] = revision_id
+        workspace["script"] = {**workspace.get("script", {}), "title": revision.get("title", ""), "content": revision["content"],
+                               "revision_id": revision_id, "sha256": revision["sha256"], "updated_at": datetime.now(timezone.utc).isoformat()}
+        workspace["script_draft"] = None
+        if rollback_downstream:
+            workspace["scenes"] = []
+            workspace["analysis_history"] = []
+            workspace["generated_prompts"] = []
+        else:
+            self._mark_scenes_for_revision(workspace, previous_id, revision_id, revision["content"])
         return self.save(project_id, workspace)
 
     def import_script(self, project_id: str, source_path: Path, filename: str) -> dict:
@@ -137,11 +187,18 @@ class WorkspaceService:
         if not content.strip():
             raise ValueError("No readable text was found in the script file")
         title = Path(filename).stem
+        workspace = self.load(project_id)
+        if workspace.get("script_revisions") and not workspace.get("script_draft"):
+            raise ValueError("Create a new script version before importing a replacement file")
         source_dir = self._project_dir(project_id) / "scripts"
         source_dir.mkdir(parents=True, exist_ok=True)
         stored_name = f"{uuid.uuid4()}{extension}"
         shutil.copyfile(source_path, source_dir / stored_name)
-        workspace = self.load(project_id)
+        if workspace.get("script_revisions"):
+            draft = workspace.get("script_draft")
+            draft.update({"title": title, "content": self._to_markdown(content), "source_type": "import",
+                          "source_filename": filename, "source_path": stored_name})
+            return self.save(project_id, workspace)
         self._activate_script_revision(
             workspace,
             title=title,
@@ -152,6 +209,15 @@ class WorkspaceService:
             source_path=stored_name,
         )
         return self.save(project_id, workspace)
+
+    def _mark_scenes_for_revision(self, workspace: dict, previous_id: str | None, revision_id: str, content: str) -> None:
+        for scene in workspace.get("scenes", []):
+            source = str(scene.get("source_text") or "").strip()
+            affected = bool(source and source not in content)
+            scene["script_revision_id"] = scene.get("script_revision_id") or previous_id
+            scene["target_script_revision_id"] = revision_id
+            scene["script_change_affected"] = affected
+            scene["revision_alignment_status"] = "needs_review" if affected else "current"
 
     @staticmethod
     def _script_digest(content: str) -> str:
@@ -208,7 +274,7 @@ class WorkspaceService:
     ) -> dict:
         self._ensure_source_revision(workspace)
         digest = self._script_digest(content)
-        existing = next((item for item in workspace["script_revisions"] if item.get("sha256") == digest), None)
+        existing = None if workspace.get("script_draft") else next((item for item in workspace["script_revisions"] if item.get("sha256") == digest), None)
         now = datetime.now(timezone.utc).isoformat()
         if existing:
             revision = existing
@@ -228,6 +294,7 @@ class WorkspaceService:
             }
             workspace["script_revisions"].append(revision)
         workspace["active_script_revision_id"] = revision["revision_id"]
+        previous_revision_id = workspace.get("script", {}).get("revision_id")
         workspace["script"] = {
             "title": title,
             "content": content,
@@ -238,11 +305,14 @@ class WorkspaceService:
             "sha256": digest,
             "updated_at": now,
         }
+        workspace["script_draft"] = None
         # Saving/importing establishes the immutable source revision only. The user
         # explicitly chooses rule-based or semantic breakdown afterwards.
         source_scenes = self._build_scenes(content)
-        scenes: list[dict] = []
-        workspace["scenes"] = scenes
+        if workspace.get("scenes"):
+            self._mark_scenes_for_revision(workspace, previous_revision_id, revision["revision_id"], content)
+        else:
+            workspace["scenes"] = []
         workspace["source_registry"] = self._build_source_registry(
             revision["revision_id"], source_scenes, workspace.get("source_registry")
         )
@@ -472,6 +542,9 @@ class WorkspaceService:
         if preview["diagnostics"]["requires_confirmation"] and not confirm_large_repairs:
             raise BreakdownConfirmationRequired(preview["diagnostics"])
         workspace["scenes"] = preview["scenes"]
+        for scene in workspace["scenes"]:
+            scene.update({"script_revision_id": workspace.get("active_script_revision_id"), "target_script_revision_id": workspace.get("active_script_revision_id"),
+                          "script_change_affected": False, "revision_alignment_status": "current"})
         workspace["source_registry"] = self._build_source_registry(workspace.get("active_script_revision_id", ""), workspace["scenes"], workspace.get("source_registry"))
         return self.save(project_id, workspace)
 
@@ -515,6 +588,9 @@ class WorkspaceService:
         if preview["diagnostics"]["requires_confirmation"] and not confirm_large_repairs:
             raise BreakdownConfirmationRequired(preview["diagnostics"])
         workspace["scenes"] = preview["scenes"]
+        for scene in workspace["scenes"]:
+            scene.update({"script_revision_id": workspace.get("active_script_revision_id"), "target_script_revision_id": workspace.get("active_script_revision_id"),
+                          "script_change_affected": False, "revision_alignment_status": "current"})
         workspace["source_registry"] = self._build_source_registry(workspace.get("active_script_revision_id", ""), workspace["scenes"], workspace.get("source_registry"))
         workspace.setdefault("analysis_history", []).append({"analysis_id": f"analysis_{uuid.uuid4().hex}", "source_run_id": source_run_id, "script_revision_id": workspace.get("active_script_revision_id"), "applied_at": datetime.now(timezone.utc).isoformat(), "kind": "semantic_breakdown", "diagnostics": preview["diagnostics"]})
         return self.save(project_id, workspace)
@@ -566,11 +642,16 @@ class WorkspaceService:
             raise ValueError("Scene not found")
         allowed = {
             "resolved_title", "summary", "narrative_goal", "conflict", "emotional_shift",
-            "continuity_notes", "characters", "props", "special_terms",
+            "continuity_notes", "characters", "props", "special_terms", "revision_alignment_status",
         }
         for key in allowed:
             if key in changes:
                 scene[key] = changes[key]
+        if scene.get("revision_alignment_status") == "needs_review" or "revision_alignment_status" in changes:
+            scene["script_revision_id"] = workspace.get("active_script_revision_id")
+            scene["target_script_revision_id"] = workspace.get("active_script_revision_id")
+            scene["script_change_affected"] = False
+            scene["revision_alignment_status"] = changes.get("revision_alignment_status", "current")
         scene["analysis_updated_at"] = datetime.now(timezone.utc).isoformat()
         return self.save(project_id, workspace)
 
@@ -618,6 +699,10 @@ class WorkspaceService:
                 "continuation_of_scene_id": continuation_scene_id,
                 "continuation_of_source_scene_number": continuation_number,
                 "summary": source.get("summary", ""),
+                "script_revision_id": workspace.get("active_script_revision_id"),
+                "target_script_revision_id": workspace.get("active_script_revision_id"),
+                "script_change_affected": False,
+                "revision_alignment_status": "current",
                 "narrative_goal": source.get("narrative_goal", ""),
                 "conflict": source.get("conflict", ""),
                 "emotional_shift": source.get("emotional_shift", ""),

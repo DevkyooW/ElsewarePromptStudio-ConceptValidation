@@ -23,6 +23,7 @@ class SourceRevisionTests(unittest.TestCase):
         second = first + "\n旁白：门外开始下雨。"
 
         self.service.update_script("project-1", "第一稿", first)
+        self.service.create_script_draft("project-1")
         workspace = self.service.update_script("project-1", "第二稿", second)
 
         self.assertEqual(len(workspace["script_revisions"]), 2)
@@ -38,9 +39,44 @@ class SourceRevisionTests(unittest.TestCase):
 
     def test_saving_identical_source_reuses_revision(self) -> None:
         self.service.update_script("project-1", "剧本", "场景1 房间\n甲：你好")
+        self.service.create_script_draft("project-1")
         workspace = self.service.update_script("project-1", "剧本", "场景1 房间\n甲：你好")
-        self.assertEqual(len(workspace["script_revisions"]), 1)
+        self.assertEqual(len(workspace["script_revisions"]), 2)
         self.assertEqual(workspace["scenes"], [])
+
+    def test_locked_script_requires_explicit_new_version_and_can_compare(self) -> None:
+        self.service.update_script("project-1", "剧本", "第一场\n旧内容")
+        with self.assertRaisesRegex(ValueError, "Create a new script version"):
+            self.service.update_script("project-1", "剧本", "第一场\n新内容")
+        draft_workspace = self.service.create_script_draft("project-1")
+        self.assertEqual(draft_workspace["script_draft"]["revision_number"], 2)
+        saved = self.service.update_script("project-1", "剧本", "第一场\n新内容")
+        comparison = self.service.compare_script_revisions(
+            "project-1", saved["script_revisions"][0]["revision_id"], saved["script_revisions"][1]["revision_id"]
+        )
+        self.assertTrue(comparison["changes"])
+        self.assertIsNone(saved["script_draft"])
+
+    def test_switching_script_revision_can_roll_back_downstream(self) -> None:
+        first = self.service.update_script("project-1", "剧本", "场景1 客厅\n旧内容")
+        first_id = first["active_script_revision_id"]
+        self.service.analyze_script("project-1")
+        self.service.create_script_draft("project-1")
+        self.service.update_script("project-1", "剧本", "场景1 客厅\n新内容")
+        workspace = self.service.activate_script_revision("project-1", first_id, rollback_downstream=True)
+        self.assertEqual(workspace["active_script_revision_id"], first_id)
+        self.assertEqual(workspace["scenes"], [])
+
+    def test_changed_scene_can_be_ignored_and_aligned_to_active_version(self) -> None:
+        self.service.update_script("project-1", "剧本", "场景1 客厅\n旧内容")
+        workspace = self.service.analyze_script("project-1")
+        scene_id = workspace["scenes"][0]["scene_id"]
+        self.service.create_script_draft("project-1")
+        workspace = self.service.update_script("project-1", "剧本", "场景1 客厅\n新内容")
+        self.assertEqual(workspace["scenes"][0]["revision_alignment_status"], "needs_review")
+        workspace = self.service.update_scene_analysis("project-1", scene_id, {"revision_alignment_status": "ignored"})
+        self.assertEqual(workspace["scenes"][0]["script_revision_id"], workspace["active_script_revision_id"])
+        self.assertFalse(workspace["scenes"][0]["script_change_affected"])
 
     def test_continuation_heading_preserves_source_title_and_resolves_previous_scene(self) -> None:
         script = "场景1 客厅 夜\n甲：先坐下\n\n场景2 接上文\n乙：我不坐"

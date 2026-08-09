@@ -21,6 +21,7 @@ from ..schemas.project import (
     ProjectMemberUpdateRequest,
     ScriptUpdateRequest,
     ScriptAnalysisRequest,
+    ScriptRevisionActivateRequest,
     AgentRunApplyRequest,
     SceneAnalysisUpdateRequest,
     AgentSceneRunRequest,
@@ -279,7 +280,37 @@ async def get_project_contract(project_id: str, current_user: CurrentUser = Depe
 @router.put("/{project_id}/script")
 async def save_script(project_id: str, request: ScriptUpdateRequest, current_user: CurrentUser = Depends(get_current_user)):
     _require_capability(project_id, current_user, ProjectCapability.SCRIPT_WRITE)
-    return {"workspace": workspace_service.update_script(project_id, request.title, request.content)}
+    try:
+        return {"workspace": workspace_service.update_script(project_id, request.title, request.content)}
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+
+
+@router.post("/{project_id}/script/versions")
+async def create_script_version(project_id: str, current_user: CurrentUser = Depends(get_current_user)):
+    _require_capability(project_id, current_user, ProjectCapability.SCRIPT_WRITE)
+    try:
+        return {"workspace": workspace_service.create_script_draft(project_id)}
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@router.get("/{project_id}/script/versions/compare")
+async def compare_script_versions(project_id: str, left: str, right: str, current_user: CurrentUser = Depends(get_current_user)):
+    _require_capability(project_id, current_user, ProjectCapability.SCRIPT_READ)
+    try:
+        return workspace_service.compare_script_revisions(project_id, left, right)
+    except ValueError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+
+@router.post("/{project_id}/script/versions/{revision_id}/activate")
+async def activate_script_version(project_id: str, revision_id: str, request: ScriptRevisionActivateRequest, current_user: CurrentUser = Depends(get_current_user)):
+    _require_capability(project_id, current_user, ProjectCapability.SCRIPT_WRITE)
+    try:
+        return {"workspace": workspace_service.activate_script_revision(project_id, revision_id, rollback_downstream=request.rollback_downstream)}
+    except ValueError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
 
 
 @router.post("/{project_id}/script/import")

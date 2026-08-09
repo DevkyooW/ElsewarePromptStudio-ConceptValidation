@@ -117,6 +117,7 @@ export interface Workspace {
     immutable: boolean
   }>
   active_script_revision_id: string | null
+  script_draft: null | { draft_id: string; base_revision_id: string; revision_number: number; title: string; content: string; created_at: string; source_filename?: string | null }
   source_registry: {
     registry_version: string
     active_revision_id?: string
@@ -136,6 +137,10 @@ export interface Workspace {
     location_resolution_status?: string
     continuation_of_source_scene_number?: number | null
     summary: string
+    script_revision_id?: string | null
+    target_script_revision_id?: string | null
+    script_change_affected?: boolean
+    revision_alignment_status?: 'current' | 'needs_review' | 'ignored'
     narrative_goal?: string
     conflict?: string
     emotional_shift?: string
@@ -270,6 +275,27 @@ export async function importScript(projectId: string, file: File): Promise<Works
   const body = new FormData()
   body.append('file', file)
   const response = await api.post(`/api/projects/${projectId}/script/import`, body)
+  return response.data.workspace
+}
+
+export async function createScriptVersion(projectId: string): Promise<Workspace> {
+  const response = await api.post(`/api/projects/${projectId}/script/versions`)
+  return response.data.workspace
+}
+
+export interface ScriptVersionComparison {
+  left: Workspace['script_revisions'][number] & { content: string }
+  right: Workspace['script_revisions'][number] & { content: string }
+  changes: Array<{ tag: 'replace' | 'delete' | 'insert'; left_start: number; left_end: number; right_start: number; right_end: number }>
+}
+
+export async function compareScriptVersions(projectId: string, left: string, right: string): Promise<ScriptVersionComparison> {
+  const response = await api.get(`/api/projects/${projectId}/script/versions/compare`, { params: { left, right } })
+  return response.data
+}
+
+export async function activateScriptVersion(projectId: string, revisionId: string, rollbackDownstream: boolean): Promise<Workspace> {
+  const response = await api.post(`/api/projects/${projectId}/script/versions/${revisionId}/activate`, { rollback_downstream: rollbackDownstream })
   return response.data.workspace
 }
 

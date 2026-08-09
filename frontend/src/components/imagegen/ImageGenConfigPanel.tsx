@@ -207,10 +207,10 @@ function ProviderList({
                 <span>{p.models.length} {t('models')}</span>
               </div>
               <div className="flex items-center justify-end gap-1">
-                {(isAdmin || p.owner_id === currentUserId) && <Button variant="ghost" size="icon" onClick={() => onEdit(p)} title={t('Edit')}>
+                {(isAdmin || Boolean(currentUserId && p.owner_id && p.owner_id === currentUserId)) && <Button variant="ghost" size="icon" onClick={() => onEdit(p)} title={t('Edit')}>
                   <ExternalLink className="h-4 w-4" />
                 </Button>}
-                {(isAdmin || p.owner_id === currentUserId) && (deletingId === p.provider_id ? (
+                {(isAdmin || Boolean(currentUserId && p.owner_id && p.owner_id === currentUserId)) && (deletingId === p.provider_id ? (
                   <div className="flex items-center gap-1">
                     <Button variant="destructive" size="sm" onClick={() => { onDelete(p.provider_id); setDeletingId(null) }}>
                       {t('Confirm')}

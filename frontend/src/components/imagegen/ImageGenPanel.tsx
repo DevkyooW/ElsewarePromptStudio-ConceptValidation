@@ -122,7 +122,10 @@ export function ImageGenPanel({ onRefresh }: Props) {
   }, [selectedModel?.preset])
 
   useEffect(() => {
-    getAllConfiguredModels().then(setAllModels).catch(() => {})
+    getAllConfiguredModels().then((models) => {
+      setAllModels(models)
+      if (!selectedModel && models.length) setSelectedModel(models[0])
+    }).catch(() => {})
     getMyImageQuota().then(({ quota, pending_application }) => { setQuota(quota); setPendingQuotaApplication(pending_application) }).catch(() => {})
   }, [])
 

@@ -6,26 +6,34 @@ import { getAllConfiguredModels, listProviders } from '@/api/imagegenHub'
 import { ImageGenPanel } from '@/components/imagegen/ImageGenPanel'
 import { ImageGenConfigPanel } from '@/components/imagegen/ImageGenConfigPanel'
 import { cn } from '@/lib/utils'
+import { useAuthStore } from '@/stores/authStore'
 
 type Tab = 'generate' | 'config'
 
 export function ImageGenPage() {
   const { t } = useLanguage()
   const [tab, setTab] = useState<Tab>('generate')
-  const { setProviders, setAllModels } = useImageGenStore()
+  const { setProviders, setAllModels, setSelectedModel } = useImageGenStore()
+  const userId = useAuthStore((state) => state.user?.user_id)
 
   useEffect(() => {
+    setProviders([])
+    setAllModels([])
+    setSelectedModel(null)
     loadData()
-  }, [])
+  }, [userId])
 
   async function loadData() {
     try {
-      const [providers, models] = await Promise.all([
+      const [providerResult, modelResult] = await Promise.allSettled([
         listProviders(),
         getAllConfiguredModels(),
       ])
-      setProviders(providers)
-      setAllModels(models)
+      if (providerResult.status === 'fulfilled') setProviders(providerResult.value)
+      if (modelResult.status === 'fulfilled') {
+        setAllModels(modelResult.value)
+        setSelectedModel(modelResult.value[0] || null)
+      }
     } catch {
       // ignore
     }

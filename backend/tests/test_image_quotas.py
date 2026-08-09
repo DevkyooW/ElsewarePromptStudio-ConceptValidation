@@ -1,0 +1,36 @@
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from app.services.image_quota_service import ImageQuotaExceeded, ImageQuotaService
+
+
+def test_multiple_windows_are_conjunctive_and_reservations_are_atomic(tmp_path: Path) -> None:
+    service = ImageQuotaService(str(tmp_path))
+    service.set_rules(["u1"], [{"window": "five_hour", "limit": 3}, {"window": "day", "limit": 10}])
+    service.reserve("u1", 2)
+    status = service.status("u1")
+    assert {item["window"]: item["remaining"] for item in status["rules"]} == {"five_hour": 1, "day": 8}
+    with pytest.raises(ImageQuotaExceeded):
+        service.reserve("u1", 2)
+
+
+def test_same_window_is_replaced_and_release_rolls_back(tmp_path: Path) -> None:
+    service = ImageQuotaService(str(tmp_path))
+    service.set_rules(["u1"], [{"window": "day", "limit": 2}, {"window": "day", "limit": 4}])
+    reservation = service.reserve("u1", 3)
+    assert service.status("u1")["rules"][0]["remaining"] == 1
+    service.release("u1", reservation)
+    assert service.status("u1")["rules"][0]["remaining"] == 4
+
+
+def test_five_hour_window_excludes_old_events(tmp_path: Path) -> None:
+    service = ImageQuotaService(str(tmp_path))
+    service.set_rules(["u1"], [{"window": "five_hour", "limit": 1}])
+    reservation = service.reserve("u1", 1)
+    data = service._load()
+    data["usage"]["u1"]["events"][0]["at"] = (datetime.now(timezone.utc) - timedelta(hours=6)).isoformat()
+    service._save(data)
+    assert service.status("u1")["rules"][0]["remaining"] == 1

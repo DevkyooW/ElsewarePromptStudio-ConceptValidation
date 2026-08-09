@@ -67,6 +67,7 @@ from .api.vfx_library import router as vfx_library_router
 from .api.vfx_drafts import router as vfx_drafts_router
 from .api.imagegen_hub import router as imagegen_hub_router
 from .api.image_tasks import router as image_tasks_router
+from .api.image_quotas import router as image_quotas_router
 
 app.include_router(auth_router)
 app.include_router(config_router)
@@ -79,6 +80,7 @@ app.include_router(vfx_library_router)
 app.include_router(vfx_drafts_router)
 app.include_router(imagegen_hub_router)
 app.include_router(image_tasks_router)
+app.include_router(image_quotas_router)
 
 # Annotation module
 from .api.annotations import router as annotations_router

@@ -22,6 +22,7 @@ from ..core.config import settings
 from .imagegen_service import ImageGenError, ImageGenService, imagegen_service, media_type_from_bytes
 from .imagegen_hub_service import ImageGenHubError, ImageGenHubService, imagegen_hub_service
 from .image_task_service import image_task_service
+from .image_quota_service import image_quota_service
 from .workspace_service import WorkspaceService, workspace_service
 
 logger = logging.getLogger(__name__)
@@ -315,6 +316,7 @@ class VfxDraftService:
                 if found:
                     _, path = found
                     reference_paths.append(path)
+            image_quota_service.reserve(draft.get("created_by", ""), int(draft.get("images_per_request", 1) or 1))
             task = image_task_service.create(
                 draft.get("created_by", ""), source="vfx-draft", prompt=draft.get("prompt", ""), reference_paths=reference_paths,
                 settings_data={"project_id": project_id, "draft_id": draft_id, "provider_id": draft.get("provider_id", ""), "model_id": draft.get("model_id", ""), "negative_prompt": draft.get("negative_prompt", ""), "size": draft.get("size", "1024x1024"), "n": draft.get("images_per_request", 1), "enable_web_search": draft.get("enable_web_search", False), "sequential_image_generation": draft.get("sequential_image_generation", False)},

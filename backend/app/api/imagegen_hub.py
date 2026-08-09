@@ -18,6 +18,7 @@ from ..core.auth import CurrentUser, get_current_user
 from ..services.user_service import user_service
 from ..services.image_task_service import image_task_service
 from ..services.image_generation_queue import image_generation_queue
+from ..services.image_quota_service import ImageQuotaExceeded, image_quota_service
 from ..services.imagegen_hub_service import (
     ImageGenHubError,
     MAX_REFERENCES,
@@ -300,8 +301,16 @@ async def generate_images(
     current_user: CurrentUser = Depends(get_current_user),
 ):
     _require_model_access(request.provider_id, request.model_id, current_user)
-    task = image_task_service.create(current_user.user_id, source="imagegen-hub", prompt=request.prompt, settings_data=request.model_dump(exclude={"prompt"}))
-    image_generation_queue.enqueue(task["task_id"])
+    try:
+        reservation = image_quota_service.reserve(current_user.user_id, request.n)
+    except ImageQuotaExceeded as error:
+        raise HTTPException(status_code=429, detail={"message": str(error), "quota": error.status}) from error
+    try:
+        task = image_task_service.create(current_user.user_id, source="imagegen-hub", prompt=request.prompt, settings_data=request.model_dump(exclude={"prompt"}))
+        image_generation_queue.enqueue(task["task_id"])
+    except Exception:
+        image_quota_service.release(current_user.user_id, reservation)
+        raise
     return {"task_id": task["task_id"], "status": "queued", "message": "Image generation task submitted"}
 
 
@@ -321,18 +330,28 @@ async def generate_with_references(
     _require_model_access(provider_id, model_id, current_user)
     if len(files) > MAX_REFERENCES:
         raise HTTPException(status_code=400, detail=f"Maximum {MAX_REFERENCES} reference images")
-
+    try:
+        reservation = image_quota_service.reserve(current_user.user_id, n)
+    except ImageQuotaExceeded as error:
+        raise HTTPException(status_code=429, detail={"message": str(error), "quota": error.status}) from error
     # Save uploaded files
     ref_paths: list[Path] = []
-    for f in files:
-        data = await f.read()
-        path = imagegen_hub_service.save_upload(data, f.filename or "ref.png")
-        ref_paths.append(path)
-
-    task = image_task_service.create(current_user.user_id, source="imagegen-hub", prompt=prompt, reference_paths=ref_paths, settings_data={"provider_id": provider_id, "model_id": model_id, "negative_prompt": negative_prompt, "size": size, "n": n, "enable_web_search": enable_web_search, "sequential_image_generation": sequential_image_generation})
     try:
+        for f in files:
+            data = await f.read()
+            path = imagegen_hub_service.save_upload(data, f.filename or "ref.png")
+            ref_paths.append(path)
+    except Exception:
+        image_quota_service.release(current_user.user_id, reservation)
+        raise
+
+    try:
+        task = image_task_service.create(current_user.user_id, source="imagegen-hub", prompt=prompt, reference_paths=ref_paths, settings_data={"provider_id": provider_id, "model_id": model_id, "negative_prompt": negative_prompt, "size": size, "n": n, "enable_web_search": enable_web_search, "sequential_image_generation": sequential_image_generation})
         image_generation_queue.enqueue(task["task_id"])
         return {"task_id": task["task_id"], "status": "queued", "message": "Image generation task submitted"}
+    except Exception:
+        image_quota_service.release(current_user.user_id, reservation)
+        raise
     finally:
         # Clean up uploaded refs
         for p in ref_paths:

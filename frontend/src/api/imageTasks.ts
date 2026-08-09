@@ -14,6 +14,8 @@ export interface ImageTask {
   error: string | null
   created_at: string
   updated_at: string
+  provider?: { provider_id: string; name: string }
+  model_display?: string
   submitted_by?: { user_id: string; nickname: string; email: string }
 }
 

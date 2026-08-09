@@ -3,20 +3,32 @@ from fastapi.responses import FileResponse
 
 from ..core.auth import CurrentUser, get_current_user
 from ..services.image_task_service import image_task_service
+from ..services.imagegen_hub_service import imagegen_hub_service
 from ..services.user_service import user_service
 
 router = APIRouter(prefix="/api/image-tasks", tags=["image-tasks"])
 
 
+def _present_task(task: dict, current_user: CurrentUser, users: dict | None = None) -> dict:
+    """Add display metadata without filtering tasks by provider or exposing secrets."""
+    presented = dict(task)
+    provider_id = str(presented.get("settings", {}).get("provider_id") or "")
+    provider = imagegen_hub_service.get_provider(provider_id) if provider_id else None
+    provider_name = str((provider or {}).get("name") or provider_id)
+    presented["provider"] = {"provider_id": provider_id, "name": provider_name}
+    model_id = str(presented.get("settings", {}).get("model_id") or "")
+    presented["model_display"] = "/".join(part for part in (provider_name, model_id) if part)
+    if current_user.is_admin():
+        owner = (users or {}).get(presented.get("user_id", "")) if users is not None else user_service.get_by_id(str(presented.get("user_id", "")))
+        presented["submitted_by"] = {"user_id": presented.get("user_id", ""), "nickname": owner.nickname if owner else "", "email": owner.email if owner else ""}
+    return presented
+
+
 @router.get("")
 async def list_image_tasks(current_user: CurrentUser = Depends(get_current_user)):
     tasks = image_task_service.list_for_user(current_user.user_id, current_user.is_admin())
-    if current_user.is_admin():
-        users = {user.user_id: user for user in user_service.list_users()}
-        for task in tasks:
-            owner = users.get(task.get("user_id", ""))
-            task["submitted_by"] = {"user_id": task.get("user_id", ""), "nickname": owner.nickname if owner else "", "email": owner.email if owner else ""}
-    return {"tasks": tasks, "retention_per_user": image_task_service.max_tasks_per_user}
+    users = {user.user_id: user for user in user_service.list_users()} if current_user.is_admin() else None
+    return {"tasks": [_present_task(task, current_user, users) for task in tasks], "retention_per_user": image_task_service.max_tasks_per_user}
 
 
 @router.get("/{task_id}")
@@ -24,10 +36,7 @@ async def get_image_task(task_id: str, current_user: CurrentUser = Depends(get_c
     task = image_task_service.get(task_id, current_user.user_id, current_user.is_admin())
     if not task:
         raise HTTPException(status_code=404, detail="Image task not found")
-    if current_user.is_admin():
-        owner = user_service.get_by_id(str(task.get("user_id", "")))
-        task["submitted_by"] = {"user_id": task.get("user_id", ""), "nickname": owner.nickname if owner else "", "email": owner.email if owner else ""}
-    return {"task": task}
+    return {"task": _present_task(task, current_user)}
 
 
 @router.get("/{task_id}/{kind}/{index}")

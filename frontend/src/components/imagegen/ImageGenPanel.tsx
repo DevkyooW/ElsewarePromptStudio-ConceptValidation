@@ -27,6 +27,7 @@ import {
 import { listImageTasks } from '@/api/imageTasks'
 import { applyForImageQuota, getMyImageQuota, type ImageQuotaApplication, type ImageQuotaStatus } from '@/api/imageQuotas'
 import { cn } from '@/lib/utils'
+import { useAuthStore } from '@/stores/authStore'
 
 type AspectRatio = '1:1' | '4:3' | '3:4' | '16:9' | '9:16' | '3:2' | '2:3' | '21:9'
 
@@ -73,6 +74,7 @@ interface Props {
 
 export function ImageGenPanel({ onRefresh }: Props) {
   const { t } = useLanguage()
+  const userId = useAuthStore((state) => state.user?.user_id)
   const {
     mode, setMode,
     selectedModel, setSelectedModel,
@@ -208,15 +210,16 @@ export function ImageGenPanel({ onRefresh }: Props) {
       }
       setSubmittedTaskIds((ids) => [...ids, submission.task_id])
       sessionStorage.setItem('task-center-tab', 'image')
-      const recentTaskIds = JSON.parse(sessionStorage.getItem('submitted-image-task-ids') || '[]') as string[]
-      sessionStorage.setItem('submitted-image-task-ids', JSON.stringify([submission.task_id, ...recentTaskIds.filter((id) => id !== submission.task_id)].slice(0, 25)))
+      const recentTaskKey = `submitted-image-task-ids:${userId || 'anonymous'}`
+      const recentTaskIds = JSON.parse(sessionStorage.getItem(recentTaskKey) || '[]') as string[]
+      sessionStorage.setItem(recentTaskKey, JSON.stringify([submission.task_id, ...recentTaskIds.filter((id) => id !== submission.task_id)].slice(0, 25)))
       setSubmissionNotice(t('Task submitted successfully. Task ID: {id}', { id: submission.task_id }))
     } catch (err: unknown) {
       setError(getRequestErrorMessage(err))
     } finally {
       setIsGenerating(false)
     }
-  }, [selectedModel, prompt, negativePrompt, mode, referenceFiles, requestedSize, imageCount, enableWebSearch, sequentialImageGeneration])
+  }, [selectedModel, prompt, negativePrompt, mode, referenceFiles, requestedSize, imageCount, enableWebSearch, sequentialImageGeneration, userId])
 
   const handleDownload = useCallback(async (filename: string) => {
     try {

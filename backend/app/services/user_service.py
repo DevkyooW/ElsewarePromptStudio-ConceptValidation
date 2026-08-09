@@ -137,6 +137,15 @@ class UserService:
         )
         users[user.user_id] = user
         self._save_users(users)
+        if not user.is_system_admin:
+            # Every new account starts with a small image-generation trial.
+            # Import lazily to keep account bootstrap independent of quota IO.
+            from .image_quota_service import ImageQuotaService
+            ImageQuotaService(str(self.data_dir)).set_rules(
+                [user.user_id],
+                [{"window": "total", "limit": 3}],
+                reset_usage=True,
+            )
         return user
 
     def authenticate(self, email: str, password: str) -> Optional[UserAccount]:

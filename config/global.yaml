@@ -1,6 +1,7 @@
 app_name: Elseware Prompt Studio
-version: 0.1.21
+version: 0.1.22
 debug: false
 log_level: INFO
 frontend_max_projects: 10
 allow_self_registration: true
+image_task_retention_per_user: 25

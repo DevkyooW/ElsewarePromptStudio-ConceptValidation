@@ -12,12 +12,13 @@ class GlobalConfig(BaseModel):
     """Global application settings."""
 
     app_name: str = "Elseware Prompt Studio"
-    version: str = "0.1.21"
+    version: str = "0.1.22"
     debug: bool = False
     log_level: str = Field(default="INFO", pattern="^(DEBUG|INFO|WARNING|ERROR|CRITICAL)$")
     # Maximum projects a non-admin account may create or join as a collaborator.
     frontend_max_projects: int = Field(default=10, ge=1, le=1000)
     allow_self_registration: bool = True
+    image_task_retention_per_user: int = Field(default=25, ge=1, le=1000)
 
 
 class DatabaseConfig(BaseModel):

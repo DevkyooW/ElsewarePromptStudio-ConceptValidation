@@ -16,7 +16,7 @@ async def list_image_tasks(current_user: CurrentUser = Depends(get_current_user)
         for task in tasks:
             owner = users.get(task.get("user_id", ""))
             task["submitted_by"] = {"user_id": task.get("user_id", ""), "nickname": owner.nickname if owner else "", "email": owner.email if owner else ""}
-    return {"tasks": tasks}
+    return {"tasks": tasks, "retention_per_user": image_task_service.max_tasks_per_user}
 
 
 @router.get("/{task_id}")

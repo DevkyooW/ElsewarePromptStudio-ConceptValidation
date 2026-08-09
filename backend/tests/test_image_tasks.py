@@ -3,15 +3,15 @@ from pathlib import Path
 from app.services.image_task_service import ImageTaskService
 
 
-def test_image_tasks_are_scoped_and_pruned_to_25_per_user(tmp_path: Path) -> None:
-    service = ImageTaskService(str(tmp_path))
-    for index in range(27):
+def test_image_tasks_are_scoped_and_pruned_per_configured_user_limit(tmp_path: Path) -> None:
+    service = ImageTaskService(str(tmp_path), max_tasks_per_user=3)
+    for index in range(5):
         service.create("user-1", source="hub", prompt=f"prompt {index}")
     service.create("user-2", source="hub", prompt="other")
 
-    assert len(service.list_for_user("user-1")) == 25
+    assert len(service.list_for_user("user-1")) == 3
     assert len(service.list_for_user("user-2")) == 1
-    assert len(service.list_for_user("admin", is_admin=True)) == 26
+    assert len(service.list_for_user("admin", is_admin=True)) == 4
 
 
 def test_completed_task_keeps_downloadable_output_copy(tmp_path: Path) -> None:

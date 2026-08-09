@@ -10,17 +10,15 @@ from typing import Any
 
 from ..core.config import settings
 
-MAX_TASKS_PER_USER = 25
-
-
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
 class ImageTaskService:
-    def __init__(self, data_dir: str | None = None) -> None:
+    def __init__(self, data_dir: str | None = None, max_tasks_per_user: int | None = None) -> None:
         self.root = Path(data_dir or settings.DATA_DIR) / "image-tasks"
         self.index = self.root / "tasks.json"
+        self.max_tasks_per_user = max_tasks_per_user or settings.IMAGE_TASK_RETENTION_PER_USER
 
     def _load(self) -> list[dict[str, Any]]:
         try:
@@ -103,7 +101,7 @@ class ImageTaskService:
     def _prune(self, user_id: str) -> None:
         tasks = self._load()
         owned = sorted((task for task in tasks if task.get("user_id") == user_id), key=lambda task: task.get("created_at", ""), reverse=True)
-        expired = owned[MAX_TASKS_PER_USER:]
+        expired = owned[self.max_tasks_per_user:]
         if not expired:
             return
         expired_ids = {task["task_id"] for task in expired}

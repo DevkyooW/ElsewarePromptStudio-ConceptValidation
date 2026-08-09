@@ -94,6 +94,7 @@ class ImageGenHubService:
                 "preset": p.get("preset", ""),
                 "use_full_endpoint": bool(p.get("use_full_endpoint", False)),
                 "model_capabilities": p.get("model_capabilities", {}),
+                "access_control": p.get("access_control", {"server_wide": True, "user_ids": [], "groups": [], "models": {}}),
             })
         return result
 
@@ -111,6 +112,7 @@ class ImageGenHubService:
                     "preset": p.get("preset", ""),
                     "use_full_endpoint": bool(p.get("use_full_endpoint", False)),
                     "model_capabilities": p.get("model_capabilities", {}),
+                    "access_control": p.get("access_control", {"server_wide": True, "user_ids": [], "groups": [], "models": {}}),
                 }
         return None
 
@@ -160,6 +162,9 @@ class ImageGenHubService:
             "model_capabilities": {
                 model: data.get("model_capabilities", {}).get(model, {}) for model in models
             },
+            "access_control": data.get("access_control") or {
+                "server_wide": True, "user_ids": [], "groups": [], "models": {}
+            },
         }
         providers.append(entry)
         config["providers"] = providers
@@ -171,15 +176,39 @@ class ImageGenHubService:
         providers = config.get("providers", [])
         for i, p in enumerate(providers):
             if p.get("provider_id") == provider_id:
-                for key in ["name", "protocol", "endpoint", "api_key", "extra_headers", "extra_params", "preset", "use_full_endpoint"]:
+                for key in ["name", "protocol", "endpoint", "api_key", "extra_headers", "extra_params", "preset", "use_full_endpoint", "access_control"]:
                     if key in data:
                         providers[i][key] = data[key]
+                if "models" in data:
+                    models = list(dict.fromkeys(model.strip() for model in data["models"] if model.strip()))
+                    if not models:
+                        raise ImageGenHubError("At least one model is required")
+                    if len(models) > MAX_MODELS_PER_PROVIDER:
+                        raise ImageGenHubError(f"Maximum {MAX_MODELS_PER_PROVIDER} models per provider")
+                    providers[i]["models"] = models
+                    capabilities = data.get("model_capabilities", providers[i].get("model_capabilities", {}))
+                    providers[i]["model_capabilities"] = {model: capabilities.get(model, {}) for model in models}
                 if "endpoint" in providers[i]:
                     providers[i]["endpoint"] = providers[i]["endpoint"].rstrip("/")
                 config["providers"] = providers
                 self._save_config(config)
                 return {"provider_id": provider_id, "name": providers[i].get("name", "")}
         raise ImageGenHubError(f"Provider not found: {provider_id}")
+
+    def can_access_model(self, provider_id: str, model_id: str, user_id: str, group: str = "", is_admin: bool = False) -> bool:
+        """Resolve additive provider/model grants. A model grant implicitly exposes its provider."""
+        if is_admin:
+            return True
+        provider = self.get_provider(provider_id)
+        if not provider or model_id not in provider.get("models", []):
+            return False
+        access = provider.get("access_control") or {"server_wide": True}
+        if access.get("server_wide", True):
+            return True
+        if user_id in access.get("user_ids", []) or (group and group in access.get("groups", [])):
+            return True
+        model_access = access.get("models", {}).get(model_id, {})
+        return bool(user_id in model_access.get("user_ids", []) or (group and group in model_access.get("groups", [])))
 
     def delete_provider(self, provider_id: str) -> bool:
         config = self._load_config()

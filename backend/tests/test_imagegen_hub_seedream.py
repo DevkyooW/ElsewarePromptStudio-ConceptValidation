@@ -93,6 +93,23 @@ def test_provider_preset_is_persisted_and_exposed() -> None:
     assert provider["model_capabilities"]["seedream-model-id"]["web_search"] is True
 
 
+def test_model_access_grant_implicitly_exposes_restricted_provider() -> None:
+    service = ImageGenHubService()
+    service.get_provider = lambda _provider_id: {
+        "models": ["public-model", "private-model"],
+        "access_control": {
+            "server_wide": False,
+            "user_ids": [],
+            "groups": [],
+            "models": {"private-model": {"user_ids": ["user-1"], "groups": []}},
+        },
+    }  # type: ignore[method-assign]
+
+    assert service.can_access_model("provider", "private-model", "user-1") is True
+    assert service.can_access_model("provider", "public-model", "user-1") is False
+    assert service.can_access_model("provider", "public-model", "admin", is_admin=True) is True
+
+
 def test_provider_requires_at_least_one_model() -> None:
     service = ImageGenHubService()
     service._load_config = lambda: {}  # type: ignore[method-assign]

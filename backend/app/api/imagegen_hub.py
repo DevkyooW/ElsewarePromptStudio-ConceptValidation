@@ -14,7 +14,8 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from ..core.auth import CurrentUser, get_current_user
+from ..core.auth import CurrentUser, get_current_user, require_admin
+from ..services.user_service import user_service
 from ..services.imagegen_hub_service import (
     ImageGenHubError,
     MAX_REFERENCES,
@@ -26,12 +27,36 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/imagegen-hub", tags=["imagegen-hub"])
 
 
+def _user_group(current_user: CurrentUser) -> str:
+    account = user_service.get_by_id(current_user.user_id)
+    return account.group if account else ""
+
+
+def _require_model_access(provider_id: str, model_id: str, current_user: CurrentUser) -> None:
+    if not imagegen_hub_service.can_access_model(
+        provider_id, model_id, current_user.user_id, _user_group(current_user), current_user.is_admin()
+    ):
+        raise HTTPException(status_code=403, detail="You do not have access to this image model")
+
+
 # ==================== Schemas ====================
 
 
 class ModelCapabilities(BaseModel):
     web_search: bool = False
     sequential_image_generation: bool = False
+
+
+class ModelAccess(BaseModel):
+    user_ids: list[str] = Field(default_factory=list)
+    groups: list[str] = Field(default_factory=list)
+
+
+class ProviderAccess(BaseModel):
+    server_wide: bool = True
+    user_ids: list[str] = Field(default_factory=list)
+    groups: list[str] = Field(default_factory=list)
+    models: dict[str, ModelAccess] = Field(default_factory=dict)
 
 
 class ProviderCreateRequest(BaseModel):
@@ -45,6 +70,7 @@ class ProviderCreateRequest(BaseModel):
     models: list[str] = Field(..., min_length=1, max_length=10)
     use_full_endpoint: bool = False
     model_capabilities: dict[str, ModelCapabilities] = Field(default_factory=dict)
+    access_control: ProviderAccess = Field(default_factory=ProviderAccess)
 
 
 class ModelDiscoveryRequest(BaseModel):
@@ -70,6 +96,9 @@ class ProviderUpdateRequest(BaseModel):
     extra_params: Optional[dict] = None
     preset: Optional[str] = None
     use_full_endpoint: Optional[bool] = None
+    models: Optional[list[str]] = Field(default=None, min_length=1, max_length=10)
+    model_capabilities: Optional[dict[str, ModelCapabilities]] = None
+    access_control: Optional[ProviderAccess] = None
 
 
 class AddModelRequest(BaseModel):
@@ -93,13 +122,27 @@ class GenerateRequest(BaseModel):
 
 @router.get("/providers")
 async def list_providers(current_user: CurrentUser = Depends(get_current_user)):
-    return {"providers": imagegen_hub_service.list_providers()}
+    providers = imagegen_hub_service.list_providers()
+    if current_user.is_admin():
+        return {"providers": providers}
+    account = user_service.get_by_id(current_user.user_id)
+    group = account.group if account else ""
+    visible = []
+    for provider in providers:
+        allowed_models = [model for model in provider.get("models", []) if imagegen_hub_service.can_access_model(provider["provider_id"], model, current_user.user_id, group)]
+        if allowed_models:
+            public_provider = dict(provider)
+            public_provider["models"] = allowed_models
+            public_provider["model_capabilities"] = {model: provider.get("model_capabilities", {}).get(model, {}) for model in allowed_models}
+            public_provider["access_control"] = {"server_wide": False, "user_ids": [], "groups": [], "models": {}}
+            visible.append(public_provider)
+    return {"providers": visible}
 
 
 @router.post("/providers")
 async def create_provider(
     request: ProviderCreateRequest,
-    current_user: CurrentUser = Depends(get_current_user),
+    current_user: CurrentUser = Depends(require_admin),
 ):
     try:
         result = imagegen_hub_service.add_provider(request.model_dump())
@@ -111,7 +154,7 @@ async def create_provider(
 @router.get("/providers/{provider_id}")
 async def get_provider(
     provider_id: str,
-    current_user: CurrentUser = Depends(get_current_user),
+    current_user: CurrentUser = Depends(require_admin),
 ):
     provider = imagegen_hub_service.get_provider(provider_id)
     if not provider:
@@ -123,7 +166,7 @@ async def get_provider(
 async def update_provider(
     provider_id: str,
     request: ProviderUpdateRequest,
-    current_user: CurrentUser = Depends(get_current_user),
+    current_user: CurrentUser = Depends(require_admin),
 ):
     try:
         data = {k: v for k, v in request.model_dump().items() if v is not None}
@@ -135,7 +178,7 @@ async def update_provider(
 @router.delete("/providers/{provider_id}")
 async def delete_provider(
     provider_id: str,
-    current_user: CurrentUser = Depends(get_current_user),
+    current_user: CurrentUser = Depends(require_admin),
 ):
     if not imagegen_hub_service.delete_provider(provider_id):
         raise HTTPException(status_code=404, detail="Provider not found")
@@ -148,7 +191,7 @@ async def delete_provider(
 @router.post("/discover-models")
 async def discover_models(
     request: ModelDiscoveryRequest,
-    current_user: CurrentUser = Depends(get_current_user),
+    current_user: CurrentUser = Depends(require_admin),
 ):
     try:
         models = await imagegen_hub_service.discover_models(request.model_dump())
@@ -162,7 +205,7 @@ async def discover_models(
 @router.post("/test-model")
 async def test_model_connection(
     request: ModelConnectionTestRequest,
-    current_user: CurrentUser = Depends(get_current_user),
+    current_user: CurrentUser = Depends(require_admin),
 ):
     try:
         data = request.model_dump(exclude={"model_id"})
@@ -174,7 +217,7 @@ async def test_model_connection(
 @router.get("/providers/{provider_id}/models")
 async def list_models(
     provider_id: str,
-    current_user: CurrentUser = Depends(get_current_user),
+    current_user: CurrentUser = Depends(require_admin),
 ):
     provider = imagegen_hub_service.get_provider(provider_id)
     if not provider:
@@ -186,7 +229,7 @@ async def list_models(
 async def add_model(
     provider_id: str,
     request: AddModelRequest,
-    current_user: CurrentUser = Depends(get_current_user),
+    current_user: CurrentUser = Depends(require_admin),
 ):
     try:
         return imagegen_hub_service.add_model(provider_id, request.model_id, request.capabilities.model_dump())
@@ -198,7 +241,7 @@ async def add_model(
 async def remove_model(
     provider_id: str,
     model_id: str,
-    current_user: CurrentUser = Depends(get_current_user),
+    current_user: CurrentUser = Depends(require_admin),
 ):
     if not imagegen_hub_service.remove_model(provider_id, model_id):
         raise HTTPException(status_code=404, detail="Model not found")
@@ -208,7 +251,7 @@ async def remove_model(
 @router.post("/providers/{provider_id}/fetch-models")
 async def fetch_available_models(
     provider_id: str,
-    current_user: CurrentUser = Depends(get_current_user),
+    current_user: CurrentUser = Depends(require_admin),
 ):
     try:
         models = await imagegen_hub_service.fetch_available_models(provider_id)
@@ -225,6 +268,7 @@ async def generate_images(
     request: GenerateRequest,
     current_user: CurrentUser = Depends(get_current_user),
 ):
+    _require_model_access(request.provider_id, request.model_id, current_user)
     try:
         results = await imagegen_hub_service.generate(
             provider_id=request.provider_id,
@@ -265,6 +309,7 @@ async def generate_with_references(
     files: list[UploadFile] = File(...),
     current_user: CurrentUser = Depends(get_current_user),
 ):
+    _require_model_access(provider_id, model_id, current_user)
     if len(files) > MAX_REFERENCES:
         raise HTTPException(status_code=400, detail=f"Maximum {MAX_REFERENCES} reference images")
 
@@ -334,10 +379,13 @@ async def get_generated_image(
 async def list_all_configured_models(current_user: CurrentUser = Depends(get_current_user)):
     """Return all configured models across providers as 'provider_name/model_id' list."""
     providers = imagegen_hub_service.list_providers()
+    group = _user_group(current_user)
     models = []
     for p in providers:
         name = p.get("name", p.get("provider_id", ""))
         for m in p.get("models", []):
+            if not imagegen_hub_service.can_access_model(p["provider_id"], m, current_user.user_id, group, current_user.is_admin()):
+                continue
             capabilities = p.get("model_capabilities", {}).get(m, {})
             models.append({
                 "display": f"{name}/{m}",

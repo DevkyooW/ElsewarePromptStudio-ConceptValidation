@@ -39,6 +39,10 @@ import {
   type ModelCapabilities,
 } from '@/api/imagegenHub'
 import { cn } from '@/lib/utils'
+import { useAuthStore } from '@/stores/authStore'
+import { listUsers } from '@/api/users'
+import type { User } from '@/api/auth'
+import type { ProviderAccess } from '@/api/imagegenHub'
 
 const PROTOCOLS = [
   { value: 'openai-images', label: 'OpenAI Images API', description: 'OpenAI-compatible /images/generations API' },
@@ -86,11 +90,6 @@ export function ImageGenConfigPanel({ onRefresh }: Props) {
     setConfigView('edit')
   }
 
-  function handleModels(p: ProviderSummary) {
-    setEditingProvider(p)
-    setConfigView('models')
-  }
-
   function handleBack() {
     setConfigView('list')
     setEditingProvider(null)
@@ -113,7 +112,6 @@ export function ImageGenConfigPanel({ onRefresh }: Props) {
             providers={providers}
             onAdd={handleAdd}
             onEdit={handleEdit}
-            onModels={handleModels}
             onDelete={async (id) => {
               await deleteProvider(id)
               loadProviders()
@@ -131,12 +129,6 @@ export function ImageGenConfigPanel({ onRefresh }: Props) {
             onBack={handleBack}
           />
         )}
-        {configView === 'models' && editingProvider && (
-          <ModelManager
-            provider={editingProvider}
-            onBack={handleBack}
-          />
-        )}
       </CardContent>
     </Card>
   )
@@ -148,13 +140,11 @@ function ProviderList({
   providers,
   onAdd,
   onEdit,
-  onModels,
   onDelete,
 }: {
   providers: ProviderSummary[]
   onAdd: () => void
   onEdit: (p: ProviderSummary) => void
-  onModels: (p: ProviderSummary) => void
   onDelete: (id: string) => void
 }) {
   const { t } = useLanguage()
@@ -207,9 +197,6 @@ function ProviderList({
                 <span>{p.models.length} {t('models')}</span>
               </div>
               <div className="flex items-center gap-1">
-                <Button variant="ghost" size="icon" onClick={() => onModels(p)} title={t('Manage Models')}>
-                  <Settings className="h-4 w-4" />
-                </Button>
                 <Button variant="ghost" size="icon" onClick={() => onEdit(p)} title={t('Edit')}>
                   <ExternalLink className="h-4 w-4" />
                 </Button>
@@ -246,6 +233,7 @@ function ProviderForm({
   onBack: () => void
 }) {
   const { t } = useLanguage()
+  const isAdmin = useAuthStore((state) => state.user?.role === 'admin')
   const [name, setName] = useState(provider?.name || '')
   const [protocol, setProtocol] = useState(provider?.protocol || 'openai-chat')
   const [endpoint, setEndpoint] = useState(provider?.endpoint || '')
@@ -265,6 +253,11 @@ function ProviderForm({
   const [modelTestResults, setModelTestResults] = useState<Record<string, { ok: boolean; message: string }>>({})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [configuredModel, setConfiguredModel] = useState<string | null>(null)
+  const [users, setUsers] = useState<User[]>([])
+  const [accessControl, setAccessControl] = useState<ProviderAccess>(provider?.access_control || {
+    server_wide: true, user_ids: [], groups: [], models: {},
+  })
 
   const isEdit = !!provider
 
@@ -272,10 +265,14 @@ function ProviderForm({
     setModelTestResults({})
   }, [protocol, endpoint, apiKey, useFullEndpoint])
 
+  useEffect(() => {
+    if (isAdmin) listUsers().then(setUsers).catch(() => setUsers([]))
+  }, [isAdmin])
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
     if (!name.trim() || !endpoint.trim()) return
-    if (!isEdit && models.length === 0) {
+    if (models.length === 0) {
       setError(t('Add at least one model before saving the provider.'))
       return
     }
@@ -285,11 +282,11 @@ function ProviderForm({
 
     try {
       if (isEdit && provider) {
-        const data: Record<string, unknown> = { name, protocol, endpoint, preset, use_full_endpoint: useFullEndpoint }
+        const data: Record<string, unknown> = { name, protocol, endpoint, preset, use_full_endpoint: useFullEndpoint, models, model_capabilities: modelCapabilities, access_control: accessControl }
         if (apiKey) data.api_key = apiKey
         await updateProvider(provider.provider_id, data)
       } else {
-        await createProvider({ name, protocol, endpoint, api_key: apiKey, preset, models, use_full_endpoint: useFullEndpoint, model_capabilities: modelCapabilities })
+        await createProvider({ name, protocol, endpoint, api_key: apiKey, preset, models, use_full_endpoint: useFullEndpoint, model_capabilities: modelCapabilities, access_control: accessControl })
       }
       onBack()
     } catch (err: unknown) {
@@ -457,8 +454,7 @@ function ProviderForm({
           </div>
         </div>
 
-        {!isEdit && (
-          <div className="space-y-3 rounded-xl border p-4">
+        <div className="space-y-3 rounded-xl border p-4">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <label className="text-sm font-medium">{t('Models')}</label>
@@ -484,24 +480,33 @@ function ProviderForm({
             {models.length > 0 && <div className="space-y-1">{models.map((model) => (
               <div key={model} className="rounded-lg border px-3 py-2">
                 <div className="flex items-center justify-between"><span className="truncate font-mono text-xs">{model}</span>
-                <div className="flex items-center gap-1"><Button type="button" variant="outline" size="sm" onClick={() => handleTestModel(model)} disabled={testingModel !== null || !endpoint.trim() || !apiKey}>
+                <div className="flex items-center gap-1"><Button type="button" variant="outline" size="sm" onClick={() => setConfiguredModel(configuredModel === model ? null : model)}>
+                  <Settings className="h-3.5 w-3.5" />{t('Configure')}
+                </Button><Button type="button" variant="outline" size="sm" onClick={() => handleTestModel(model)} disabled={testingModel !== null || !endpoint.trim() || (!apiKey && !provider?.has_api_key)}>
                   {testingModel === model ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}{t('Test')}
                 </Button><Button type="button" variant="ghost" size="icon" onClick={() => { setModels((current) => current.filter((item) => item !== model)); setModelCapabilities((current) => { const next = { ...current }; delete next[model]; return next }); setModelTestResults((current) => { const next = { ...current }; delete next[model]; return next }) }}>
                   <X className="h-4 w-4" />
                 </Button></div></div>
-                <div className="mt-2 flex flex-wrap gap-4 border-t pt-2 text-xs text-muted-foreground">
+                {configuredModel === model && <div className="mt-2 space-y-2 rounded-lg border bg-muted/20 p-3 text-xs text-muted-foreground">
+                  <p className="font-medium text-foreground">{t('Model Capabilities')}</p>
                   <label className="flex items-center gap-1.5"><input type="checkbox" checked={modelCapabilities[model]?.web_search || false} onChange={(e) => setModelCapabilities((current) => ({ ...current, [model]: { ...current[model], web_search: e.target.checked, sequential_image_generation: current[model]?.sequential_image_generation || false } }))} />{t('Supports web search')}</label>
                   <label className="flex items-center gap-1.5"><input type="checkbox" checked={modelCapabilities[model]?.sequential_image_generation || false} onChange={(e) => setModelCapabilities((current) => ({ ...current, [model]: { ...current[model], web_search: current[model]?.web_search || false, sequential_image_generation: e.target.checked } }))} />{t('Supports one-to-many image generation')}</label>
-                </div>
+                  {isAdmin && !accessControl.server_wide && <AccessSelectors users={users} value={accessControl.models[model] || { user_ids: [], groups: [] }} onChange={(grant) => setAccessControl((current) => ({ ...current, models: { ...current.models, [model]: grant } }))} />}
+                </div>}
                 {modelTestResults[model] && <div className={cn('mt-2 flex items-start gap-1.5 rounded-md p-2 text-xs', modelTestResults[model].ok ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'bg-destructive/10 text-destructive')}>
                   {modelTestResults[model].ok ? <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" /> : <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />}<span>{modelTestResults[model].message}</span>
                 </div>}
               </div>
             ))}</div>}
           </div>
-        )}
 
-        {!isEdit && models.length > 0 && <p className="text-xs text-muted-foreground">{t('Model tests use the provider model-list API and do not generate images or incur image-generation charges.')}</p>}
+        {models.length > 0 && <p className="text-xs text-muted-foreground">{t('Model tests use the provider model-list API and do not generate images or incur image-generation charges.')}</p>}
+
+        {isAdmin && <div className="space-y-3 rounded-xl border p-4">
+          <div><p className="text-sm font-medium">{t('Authorization')}</p><p className="text-xs text-muted-foreground">{t('Provider grants apply to every model; model grants are additive and automatically expose the parent provider.')}</p></div>
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={accessControl.server_wide} onChange={(e) => setAccessControl((current) => ({ ...current, server_wide: e.target.checked }))} />{t('Available to the entire server')}</label>
+          {!accessControl.server_wide && <AccessSelectors users={users} value={accessControl} onChange={(grant) => setAccessControl((current) => ({ ...current, ...grant }))} />}
+        </div>}
 
         {error && (
           <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive">
@@ -510,7 +515,7 @@ function ProviderForm({
         )}
 
         <div className="flex gap-2">
-          <Button type="submit" disabled={busy || (!isEdit && models.length === 0)}>
+          <Button type="submit" disabled={busy || models.length === 0}>
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
             {isEdit ? t('Save Changes') : t('Add Provider')}
           </Button>
@@ -550,6 +555,24 @@ function ProviderForm({
       )}
     </div>
   )
+}
+
+function AccessSelectors({ users, value, onChange }: {
+  users: User[]
+  value: { user_ids: string[]; groups: string[] }
+  onChange: (value: { user_ids: string[]; groups: string[] }) => void
+}) {
+  const { t } = useLanguage()
+  const groups = Array.from(new Set(users.map((user) => user.group).filter(Boolean))).sort()
+  const toggle = (items: string[], item: string) => items.includes(item) ? items.filter((value) => value !== item) : [...items, item]
+  return <div className="grid gap-3 border-t pt-3 md:grid-cols-2">
+    <div className="space-y-1"><p className="font-medium">{t('Users')}</p><div className="max-h-32 space-y-1 overflow-auto rounded-lg border p-2">
+      {users.map((user) => <label key={user.user_id} className="flex items-center gap-2"><input type="checkbox" checked={value.user_ids.includes(user.user_id)} onChange={() => onChange({ ...value, user_ids: toggle(value.user_ids, user.user_id) })} /><span className="truncate">{user.nickname || user.email}</span></label>)}
+    </div></div>
+    <div className="space-y-1"><p className="font-medium">{t('User Groups')}</p><div className="max-h-32 space-y-1 overflow-auto rounded-lg border p-2">
+      {groups.length ? groups.map((group) => <label key={group} className="flex items-center gap-2"><input type="checkbox" checked={value.groups.includes(group)} onChange={() => onChange({ ...value, groups: toggle(value.groups, group) })} /><span className="truncate">{group}</span></label>) : <p className="text-muted-foreground">{t('No user groups')}</p>}
+    </div></div>
+  </div>
 }
 
 // ==================== Model Manager ====================

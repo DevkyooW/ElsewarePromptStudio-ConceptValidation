@@ -10,6 +10,13 @@ export interface ProviderSummary {
   preset: string
   use_full_endpoint: boolean
   model_capabilities: Record<string, ModelCapabilities>
+  access_control: ProviderAccess
+}
+
+export interface AccessGrant { user_ids: string[]; groups: string[] }
+export interface ProviderAccess extends AccessGrant {
+  server_wide: boolean
+  models: Record<string, AccessGrant>
 }
 
 export interface ModelCapabilities {
@@ -53,6 +60,7 @@ export async function createProvider(data: {
   models: string[]
   use_full_endpoint?: boolean
   model_capabilities?: Record<string, ModelCapabilities>
+  access_control?: ProviderAccess
 }): Promise<{ provider_id: string; name: string }> {
   const response = await api.post('/api/imagegen-hub/providers', data)
   return response.data
@@ -92,6 +100,9 @@ export async function updateProvider(
     extra_params: Record<string, unknown>
     preset: string
     use_full_endpoint: boolean
+    models: string[]
+    model_capabilities: Record<string, ModelCapabilities>
+    access_control: ProviderAccess
   }>
 ): Promise<{ provider_id: string; name: string }> {
   const url = '/api/imagegen-hub/providers/' + providerId

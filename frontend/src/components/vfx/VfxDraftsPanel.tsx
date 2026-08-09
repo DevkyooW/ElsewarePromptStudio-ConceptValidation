@@ -79,7 +79,8 @@ export function VfxDraftsPanel({ projectId, canWrite, references, onReferencesCh
   const [imagesPerRequest, setImagesPerRequest] = useState(1)
   const [autoGenerate, setAutoGenerate] = useState(true)
   const [selectedModel, setSelectedModel] = useState<AllModelEntry | null>(null)
-  const [imageSize, setImageSize] = useState('1024x1024')
+  const [imageSize, setImageSize] = useState('2K')
+  const [useResolutionTier, setUseResolutionTier] = useState(true)
   const [enableWebSearch, setEnableWebSearch] = useState(false)
   const [sequentialImages, setSequentialImages] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -197,8 +198,9 @@ export function VfxDraftsPanel({ projectId, canWrite, references, onReferencesCh
                   <option value="">{t('Select a model')}</option>
                   {status?.models.map((model) => <option key={`${model.provider_id}/${model.model_id}`} value={`${model.provider_id}/${model.model_id}`}>{model.display}</option>)}
                 </select>
+                <label className="flex items-center justify-between gap-2 text-xs"><span>{t('Resolution tier mode')}</span><input type="checkbox" checked={useResolutionTier} onChange={(event) => { setUseResolutionTier(event.target.checked); setImageSize(event.target.checked ? '2K' : '1024x1024') }} /></label>
                 <select className="h-9 w-full rounded-lg border bg-background px-2 text-sm" value={imageSize} onChange={(event) => setImageSize(event.target.value)}>
-                  {['1024x1024', '1536x1024', '1024x1536', '2048x2048'].map((size) => <option key={size} value={size}>{size}</option>)}
+                  {(useResolutionTier ? ['1K', '1.5K', '2K'] : ['1024x1024', '1536x1024', '1024x1536', '2048x2048']).map((size) => <option key={size} value={size}>{size}</option>)}
                 </select>
                 <label className="flex items-center gap-2 text-xs text-muted-foreground">
                   {t('Images per request')}

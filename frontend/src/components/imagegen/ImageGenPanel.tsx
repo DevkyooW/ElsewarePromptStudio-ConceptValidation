@@ -39,9 +39,9 @@ const ARK_SIZES: Record<AspectRatio, string[]> = {
   '21:9': ['1568x672', '3136x1344'],
 }
 const GENERIC_SIZES: Record<AspectRatio, string[]> = {
-  '1:1': ['512x512', '768x768', '1024x1024', '1536x1536', '2048x2048'],
-  '4:3': ['1024x768', '1536x1152', '2048x1536'],
-  '3:4': ['768x1024', '1152x1536', '1536x2048'],
+  '1:1': ['1024x1024', '1536x1536', '2048x2048'],
+  '4:3': ['1280x960', '1536x1152', '2048x1536'],
+  '3:4': ['960x1280', '1152x1536', '1536x2048'],
   '16:9': ['1280x720', '1920x1080'],
   '9:16': ['720x1280', '1080x1920'],
   '3:2': ['1536x1024', '2048x1365'],
@@ -90,9 +90,12 @@ export function ImageGenPanel({ onRefresh }: Props) {
   const [enableWebSearch, setEnableWebSearch] = useState(false)
   const [sequentialImageGeneration, setSequentialImageGeneration] = useState(false)
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>('1:1')
+  const [useResolutionTier, setUseResolutionTier] = useState(true)
+  const [resolutionTier, setResolutionTier] = useState('2K')
 
   const sizesByRatio = selectedModel?.preset === 'volcengine-ark' ? ARK_SIZES : GENERIC_SIZES
   const availableSizes = sizesByRatio[aspectRatio]
+  const requestedSize = useResolutionTier ? resolutionTier : imageSize
 
   const handleAspectRatioChange = useCallback((ratio: AspectRatio) => {
     const currentArea = pixelArea(imageSize)
@@ -145,7 +148,7 @@ export function ImageGenPanel({ onRefresh }: Props) {
           selectedModel.model_id,
           prompt,
           negativePrompt,
-          imageSize,
+          requestedSize,
           imageCount,
           referenceFiles,
           enableWebSearch,
@@ -157,7 +160,7 @@ export function ImageGenPanel({ onRefresh }: Props) {
           model_id: selectedModel.model_id,
           prompt,
           negative_prompt: negativePrompt,
-          size: imageSize,
+          size: requestedSize,
           n: imageCount,
           enable_web_search: enableWebSearch,
           sequential_image_generation: sequentialImageGeneration,
@@ -169,7 +172,7 @@ export function ImageGenPanel({ onRefresh }: Props) {
     } finally {
       setIsGenerating(false)
     }
-  }, [selectedModel, prompt, negativePrompt, mode, referenceFiles, imageSize, imageCount, enableWebSearch, sequentialImageGeneration])
+  }, [selectedModel, prompt, negativePrompt, mode, referenceFiles, requestedSize, imageCount, enableWebSearch, sequentialImageGeneration])
 
   const handleDownload = useCallback(async (filename: string) => {
     try {
@@ -334,6 +337,10 @@ export function ImageGenPanel({ onRefresh }: Props) {
                 </div>
               )}
 
+              <div className="rounded-xl border bg-muted/20 p-3">
+                <label className="flex cursor-pointer items-center justify-between gap-3 text-sm"><span><span className="block font-medium">{t('Resolution tier mode')}</span><span className="block text-xs text-muted-foreground">{t('Send size as 1K, 1.5K or 2K. Disable for exact pixel dimensions.')}</span></span><input type="checkbox" checked={useResolutionTier} onChange={(event) => setUseResolutionTier(event.target.checked)} /></label>
+              </div>
+
               <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-3">
                 <div className="space-y-1.5">
                   <label className="text-sm font-medium">{t('Aspect Ratio')}</label>
@@ -346,13 +353,13 @@ export function ImageGenPanel({ onRefresh }: Props) {
                   </select>
                 </div>
                 <div className="space-y-1.5">
-                  <label className="text-sm font-medium">{t('Resolution')}</label>
+                  <label className="text-sm font-medium">{useResolutionTier ? t('Resolution Tier') : t('Resolution')}</label>
                   <select
                     className="h-10 w-full rounded-xl border bg-background px-3 text-sm"
-                    value={imageSize}
-                    onChange={(e) => setImageSize(e.target.value)}
+                    value={useResolutionTier ? resolutionTier : imageSize}
+                    onChange={(e) => useResolutionTier ? setResolutionTier(e.target.value) : setImageSize(e.target.value)}
                   >
-                    {availableSizes.map((s) => (
+                    {(useResolutionTier ? ['1K', '1.5K', '2K'] : availableSizes).map((s) => (
                       <option key={s} value={s}>{s}</option>
                     ))}
                   </select>

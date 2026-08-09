@@ -489,10 +489,14 @@ class ImageGenHubService:
             if "x" in size.lower():
                 try:
                     width, height = (int(value) for value in size.lower().split("x", 1))
-                    if width * height < 921_600:
-                        payload["size"] = "2K"
-                except ValueError:
-                    pass
+                except ValueError as error:
+                    raise ImageGenHubError("Image size must use the WIDTHxHEIGHT format") from error
+                pixels = width * height
+                ratio = width / height if height else 0
+                if pixels < 921_600 or pixels > 4_624_220:
+                    raise ImageGenHubError("Image size total pixels must be between 921600 and 4624220")
+                if ratio < 1 / 16 or ratio > 16:
+                    raise ImageGenHubError("Image aspect ratio must be between 1:16 and 16:1")
 
         timeout = httpx.Timeout(float(prov.extra_params.get("timeout", 300)))
         results: list[ImageGenResult] = []

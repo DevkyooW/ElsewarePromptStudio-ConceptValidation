@@ -23,6 +23,7 @@ import {
 } from '@/api/vfxDrafts'
 import type { AllModelEntry } from '@/api/imagegenHub'
 import { ImageModelPicker } from '@/components/imagegen/ImageModelPicker'
+import { useAuthStore } from '@/stores/authStore'
 
 interface Props {
   projectId: string
@@ -73,6 +74,7 @@ function ConfirmForm({ onSubmit, onCancel, busy }: { onSubmit: (name: string, de
 
 export function VfxDraftsPanel({ projectId, canWrite, references, onReferencesChanged, onError }: Props) {
   const { t } = useLanguage()
+  const userId = useAuthStore((state) => state.user?.user_id)
   const [drafts, setDrafts] = useState<VfxDraft[]>([])
   const [status, setStatus] = useState<ImageGenStatus | null>(null)
   const [prompt, setPrompt] = useState('')
@@ -196,7 +198,7 @@ export function VfxDraftsPanel({ projectId, canWrite, references, onReferencesCh
               <Textarea required placeholder={t('Describe the VFX to generate, e.g. electric burst with cyan core...')} value={prompt} onChange={(event) => setPrompt(event.target.value)} className="min-h-24" />
               <div className="space-y-2">
                 <Input placeholder={t('Draft title (optional)')} value={title} onChange={(event) => setTitle(event.target.value)} />
-                <ImageModelPicker models={status?.models || []} value={selectedModel} onChange={(model) => { setSelectedModel(model); setEnableWebSearch(false); setSequentialImages(false) }} />
+                <ImageModelPicker models={status?.models || []} value={selectedModel} userId={userId} onChange={(model) => { setSelectedModel(model); setEnableWebSearch(false); setSequentialImages(false) }} />
                 <div className="flex items-center justify-between gap-2 text-xs"><span>{useResolutionTier ? t('Resolution tier mode') : t('Exact resolution mode')}</span><Switch className="scale-90" checked={useResolutionTier} onCheckedChange={(checked) => { setUseResolutionTier(checked); setImageSize(checked ? '2K' : '1024x1024') }} aria-label={t('Resolution tier mode')} /></div>
                 <select className="h-9 w-full rounded-lg border bg-background px-2 text-sm" value={imageSize} onChange={(event) => setImageSize(event.target.value)}>
                   {(useResolutionTier ? ['1K', '1.5K', '2K'] : ['1024x1024', '1536x1024', '1024x1536', '2048x2048']).map((size) => <option key={size} value={size}>{size}</option>)}

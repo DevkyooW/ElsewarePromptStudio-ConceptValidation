@@ -282,6 +282,7 @@ export function ImageGenPanel({ onRefresh }: Props) {
                   <ImageModelPicker
                     models={allModels}
                     value={selectedModel}
+                    userId={userId}
                     onChange={(model) => {
                       setSelectedModel(model)
                       setEnableWebSearch(false)

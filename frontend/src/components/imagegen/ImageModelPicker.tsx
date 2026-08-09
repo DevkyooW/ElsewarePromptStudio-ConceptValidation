@@ -8,6 +8,7 @@ interface Props {
   value: AllModelEntry | null
   onChange: (model: AllModelEntry | null) => void
   className?: string
+  userId?: string
 }
 
 function modelKey(model: AllModelEntry) {
@@ -19,13 +20,14 @@ function providerName(model: AllModelEntry) {
   return model.display.endsWith(suffix) ? model.display.slice(0, -suffix.length) : model.provider_id
 }
 
-export function ImageModelPicker({ models, value, onChange, className = '' }: Props) {
+export function ImageModelPicker({ models, value, onChange, className = '', userId }: Props) {
   const { t } = useLanguage()
   const rootRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [providerFilters, setProviderFilters] = useState<string[]>([])
+  const preferenceKey = `preferred-image-model:${userId || 'anonymous'}`
   const providers = useMemo(() => Array.from(models.reduce((items, model) => {
     items.set(model.provider_id, providerName(model))
     return items
@@ -46,6 +48,13 @@ export function ImageModelPicker({ models, value, onChange, className = '' }: Pr
     document.addEventListener('mousedown', close)
     return () => document.removeEventListener('mousedown', close)
   }, [])
+
+  useEffect(() => {
+    if (!models.length) return
+    const savedKey = localStorage.getItem(preferenceKey)
+    const savedModel = models.find((model) => modelKey(model) === savedKey)
+    if (savedModel && (!value || modelKey(value) !== savedKey)) onChange(savedModel)
+  }, [models, preferenceKey])
 
   function toggleProvider(providerId: string) {
     setProviderFilters((current) => current.includes(providerId) ? current.filter((id) => id !== providerId) : [...current, providerId])
@@ -68,7 +77,7 @@ export function ImageModelPicker({ models, value, onChange, className = '' }: Pr
         {providers.map(([id, name]) => <button type="button" key={id} onClick={() => toggleProvider(id)} className={`rounded-full border px-2 py-1 text-xs ${providerFilters.includes(id) ? 'border-primary bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-accent'}`}>{name}</button>)}
       </div>
       <div className="mt-2 max-h-64 overflow-y-auto">
-        {filtered.length ? filtered.map((model) => <button type="button" key={modelKey(model)} className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-accent" onClick={() => { onChange(model); setOpen(false); setQuery('') }}><Check className={`h-4 w-4 shrink-0 ${value && modelKey(value) === modelKey(model) ? 'opacity-100 text-primary' : 'opacity-0'}`} /><span className="min-w-0"><span className="block truncate">{model.model_id}</span><span className="block truncate text-xs text-muted-foreground">{providerName(model)}</span></span></button>) : <p className="p-4 text-center text-xs text-muted-foreground">{t('No matching models')}</p>}
+        {filtered.length ? filtered.map((model) => <button type="button" key={modelKey(model)} className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-accent" onClick={() => { localStorage.setItem(preferenceKey, modelKey(model)); onChange(model); setOpen(false); setQuery('') }}><Check className={`h-4 w-4 shrink-0 ${value && modelKey(value) === modelKey(model) ? 'opacity-100 text-primary' : 'opacity-0'}`} /><span className="min-w-0"><span className="block truncate">{model.model_id}</span><span className="block truncate text-xs text-muted-foreground">{providerName(model)}</span></span></button>) : <p className="p-4 text-center text-xs text-muted-foreground">{t('No matching models')}</p>}
       </div>
     </div>}
   </div>

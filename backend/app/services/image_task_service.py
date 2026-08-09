@@ -47,7 +47,7 @@ class ImageTaskService:
             target = directory / f"{index + 1}{path.suffix.lower()}"
             shutil.copy2(path, target)
             references.append({"name": path.name, "path": str(target)})
-        task = {"task_id": task_id, "user_id": user_id, "source": source, "status": "running", "progress": 5, "prompt": prompt, "references": references, "settings": settings_data or {}, "outputs": [], "error": None, "created_at": _now(), "updated_at": _now()}
+        task = {"task_id": task_id, "user_id": user_id, "source": source, "status": "queued", "progress": 0, "prompt": prompt, "references": references, "settings": settings_data or {}, "outputs": [], "error": None, "created_at": _now(), "updated_at": _now()}
         tasks.append(task)
         self._save(tasks)
         self._prune(user_id)
@@ -60,6 +60,8 @@ class ImageTaskService:
                 task.update(changes)
                 task["updated_at"] = _now()
                 self._save(tasks)
+                if task.get("status") in {"completed", "failed"}:
+                    self._prune(str(task.get("user_id", "")))
                 return task
         return None
 
@@ -83,6 +85,12 @@ class ImageTaskService:
 
     def get(self, task_id: str, user_id: str, is_admin: bool = False) -> dict[str, Any] | None:
         return next((task for task in self._load() if task.get("task_id") == task_id and (is_admin or task.get("user_id") == user_id)), None)
+
+    def get_by_id(self, task_id: str) -> dict[str, Any] | None:
+        return next((task for task in self._load() if task.get("task_id") == task_id), None)
+
+    def pending(self) -> list[dict[str, Any]]:
+        return [task for task in self._load() if task.get("source") == "imagegen-hub" and task.get("status") in {"queued", "running"}]
 
     def file(self, task_id: str, kind: str, index: int, user_id: str, is_admin: bool = False) -> Path | None:
         task = self.get(task_id, user_id, is_admin)

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
   Bot,
   CheckCircle2,
@@ -403,8 +403,9 @@ function AgentTaskCenterPage() {
 
 export function TaskCenterPage() {
   const { t } = useLanguage()
-  const [taskType, setTaskType] = useState<'agent' | 'image'>('agent')
-  return <div className="space-y-5"><div className="flex gap-1 overflow-x-auto rounded-2xl border bg-muted/30 p-1"><button onClick={() => setTaskType('agent')} className={cn('rounded-xl px-4 py-2 text-sm font-medium', taskType === 'agent' ? 'bg-background shadow-sm' : 'text-muted-foreground')}>{t('Agent Tasks')}</button><button onClick={() => setTaskType('image')} className={cn('rounded-xl px-4 py-2 text-sm font-medium', taskType === 'image' ? 'bg-background shadow-sm' : 'text-muted-foreground')}>{t('Image Generation Tasks')}</button></div>{taskType === 'agent' ? <AgentTaskCenterPage /> : <ImageTasksPanel />}</div>
+  const [params, setParams] = useSearchParams()
+  const taskType = params.get('tab') === 'image' ? 'image' : 'agent'
+  return <div className="space-y-5"><div className="flex gap-1 overflow-x-auto rounded-2xl border bg-muted/30 p-1"><button onClick={() => setParams({ tab: 'agent' })} className={cn('rounded-xl px-4 py-2 text-sm font-medium', taskType === 'agent' ? 'bg-background shadow-sm' : 'text-muted-foreground')}>{t('Agent Tasks')}</button><button onClick={() => setParams({ tab: 'image' })} className={cn('rounded-xl px-4 py-2 text-sm font-medium', taskType === 'image' ? 'bg-background shadow-sm' : 'text-muted-foreground')}>{t('Image Generation Tasks')}</button></div>{taskType === 'agent' ? <AgentTaskCenterPage /> : <ImageTasksPanel />}</div>
 }
 
 function TaskRow({

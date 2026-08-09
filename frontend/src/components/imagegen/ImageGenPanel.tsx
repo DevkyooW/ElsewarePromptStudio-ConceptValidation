@@ -24,6 +24,7 @@ import {
   generateWithReferences,
   getAllConfiguredModels,
 } from '@/api/imagegenHub'
+import { listImageTasks } from '@/api/imageTasks'
 import { cn } from '@/lib/utils'
 
 type AspectRatio = '1:1' | '4:3' | '3:4' | '16:9' | '9:16' | '3:2' | '2:3' | '21:9'
@@ -93,6 +94,8 @@ export function ImageGenPanel({ onRefresh }: Props) {
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>('1:1')
   const [useResolutionTier, setUseResolutionTier] = useState(true)
   const [resolutionTier, setResolutionTier] = useState('2K')
+  const [submittedTaskIds, setSubmittedTaskIds] = useState<string[]>([])
+  const [submissionNotice, setSubmissionNotice] = useState('')
 
   const sizesByRatio = selectedModel?.preset === 'volcengine-ark' ? ARK_SIZES : GENERIC_SIZES
   const availableSizes = sizesByRatio[aspectRatio]
@@ -122,6 +125,32 @@ export function ImageGenPanel({ onRefresh }: Props) {
     return () => { urls.forEach((u) => URL.revokeObjectURL(u)) }
   }, [referenceFiles])
 
+  useEffect(() => {
+    if (submittedTaskIds.length === 0) return
+    let active = true
+    const poll = async () => {
+      try {
+        const tasks = await listImageTasks()
+        if (!active) return
+        const finished = tasks.filter((task) => submittedTaskIds.includes(task.task_id) && task.status === 'completed')
+        finished.forEach((task) => appendGeneratedImages(task.outputs.map((item) => ({
+          path: item.path,
+          filename: item.name,
+          media_type: item.media_type || 'image/png',
+          size_bytes: item.size_bytes || 0,
+          revised_prompt: item.revised_prompt || '',
+        }))))
+        const failed = tasks.find((task) => submittedTaskIds.includes(task.task_id) && task.status === 'failed')
+        if (failed) setError(`${t('Task ID')}: ${failed.task_id} — ${failed.error || t('Generation failed')}`)
+        const doneIds = new Set(tasks.filter((task) => submittedTaskIds.includes(task.task_id) && ['completed', 'failed'].includes(task.status)).map((task) => task.task_id))
+        if (doneIds.size) setSubmittedTaskIds((ids) => ids.filter((id) => !doneIds.has(id)))
+      } catch { /* Task center continues to retain the submitted job. */ }
+    }
+    poll()
+    const timer = window.setInterval(poll, 4000)
+    return () => { active = false; window.clearInterval(timer) }
+  }, [submittedTaskIds, appendGeneratedImages, setError, t])
+
   const handleFileSelect = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || [])
     const remaining = 10 - referenceFiles.length
@@ -142,9 +171,9 @@ export function ImageGenPanel({ onRefresh }: Props) {
     setIsGenerating(true)
 
     try {
-      let images
+      let submission
       if (mode === 'img2img' && referenceFiles.length > 0) {
-        images = await generateWithReferences(
+        submission = await generateWithReferences(
           selectedModel.provider_id,
           selectedModel.model_id,
           prompt,
@@ -156,7 +185,7 @@ export function ImageGenPanel({ onRefresh }: Props) {
           sequentialImageGeneration
         )
       } else {
-        images = await generateImages({
+        submission = await generateImages({
           provider_id: selectedModel.provider_id,
           model_id: selectedModel.model_id,
           prompt,
@@ -167,7 +196,8 @@ export function ImageGenPanel({ onRefresh }: Props) {
           sequential_image_generation: sequentialImageGeneration,
         })
       }
-      appendGeneratedImages(images)
+      setSubmittedTaskIds((ids) => [...ids, submission.task_id])
+      setSubmissionNotice(t('Task submitted successfully. Task ID: {id}', { id: submission.task_id }))
     } catch (err: unknown) {
       setError(getRequestErrorMessage(err))
     } finally {
@@ -384,6 +414,7 @@ export function ImageGenPanel({ onRefresh }: Props) {
                   {error}
                 </div>
               )}
+              {submissionNotice && <div className="rounded-xl border border-primary/30 bg-primary/5 p-3 text-xs text-primary">{submissionNotice}<br />{t('You can continue submitting tasks and view progress in Task Center.')}</div>}
 
               <Button
                 type="submit"

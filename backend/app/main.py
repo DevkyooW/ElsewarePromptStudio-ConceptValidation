@@ -123,6 +123,13 @@ async def startup_event():
     except Exception as e:
         logger.warning(f"Failed to recover persisted project Agent runs: {e}")
 
+    try:
+        from .services.image_generation_queue import image_generation_queue
+        image_generation_queue.recover()
+        logger.info("Image generation queue recovered (max_concurrent=3)")
+    except Exception as e:
+        logger.warning(f"Failed to recover image generation queue: {e}")
+
     # Start background comparison task manager
     try:
         from .tasks.comparison_task import task_manager
@@ -155,6 +162,11 @@ async def shutdown_event():
         await agent_service.stop()
     except Exception as e:  # noqa: BLE001
         logger.warning(f"Error during Agent SDK shutdown: {e}")
+    try:
+        from .services.image_generation_queue import image_generation_queue
+        await image_generation_queue.stop()
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"Error during image generation queue shutdown: {e}")
 
 
 # ==================== Health & Root ====================

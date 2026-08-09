@@ -1,11 +1,11 @@
 import { api } from './client'
 
-export interface ImageTaskAsset { name: string; path: string; media_type?: string; size_bytes?: number }
+export interface ImageTaskAsset { name: string; path: string; media_type?: string; size_bytes?: number; revised_prompt?: string }
 export interface ImageTask {
   task_id: string
   user_id: string
   source: string
-  status: 'running' | 'completed' | 'failed'
+  status: 'queued' | 'running' | 'completed' | 'failed'
   progress: number
   prompt: string
   references: ImageTaskAsset[]

@@ -148,6 +148,8 @@ export async function getAllConfiguredModels(): Promise<AllModelEntry[]> {
 
 // ---- Image Generation ----
 
+export interface ImageTaskSubmission { task_id: string; status: 'queued'; message: string }
+
 export async function generateImages(data: {
   provider_id: string
   model_id: string
@@ -157,11 +159,11 @@ export async function generateImages(data: {
   n?: number
   enable_web_search?: boolean
   sequential_image_generation?: boolean
-}): Promise<GeneratedImage[]> {
+}): Promise<ImageTaskSubmission> {
   const response = await api.post('/api/imagegen-hub/generate', data, {
     timeout: 600000,
   })
-  return response.data.images
+  return response.data
 }
 
 export async function generateWithReferences(
@@ -174,7 +176,7 @@ export async function generateWithReferences(
   files: File[],
   enableWebSearch = false,
   sequentialImageGeneration = false
-): Promise<GeneratedImage[]> {
+): Promise<ImageTaskSubmission> {
   const formData = new FormData()
   formData.append('provider_id', providerId)
   formData.append('model_id', modelId)
@@ -192,7 +194,7 @@ export async function generateWithReferences(
     headers: { 'Content-Type': 'multipart/form-data' },
     timeout: 600000,
   })
-  return response.data.images
+  return response.data
 }
 
 export function generatedImageUrl(filename: string): string {

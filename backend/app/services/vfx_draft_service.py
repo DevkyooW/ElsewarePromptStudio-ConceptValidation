@@ -320,7 +320,7 @@ class VfxDraftService:
                 settings_data={"project_id": project_id, "draft_id": draft_id, "provider_id": draft.get("provider_id", ""), "model_id": draft.get("model_id", ""), "negative_prompt": draft.get("negative_prompt", ""), "size": draft.get("size", "1024x1024"), "n": draft.get("images_per_request", 1), "enable_web_search": draft.get("enable_web_search", False), "sequential_image_generation": draft.get("sequential_image_generation", False)},
             )
             task_id = task["task_id"]
-            image_task_service.update(task_id, progress=15)
+            image_task_service.update(task_id, status="running", progress=15)
             if draft.get("provider_id") and draft.get("model_id"):
                 results = await self.imagegen_hub.generate(
                     draft["provider_id"], draft["model_id"], draft.get("prompt", ""),

@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { Bell, Bot, CheckCircle2, CircleAlert, Clock3, ExternalLink, Loader2, OctagonX, Terminal, Trash2, X } from 'lucide-react'
 import { cancelGlobalAgentRun, deleteGlobalAgentRun, getGlobalAgentRun, listGlobalAgentRuns, type GlobalAgentRun } from '@/api/agentRuns'
 import { sendAgentMessage } from '@/api/projects'
+import { listImageTasks, type ImageTask } from '@/api/imageTasks'
 import { useAuthStore } from '@/stores/authStore'
 import { useLanguage } from '@/i18n/LanguageProvider'
 import { Button } from '@/components/ui/Button'
@@ -24,8 +25,8 @@ export function useAgentCenter() {
   return value
 }
 
-function statusIcon(status: GlobalAgentRun['status']) {
-  if (status === 'running') return <Loader2 className="h-4 w-4 animate-spin text-primary" />
+function statusIcon(status: GlobalAgentRun['status'] | ImageTask['status']) {
+  if (status === 'running' || status === 'queued') return <Loader2 className="h-4 w-4 animate-spin text-primary" />
   if (status === 'completed') return <CheckCircle2 className="h-4 w-4 text-[hsl(var(--success))]" />
   return <CircleAlert className="h-4 w-4 text-destructive" />
 }
@@ -35,19 +36,21 @@ export function AgentCenterProvider({ children }: { children: ReactNode }) {
   const { t } = useLanguage()
   const navigate = useNavigate()
   const [runs, setRuns] = useState<GlobalAgentRun[]>([])
+  const [imageTasks, setImageTasks] = useState<ImageTask[]>([])
   const [centerOpen, setCenterOpen] = useState(false)
   const [notificationsOpen, setNotificationsOpen] = useState(false)
   const [selected, setSelected] = useState<GlobalAgentRun | null>(null)
-  const [toast, setToast] = useState<{ id: string; text: string; status: GlobalAgentRun['status'] } | null>(null)
+  const [toast, setToast] = useState<{ id: string; kind: 'agent' | 'image'; text: string; status: GlobalAgentRun['status'] | ImageTask['status'] } | null>(null)
   const [lastSeenAt, setLastSeenAt] = useState(0)
   const snapshotRef = useRef<Map<string, GlobalAgentRun['status']>>(new Map())
+  const imageSnapshotRef = useRef<Map<string, ImageTask['status']>>(new Map())
   const initializedRef = useRef(false)
 
   const seenKey = user ? `elseware-agent-notifications-seen:${user.user_id}` : ''
 
   const refresh = useCallback(async () => {
     if (!user) return
-    const next = await listGlobalAgentRuns()
+    const [next, nextImages] = await Promise.all([listGlobalAgentRuns(), listImageTasks()])
     if (initializedRef.current) {
       const previous = snapshotRef.current
       const changed = next.find((run) => previous.get(run.run_id) && previous.get(run.run_id) !== run.status)
@@ -55,6 +58,7 @@ export function AgentCenterProvider({ children }: { children: ReactNode }) {
       if (changed) {
         setToast({
           id: `${changed.run_id}:${changed.status}`,
+          kind: 'agent',
           status: changed.status,
           text: changed.status === 'running'
             ? t('Agent task started: {project}', { project: changed.project_name })
@@ -63,10 +67,17 @@ export function AgentCenterProvider({ children }: { children: ReactNode }) {
               : t('Agent task failed: {project}', { project: changed.project_name }),
         })
       }
+      const changedImage = nextImages.find((task) => {
+        const previous = imageSnapshotRef.current.get(task.task_id)
+        return previous && previous !== task.status && ['completed', 'failed'].includes(task.status)
+      })
+      if (changedImage) setToast({ id: `${changedImage.task_id}:${changedImage.status}`, kind: 'image', status: changedImage.status, text: changedImage.status === 'completed' ? t('Image task completed: {id}', { id: changedImage.task_id }) : t('Image task failed: {id}', { id: changedImage.task_id }) })
     }
     snapshotRef.current = new Map(next.map((run) => [run.run_id, run.status]))
+    imageSnapshotRef.current = new Map(nextImages.map((task) => [task.task_id, task.status]))
     initializedRef.current = true
     setRuns(next)
+    setImageTasks(nextImages)
     if (selected?.status === 'running') {
       const summary = next.find((run) => run.run_id === selected.run_id)
       if (summary) {
@@ -78,6 +89,7 @@ export function AgentCenterProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!user) {
       setRuns([])
+      setImageTasks([])
       setSelected(null)
       initializedRef.current = false
       return
@@ -141,7 +153,7 @@ export function AgentCenterProvider({ children }: { children: ReactNode }) {
 
   const runningCount = runs.filter((run) => run.status === 'running').length
   const unreadFinished = runs.filter((run) => run.status !== 'running' && Date.parse(run.finished_at || run.created_at) > lastSeenAt).length
-  const notificationCount = runningCount + unreadFinished
+  const notificationCount = runningCount + unreadFinished + imageTasks.filter((task) => ['queued', 'running'].includes(task.status) || (['completed', 'failed'].includes(task.status) && Date.parse(task.updated_at) > lastSeenAt)).length
   const contextValue = useMemo(() => ({ runs, runningCount, notificationCount, openCenter, openNotifications }), [runs, runningCount, notificationCount, openCenter, openNotifications])
 
   return <AgentCenterContext.Provider value={contextValue}>
@@ -152,14 +164,14 @@ export function AgentCenterProvider({ children }: { children: ReactNode }) {
       {runningCount > 0 && <span className="absolute -right-1 -top-1 grid min-h-6 min-w-6 place-items-center rounded-full border-2 border-background bg-destructive px-1 text-[10px] font-bold text-destructive-foreground">{runningCount}</span>}
     </button>
 
-    {toast && <button onClick={() => { const run = runs.find((item) => item.run_id === toast.id.split(':')[0]); if (run) selectRun(run) }} className="fixed right-5 top-20 z-[70] flex max-w-sm items-start gap-3 rounded-2xl border bg-card p-4 text-left shadow-2xl">
+    {toast && <button onClick={() => { if (toast.kind === 'image') { setToast(null); navigate('/tasks?tab=image') } else { const run = runs.find((item) => item.run_id === toast.id.split(':')[0]); if (run) selectRun(run) } }} className="fixed right-5 top-20 z-[70] flex max-w-sm items-start gap-3 rounded-2xl border bg-card p-4 text-left shadow-2xl">
       {statusIcon(toast.status)}<span className="text-sm font-medium">{toast.text}</span>
     </button>}
 
     {notificationsOpen && <div className="fixed right-4 top-16 z-[60] w-[min(92vw,420px)] overflow-hidden rounded-2xl border bg-card shadow-2xl">
       <div className="flex items-center justify-between border-b px-4 py-3"><div className="flex items-center gap-2"><Bell className="h-4 w-4" /><b>{t('Notifications')}</b></div><Button variant="ghost" size="icon" onClick={() => setNotificationsOpen(false)}><X /></Button></div>
-      <div className="max-h-[min(70vh,560px)] overflow-auto p-2">{runs.length === 0 ? <p className="p-6 text-center text-sm text-muted-foreground">{t('No Agent task notifications.')}</p> : runs.slice(0, 12).map((run) => <RunRow key={run.run_id} run={run} admin={Boolean(user?.role === 'admin')} onClick={() => selectRun(run)} compact />)}</div>
-      <button className="w-full border-t px-4 py-3 text-sm font-medium text-primary hover:bg-muted/40" onClick={() => { setNotificationsOpen(false); navigate('/tasks') }}>{t('View all Agent tasks')}</button>
+      <div className="max-h-[min(70vh,560px)] overflow-auto p-2">{runs.length === 0 && imageTasks.length === 0 ? <p className="p-6 text-center text-sm text-muted-foreground">{t('No task notifications.')}</p> : <>{imageTasks.slice(0, 8).map((task) => <button key={task.task_id} onClick={() => { setNotificationsOpen(false); navigate('/tasks?tab=image') }} className="mb-1 w-full rounded-xl px-3 py-3 text-left hover:bg-muted/50"><div className="flex items-center gap-2 text-sm font-medium">{statusIcon(task.status)}<span className="truncate">{task.prompt}</span></div><p className="mt-1 break-all font-mono text-[10px] text-primary">{task.task_id}</p></button>)}{runs.slice(0, 8).map((run) => <RunRow key={run.run_id} run={run} admin={Boolean(user?.role === 'admin')} onClick={() => selectRun(run)} compact />)}</>}</div>
+      <button className="w-full border-t px-4 py-3 text-sm font-medium text-primary hover:bg-muted/40" onClick={() => { setNotificationsOpen(false); navigate('/tasks') }}>{t('View all tasks')}</button>
     </div>}
 
     {centerOpen && <div className="fixed inset-0 z-[60] bg-black/40" role="dialog" aria-modal="true"><div className="absolute inset-y-0 right-0 flex w-[min(100vw,1120px)] flex-col bg-background shadow-2xl">

@@ -119,6 +119,11 @@ class VfxDraftCreateRequest(BaseModel):
     reference_ids: list[str] = Field(default_factory=list, max_length=4)
     images_per_request: int = Field(default=1, ge=1, le=4)
     auto_generate: bool = True
+    provider_id: str = Field(default="", max_length=128)
+    model_id: str = Field(default="", max_length=256)
+    size: str = Field(default="1024x1024", max_length=32)
+    enable_web_search: bool = False
+    sequential_image_generation: bool = False
 
 
 class VfxDraftUpdateRequest(BaseModel):
@@ -128,6 +133,11 @@ class VfxDraftUpdateRequest(BaseModel):
     reference_ids: Optional[list[str]] = Field(default=None, max_length=4)
     images_per_request: Optional[int] = Field(default=None, ge=1, le=4)
     auto_generate: Optional[bool] = None
+    provider_id: Optional[str] = Field(default=None, min_length=1, max_length=128)
+    model_id: Optional[str] = Field(default=None, min_length=1, max_length=256)
+    size: Optional[str] = Field(default=None, max_length=32)
+    enable_web_search: Optional[bool] = None
+    sequential_image_generation: Optional[bool] = None
 
 
 class VfxDraftConfirmRequest(BaseModel):

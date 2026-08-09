@@ -16,7 +16,7 @@ from ..schemas.project import (
     VfxDraftCreateRequest,
     VfxDraftUpdateRequest,
 )
-from ..services.imagegen_service import ImageGenError, imagegen_service
+from ..services.imagegen_hub_service import imagegen_hub_service
 from ..services.user_service import user_service
 from ..services.vfx_draft_service import VfxDraftError, vfx_draft_service
 from .projects import _require_capability
@@ -29,19 +29,23 @@ def _preferences_for(user: CurrentUser) -> dict:
     return account.preferences if account else {}
 
 
-def _ensure_configured(user: CurrentUser) -> None:
-    try:
-        connection = imagegen_service.resolve_connection(_preferences_for(user))
-    except ImageGenError as error:
-        raise HTTPException(status_code=400, detail=str(error))
-    if not connection.get("endpoint") or not connection.get("model"):
-        raise HTTPException(status_code=400, detail="No image model is configured")
+def _user_group(user: CurrentUser) -> str:
+    account = user_service.get_by_id(user.user_id)
+    return account.group if account else ""
+
+
+def _ensure_model_access(user: CurrentUser, provider_id: str, model_id: str) -> None:
+    if not provider_id or not model_id:
+        raise HTTPException(status_code=400, detail="Select an image model from Image Generation Hub")
+    if not imagegen_hub_service.can_access_model(provider_id, model_id, user.user_id, _user_group(user), user.is_admin()):
+        raise HTTPException(status_code=403, detail="You do not have access to this image model")
 
 
 @router.get("/{project_id}/vfx-drafts/status")
 async def imagegen_status(project_id: str, current_user: CurrentUser = Depends(get_current_user)):
     _require_capability(project_id, current_user, ProjectCapability.ASSETS_READ)
-    return imagegen_service.connection_status(_preferences_for(current_user))
+    models = imagegen_hub_service.list_accessible_models(current_user.user_id, _user_group(current_user), current_user.is_admin())
+    return {"configured": bool(models), "source": "imagegen-hub", "models": models}
 
 
 @router.get("/{project_id}/vfx-drafts")
@@ -57,6 +61,8 @@ async def create_draft(
     current_user: CurrentUser = Depends(get_current_user),
 ):
     _require_capability(project_id, current_user, ProjectCapability.ASSETS_WRITE)
+    if request.auto_generate or request.provider_id or request.model_id:
+        _ensure_model_access(current_user, request.provider_id, request.model_id)
     try:
         draft = vfx_draft_service.create_draft(
             project_id,
@@ -67,11 +73,15 @@ async def create_draft(
             reference_ids=request.reference_ids,
             images_per_request=request.images_per_request,
             auto_generate=request.auto_generate,
+            provider_id=request.provider_id,
+            model_id=request.model_id,
+            size=request.size,
+            enable_web_search=request.enable_web_search,
+            sequential_image_generation=request.sequential_image_generation,
         )
     except VfxDraftError as error:
         raise HTTPException(status_code=400, detail=str(error))
     if draft["auto_generate"]:
-        _ensure_configured(current_user)
         draft = vfx_draft_service.schedule_generation(
             project_id, draft["draft_id"], _preferences_for(current_user)
         )
@@ -98,6 +108,13 @@ async def update_draft(
 ):
     _require_capability(project_id, current_user, ProjectCapability.ASSETS_WRITE)
     changes = request.model_dump(exclude_unset=True)
+    target_provider = changes.get("provider_id")
+    target_model = changes.get("model_id")
+    existing = vfx_draft_service.get_draft(project_id, draft_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Draft not found")
+    if target_provider or target_model:
+        _ensure_model_access(current_user, target_provider or existing.get("provider_id", ""), target_model or existing.get("model_id", ""))
     try:
         draft = vfx_draft_service.update_draft(project_id, draft_id, **changes)
     except VfxDraftError as error:
@@ -106,7 +123,6 @@ async def update_draft(
         raise HTTPException(status_code=404, detail="Draft not found")
     # Turning the auto switch back on re-arms generation for empty drafts.
     if changes.get("auto_generate") and not draft.get("images"):
-        _ensure_configured(current_user)
         draft = vfx_draft_service.schedule_generation(
             project_id, draft_id, _preferences_for(current_user)
         )
@@ -120,7 +136,8 @@ async def generate_draft(
     _require_capability(project_id, current_user, ProjectCapability.ASSETS_WRITE)
     if not vfx_draft_service.get_draft(project_id, draft_id):
         raise HTTPException(status_code=404, detail="Draft not found")
-    _ensure_configured(current_user)
+    stored = vfx_draft_service.get_draft(project_id, draft_id)
+    _ensure_model_access(current_user, stored.get("provider_id", ""), stored.get("model_id", ""))
     draft = vfx_draft_service.schedule_generation(
         project_id, draft_id, _preferences_for(current_user)
     )

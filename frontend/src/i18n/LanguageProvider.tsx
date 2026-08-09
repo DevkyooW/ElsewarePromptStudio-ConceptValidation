@@ -238,6 +238,7 @@ const zhCN: Record<string, string> = {
   'Custom image API key': '自定义生图 API Key',
   'Custom image model name': '自定义生图模型名称',
   'Overrides the admin default image model used for VFX draft generation.': '覆盖用于 VFX 草稿生成的管理员默认生图模型。',
+  'Image generation providers and model access are managed centrally in Image Generation Hub.': '生图提供商与模型权限统一由生图 Hub 管理。',
   'Image generation drafts': '生图草稿',
   'Generate VFX images with a third-party image model. Drafts run in the background; confirm the results into the reference library whenever you are ready.': '使用第三方生图模型生成 VFX 素材。草稿在后台异步生成，图像返回后自动进入草稿，您有空时再确认是否入库。',
   'Image model': '生图模型',

@@ -11,6 +11,7 @@ from backend.app.core.config import settings
 from backend.app.main import app
 from backend.app.services.agent_run_store import AgentRunStore
 from backend.app.services.imagegen_service import ImageGenResult, imagegen_service
+from backend.app.services.imagegen_hub_service import imagegen_hub_service
 from backend.app.services.project_service import project_service
 from backend.app.services.user_service import user_service
 from backend.app.services.vfx_draft_service import VfxDraftError, VfxDraftService
@@ -144,14 +145,13 @@ class VfxDraftHttpTests(unittest.TestCase):
 
     def test_draft_lifecycle_with_mocked_generation(self) -> None:
         project_id, headers = self._bootstrap()
-        connection = {"endpoint": "http://mock", "api_key": "", "model": "mock", "size": "512x512", "images_per_request": 1, "timeout_seconds": 5, "use_edit_endpoint_with_references": True, "source": "default"}
         results = [ImageGenResult(data=PNG_BYTES, media_type="image/png")]
-        with patch.object(imagegen_service, "resolve_connection", return_value=connection), patch.object(
-            imagegen_service, "generate", new=AsyncMock(return_value=results)
+        with patch.object(imagegen_hub_service, "can_access_model", return_value=True), patch.object(
+            imagegen_hub_service, "generate", new=AsyncMock(return_value=results)
         ):
             response = self.client.post(
                 f"/api/projects/{project_id}/vfx-drafts",
-                json={"prompt": "electric burst", "auto_generate": True},
+                json={"prompt": "electric burst", "auto_generate": True, "provider_id": "hub", "model_id": "mock"},
                 headers=headers,
             )
             self.assertEqual(response.status_code, 200, response.text)

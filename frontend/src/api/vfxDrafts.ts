@@ -1,4 +1,5 @@
 import { api } from './client'
+import type { AllModelEntry } from './imagegenHub'
 
 export interface VfxDraftImage {
   image_id: string
@@ -24,16 +25,17 @@ export interface VfxDraft {
   created_by: string
   created_at: string
   updated_at: string
+  provider_id: string
+  model_id: string
+  size: string
+  enable_web_search: boolean
+  sequential_image_generation: boolean
 }
 
 export interface ImageGenStatus {
-  source: 'default' | 'custom'
+  source: 'imagegen-hub'
   configured: boolean
-  endpoint: string
-  model: string
-  admin_configured: boolean
-  size: string
-  images_per_request: number
+  models: AllModelEntry[]
 }
 
 export async function vfxDraftImagegenStatus(projectId: string): Promise<ImageGenStatus> {
@@ -55,6 +57,11 @@ export async function createVfxDraft(
     reference_ids?: string[]
     images_per_request?: number
     auto_generate?: boolean
+    provider_id: string
+    model_id: string
+    size?: string
+    enable_web_search?: boolean
+    sequential_image_generation?: boolean
   }
 ): Promise<VfxDraft> {
   const response = await api.post(`/api/projects/${projectId}/vfx-drafts`, data)
@@ -71,6 +78,11 @@ export async function updateVfxDraft(
     reference_ids: string[]
     images_per_request: number
     auto_generate: boolean
+    provider_id: string
+    model_id: string
+    size: string
+    enable_web_search: boolean
+    sequential_image_generation: boolean
   }>
 ): Promise<VfxDraft> {
   const response = await api.patch(`/api/projects/${projectId}/vfx-drafts/${draftId}`, data)

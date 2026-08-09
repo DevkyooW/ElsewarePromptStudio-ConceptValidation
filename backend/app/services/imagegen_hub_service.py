@@ -210,6 +210,23 @@ class ImageGenHubService:
         model_access = access.get("models", {}).get(model_id, {})
         return bool(user_id in model_access.get("user_ids", []) or (group and group in model_access.get("groups", [])))
 
+    def list_accessible_models(self, user_id: str, group: str = "", is_admin: bool = False) -> list[dict[str, Any]]:
+        """Shared model catalogue for the Hub and embedded image-generation modules."""
+        result: list[dict[str, Any]] = []
+        for provider in self.list_providers():
+            for model in provider.get("models", []):
+                if not self.can_access_model(provider["provider_id"], model, user_id, group, is_admin):
+                    continue
+                capabilities = provider.get("model_capabilities", {}).get(model, {})
+                result.append({
+                    "display": f'{provider.get("name", provider["provider_id"])}/{model}',
+                    "provider_id": provider["provider_id"], "model_id": model,
+                    "protocol": provider.get("protocol", ""), "preset": provider.get("preset", ""),
+                    "supports_web_search": bool(capabilities.get("web_search", False)),
+                    "supports_sequential_images": bool(capabilities.get("sequential_image_generation", False)),
+                })
+        return result
+
     def delete_provider(self, provider_id: str) -> bool:
         config = self._load_config()
         providers = config.get("providers", [])

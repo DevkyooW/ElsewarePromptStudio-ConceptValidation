@@ -20,6 +20,7 @@ import {
   type ImageGenStatus,
   type VfxDraft,
 } from '@/api/vfxDrafts'
+import type { AllModelEntry } from '@/api/imagegenHub'
 
 interface Props {
   projectId: string
@@ -77,6 +78,10 @@ export function VfxDraftsPanel({ projectId, canWrite, references, onReferencesCh
   const [selectedReferences, setSelectedReferences] = useState<string[]>([])
   const [imagesPerRequest, setImagesPerRequest] = useState(1)
   const [autoGenerate, setAutoGenerate] = useState(true)
+  const [selectedModel, setSelectedModel] = useState<AllModelEntry | null>(null)
+  const [imageSize, setImageSize] = useState('1024x1024')
+  const [enableWebSearch, setEnableWebSearch] = useState(false)
+  const [sequentialImages, setSequentialImages] = useState(false)
   const [busy, setBusy] = useState(false)
   const [confirmTarget, setConfirmTarget] = useState<{ draftId: string; imageId: string } | null>(null)
   const pollRef = useRef<number | null>(null)
@@ -87,7 +92,7 @@ export function VfxDraftsPanel({ projectId, canWrite, references, onReferencesCh
 
   useEffect(() => {
     load()
-    vfxDraftImagegenStatus(projectId).then(setStatus).catch(() => setStatus(null))
+    vfxDraftImagegenStatus(projectId).then((next) => { setStatus(next); setSelectedModel((current) => current || next.models[0] || null) }).catch(() => setStatus(null))
   }, [projectId, load])
 
   useEffect(() => {
@@ -106,7 +111,7 @@ export function VfxDraftsPanel({ projectId, canWrite, references, onReferencesCh
 
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (!prompt.trim()) return
+    if (!prompt.trim() || !selectedModel) return
     setBusy(true)
     try {
       await createVfxDraft(projectId, {
@@ -115,6 +120,11 @@ export function VfxDraftsPanel({ projectId, canWrite, references, onReferencesCh
         reference_ids: selectedReferences,
         images_per_request: imagesPerRequest,
         auto_generate: autoGenerate,
+        provider_id: selectedModel!.provider_id,
+        model_id: selectedModel!.model_id,
+        size: imageSize,
+        enable_web_search: enableWebSearch,
+        sequential_image_generation: sequentialImages,
       })
       setPrompt(''); setTitle(''); setSelectedReferences([])
       await load()
@@ -171,7 +181,7 @@ export function VfxDraftsPanel({ projectId, canWrite, references, onReferencesCh
         {status && (
           <p className="text-xs text-muted-foreground">
             {configured
-              ? `${t('Image model')}: ${status.model} (${status.source === 'custom' ? t('Personal connection') : t('Admin default')})`
+              ? `${status.models.length} ${t('models')}`
               : t('No image model configured yet.')}
           </p>
         )}
@@ -183,6 +193,13 @@ export function VfxDraftsPanel({ projectId, canWrite, references, onReferencesCh
               <Textarea required placeholder={t('Describe the VFX to generate, e.g. electric burst with cyan core...')} value={prompt} onChange={(event) => setPrompt(event.target.value)} className="min-h-24" />
               <div className="space-y-2">
                 <Input placeholder={t('Draft title (optional)')} value={title} onChange={(event) => setTitle(event.target.value)} />
+                <select className="h-9 w-full rounded-lg border bg-background px-2 text-sm" value={selectedModel ? `${selectedModel.provider_id}/${selectedModel.model_id}` : ''} onChange={(event) => { const model = status?.models.find((item) => `${item.provider_id}/${item.model_id}` === event.target.value) || null; setSelectedModel(model); setEnableWebSearch(false); setSequentialImages(false) }}>
+                  <option value="">{t('Select a model')}</option>
+                  {status?.models.map((model) => <option key={`${model.provider_id}/${model.model_id}`} value={`${model.provider_id}/${model.model_id}`}>{model.display}</option>)}
+                </select>
+                <select className="h-9 w-full rounded-lg border bg-background px-2 text-sm" value={imageSize} onChange={(event) => setImageSize(event.target.value)}>
+                  {['1024x1024', '1536x1024', '1024x1536', '2048x2048'].map((size) => <option key={size} value={size}>{size}</option>)}
+                </select>
                 <label className="flex items-center gap-2 text-xs text-muted-foreground">
                   {t('Images per request')}
                   <select className="h-8 rounded-lg border bg-background px-2 text-sm" value={imagesPerRequest} onChange={(event) => setImagesPerRequest(Number(event.target.value))}>
@@ -192,6 +209,8 @@ export function VfxDraftsPanel({ projectId, canWrite, references, onReferencesCh
                 <Button type="button" variant={autoGenerate ? 'default' : 'outline'} size="sm" onClick={() => setAutoGenerate((current) => !current)}>
                   <Sparkles className="h-3.5 w-3.5" />{autoGenerate ? t('Auto-generate on create') : t('Create without generating')}
                 </Button>
+                {selectedModel?.supports_web_search && <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={enableWebSearch} onChange={(event) => setEnableWebSearch(event.target.checked)} />{t('Enable web search')}</label>}
+                {selectedModel?.supports_sequential_images && selectedReferences.length === 1 && <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={sequentialImages} onChange={(event) => setSequentialImages(event.target.checked)} />{t('One image to multiple images')}</label>}
               </div>
             </div>
             {references.length > 0 && (
@@ -214,7 +233,7 @@ export function VfxDraftsPanel({ projectId, canWrite, references, onReferencesCh
                 </div>
               </div>
             )}
-            <Button disabled={busy || !prompt.trim() || !configured}><WandSparkles className="h-4 w-4" />{t('Create draft')}</Button>
+            <Button disabled={busy || !prompt.trim() || !configured || !selectedModel}><WandSparkles className="h-4 w-4" />{t('Create draft')}</Button>
             {!configured && <p className="text-xs text-destructive">{t('Configure an image model connection before generating.')}</p>}
           </form>
         )}

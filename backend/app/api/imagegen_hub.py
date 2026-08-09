@@ -378,22 +378,5 @@ async def get_generated_image(
 @router.get("/all-models")
 async def list_all_configured_models(current_user: CurrentUser = Depends(get_current_user)):
     """Return all configured models across providers as 'provider_name/model_id' list."""
-    providers = imagegen_hub_service.list_providers()
-    group = _user_group(current_user)
-    models = []
-    for p in providers:
-        name = p.get("name", p.get("provider_id", ""))
-        for m in p.get("models", []):
-            if not imagegen_hub_service.can_access_model(p["provider_id"], m, current_user.user_id, group, current_user.is_admin()):
-                continue
-            capabilities = p.get("model_capabilities", {}).get(m, {})
-            models.append({
-                "display": f"{name}/{m}",
-                "provider_id": p["provider_id"],
-                "model_id": m,
-                "protocol": p.get("protocol", ""),
-                "preset": p.get("preset", ""),
-                "supports_web_search": bool(capabilities.get("web_search", False)),
-                "supports_sequential_images": bool(capabilities.get("sequential_image_generation", False)),
-            })
+    models = imagegen_hub_service.list_accessible_models(current_user.user_id, _user_group(current_user), current_user.is_admin())
     return {"models": models}

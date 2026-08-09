@@ -20,6 +20,7 @@ from typing import Any
 
 from ..core.config import settings
 from .imagegen_service import ImageGenError, ImageGenService, imagegen_service, media_type_from_bytes
+from .imagegen_hub_service import ImageGenHubError, ImageGenHubService, imagegen_hub_service
 from .workspace_service import WorkspaceService, workspace_service
 
 logger = logging.getLogger(__name__)
@@ -43,10 +44,12 @@ class VfxDraftService:
         data_dir: str | None = None,
         workspace: WorkspaceService | None = None,
         imagegen: ImageGenService | None = None,
+        imagegen_hub: ImageGenHubService | None = None,
     ) -> None:
         self.data_dir = Path(data_dir or settings.DATA_DIR)
         self.workspace = workspace or workspace_service
         self.imagegen = imagegen or imagegen_service
+        self.imagegen_hub = imagegen_hub or imagegen_hub_service
         self._lock = asyncio.Lock()
         self._tasks: dict[str, asyncio.Task] = {}
 
@@ -105,6 +108,11 @@ class VfxDraftService:
         reference_ids: list[str] | None = None,
         images_per_request: int = 1,
         auto_generate: bool = True,
+        provider_id: str = "",
+        model_id: str = "",
+        size: str = "1024x1024",
+        enable_web_search: bool = False,
+        sequential_image_generation: bool = False,
     ) -> dict[str, Any]:
         prompt = prompt.strip()
         if not prompt:
@@ -123,6 +131,11 @@ class VfxDraftService:
             "reference_ids": valid_reference_ids,
             "images_per_request": max(1, min(int(images_per_request or 1), 4)),
             "auto_generate": bool(auto_generate),
+            "provider_id": provider_id,
+            "model_id": model_id,
+            "size": size,
+            "enable_web_search": bool(enable_web_search),
+            "sequential_image_generation": bool(sequential_image_generation),
             "status": "draft",
             "error": None,
             "images": [],
@@ -145,6 +158,11 @@ class VfxDraftService:
         reference_ids: list[str] | None = None,
         images_per_request: int | None = None,
         auto_generate: bool | None = None,
+        provider_id: str | None = None,
+        model_id: str | None = None,
+        size: str | None = None,
+        enable_web_search: bool | None = None,
+        sequential_image_generation: bool | None = None,
     ) -> dict[str, Any] | None:
         drafts = self._load(project_id)
         draft = self._find(drafts, draft_id)
@@ -167,6 +185,13 @@ class VfxDraftService:
             draft["images_per_request"] = max(1, min(int(images_per_request or 1), 4))
         if auto_generate is not None:
             draft["auto_generate"] = bool(auto_generate)
+        for key, value in {"provider_id": provider_id, "model_id": model_id, "size": size}.items():
+            if value is not None:
+                draft[key] = value
+        if enable_web_search is not None:
+            draft["enable_web_search"] = bool(enable_web_search)
+        if sequential_image_generation is not None:
+            draft["sequential_image_generation"] = bool(sequential_image_generation)
         draft["updated_at"] = _now()
         self._save(project_id, drafts)
         return draft
@@ -282,19 +307,24 @@ class VfxDraftService:
             draft = self._find(drafts, draft_id)
             if not draft:
                 return
-            connection = self.imagegen.resolve_connection(preferences)
             reference_paths: list[Path] = []
             for reference_id in draft.get("reference_ids", []):
                 found = self.workspace.get_vfx_reference_path(project_id, reference_id)
                 if found:
                     _, path = found
                     reference_paths.append(path)
-            results = await self.imagegen.generate(
-                connection,
-                draft.get("prompt", ""),
-                count=int(draft.get("images_per_request", 1) or 1),
-                reference_paths=reference_paths,
-            )
+            if draft.get("provider_id") and draft.get("model_id"):
+                results = await self.imagegen_hub.generate(
+                    draft["provider_id"], draft["model_id"], draft.get("prompt", ""),
+                    negative_prompt=draft.get("negative_prompt", ""), reference_images=reference_paths,
+                    size=draft.get("size", "1024x1024"), n=int(draft.get("images_per_request", 1) or 1),
+                    enable_web_search=bool(draft.get("enable_web_search", False)),
+                    sequential_image_generation=bool(draft.get("sequential_image_generation", False)),
+                )
+            else:
+                # Compatibility for drafts created before the Hub integration.
+                connection = self.imagegen.resolve_connection(preferences)
+                results = await self.imagegen.generate(connection, draft.get("prompt", ""), count=int(draft.get("images_per_request", 1) or 1), reference_paths=reference_paths)
             async with self._lock:
                 drafts = self._load(project_id)
                 draft = self._find(drafts, draft_id)
@@ -324,7 +354,7 @@ class VfxDraftService:
                 draft["error"] = None
                 draft["updated_at"] = _now()
                 self._save(project_id, drafts)
-        except (ImageGenError, VfxDraftError) as error:
+        except (ImageGenError, ImageGenHubError, VfxDraftError) as error:
             self._mark_failed(project_id, draft_id, str(error))
         except asyncio.CancelledError:
             self._mark_failed(project_id, draft_id, "Generation cancelled")

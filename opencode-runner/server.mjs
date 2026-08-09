@@ -1,6 +1,6 @@
 import { createServer } from 'node:http'
 import { mkdir, rm } from 'node:fs/promises'
-import { randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { createOpencode } from '@opencode-ai/sdk/v2'
 import Ajv from 'ajv'
 
@@ -10,6 +10,7 @@ const activeRuns = new Map()
 const cancelledRuns = new Set()
 const sandboxRoot = process.env.SANDBOX_ROOT || '/sandbox/runs'
 const runTimeoutMs = Number.parseInt(process.env.RUN_TIMEOUT_MS || '180000', 10)
+let cachedRuntime = null
 
 function sendJson(response, status, body) {
   response.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
@@ -86,34 +87,39 @@ function extractResult(message, schema) {
   return text
 }
 
-async function executeRun(body) {
-  validateRun(body)
-  const externalRunId = typeof body.external_run_id === 'string' ? body.external_run_id : ''
-  if (externalRunId && cancelledRuns.has(externalRunId)) throw new Error('OpenCode run was terminated')
+async function runtimeFor(provider) {
   const providerId = 'elseware-9router'
-  const modelId = body.provider.model
-  const runDirectory = `${sandboxRoot}/${(externalRunId || randomUUID()).replace(/[^A-Za-z0-9_-]/g, '_')}`
-  await mkdir(runDirectory, { recursive: true, mode: 0o700 })
-  const npm = body.provider.protocol === 'anthropic' ? '@ai-sdk/anthropic' : '@ai-sdk/openai-compatible'
+  const modelId = provider.model
+  const key = createHash('sha256').update(JSON.stringify(provider)).digest('hex')
+  if (cachedRuntime?.key === key) return cachedRuntime.opencode
+  if (cachedRuntime) {
+    cachedRuntime.opencode.server.close()
+    cachedRuntime = null
+  }
+  const runtimeDirectory = `${sandboxRoot}/runtime`
+  await rm(runtimeDirectory, { recursive: true, force: true })
+  await mkdir(runtimeDirectory, { recursive: true, mode: 0o700 })
+  const npm = provider.protocol === 'anthropic' ? '@ai-sdk/anthropic' : '@ai-sdk/openai-compatible'
   const providerConfig = {
     npm,
     name: 'Elseware system model connection',
     options: {
-      baseURL: body.provider.base_url.replace(/\/$/, ''),
-      apiKey: body.provider.api_key || '',
+      baseURL: provider.base_url.replace(/\/$/, ''),
+      apiKey: provider.api_key || '',
     },
     models: { [modelId]: { name: modelId } },
   }
 
-  // The OpenCode subprocess inherits cwd. Start it inside an empty per-run
-  // workspace so project discovery cannot scan /app, node_modules, or mounts.
+  // Keep one process in the empty sandbox. Starting the OpenCode binary reads
+  // hundreds of MB from its image, so per-task cold starts can saturate disks.
   const serviceDirectory = process.cwd()
-  process.chdir(runDirectory)
+  process.chdir(runtimeDirectory)
   let opencode
   try {
     opencode = await createOpencode({
       hostname: '127.0.0.1',
       port: 4096,
+      timeout: 30000,
       config: {
       provider: { [providerId]: providerConfig },
       enabled_providers: [providerId],
@@ -133,6 +139,17 @@ async function executeRun(body) {
   } finally {
     process.chdir(serviceDirectory)
   }
+  cachedRuntime = { key, opencode }
+  return opencode
+}
+
+async function executeRun(body) {
+  validateRun(body)
+  const externalRunId = typeof body.external_run_id === 'string' ? body.external_run_id : ''
+  if (externalRunId && cancelledRuns.has(externalRunId)) throw new Error('OpenCode run was terminated')
+  const providerId = 'elseware-9router'
+  const modelId = body.provider.model
+  const opencode = await runtimeFor(body.provider)
 
   try {
     const session = unwrap(await opencode.client.session.create({
@@ -166,13 +183,11 @@ async function executeRun(body) {
     return extractResult(message, body.schema || null)
   } finally {
     if (externalRunId) activeRuns.delete(externalRunId)
-    opencode.server.close()
-    await rm(runDirectory, { recursive: true, force: true })
   }
 }
 
-// OpenCode's embedded server uses a fixed loopback port. Serializing runs keeps
-// configurations and credentials isolated until per-run container jobs land.
+// OpenCode's embedded server uses a fixed loopback port. Runs are serialized;
+// each receives a distinct session inside the same tightly confined runtime.
 let queue = Promise.resolve()
 function enqueue(body) {
   const run = queue.then(() => executeRun(body))

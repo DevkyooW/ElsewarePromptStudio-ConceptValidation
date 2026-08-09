@@ -9,7 +9,7 @@ const maxBodyBytes = 2 * 1024 * 1024
 const activeRuns = new Map()
 const cancelledRuns = new Set()
 const sandboxRoot = process.env.SANDBOX_ROOT || '/sandbox/runs'
-const runTimeoutMs = Number.parseInt(process.env.RUN_TIMEOUT_MS || '180000', 10)
+const idleTimeoutMs = Number.parseInt(process.env.IDLE_TIMEOUT_MS || '180000', 10)
 let cachedRuntime = null
 
 function sendJson(response, status, body) {
@@ -175,16 +175,31 @@ async function executeRun(body) {
       parts: [{ type: 'text', text: body.prompt }],
     }
     if (body.schema) promptBody.format = { type: 'json_schema', schema: body.schema }
-    let timeout
+    let idleTimer
+    let rejectIdle
+    const idleTimeout = new Promise((_, reject) => { rejectIdle = reject })
+    const resetIdleTimeout = () => {
+      clearTimeout(idleTimer)
+      idleTimer = setTimeout(async () => {
+        try { await opencode.client.session.abort({ sessionID: session.id }) } catch { /* Server cleanup follows. */ }
+        rejectIdle(new Error(`OpenCode produced no response for ${Math.round(idleTimeoutMs / 1000)} seconds`))
+      }, idleTimeoutMs)
+    }
+    const subscription = await opencode.client.event.subscribe()
+    const eventTask = (async () => {
+      for await (const event of subscription.stream) {
+        if (event?.properties?.sessionID === session.id) resetIdleTimeout()
+      }
+    })().catch(() => undefined)
+    resetIdleTimeout()
     const message = await Promise.race([
       opencode.client.session.prompt({ sessionID: session.id, ...promptBody }),
-      new Promise((_, reject) => {
-        timeout = setTimeout(async () => {
-          try { await opencode.client.session.abort({ sessionID: session.id }) } catch { /* Server cleanup follows. */ }
-          reject(new Error(`OpenCode run exceeded ${Math.round(runTimeoutMs / 1000)} seconds`))
-        }, runTimeoutMs)
-      }),
-    ]).finally(() => clearTimeout(timeout))
+      idleTimeout,
+    ]).finally(async () => {
+      clearTimeout(idleTimer)
+      await subscription.stream.return()
+      await eventTask
+    })
     return extractResult(message, body.schema || null)
   } finally {
     if (externalRunId) activeRuns.delete(externalRunId)

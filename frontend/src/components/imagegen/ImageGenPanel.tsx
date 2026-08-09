@@ -27,6 +27,16 @@ import { cn } from '@/lib/utils'
 
 const IMAGE_SIZES = ['512x512', '768x768', '1024x1024', '1024x1792', '1792x1024', '1536x1536', '2048x2048']
 
+function getRequestErrorMessage(error: unknown): string {
+  if (typeof error === 'object' && error !== null && 'response' in error) {
+    const response = (error as { response?: { data?: { detail?: unknown } } }).response
+    const detail = response?.data?.detail
+    if (typeof detail === 'string' && detail.trim()) return detail
+    if (detail !== undefined) return JSON.stringify(detail)
+  }
+  return error instanceof Error ? error.message : String(error)
+}
+
 interface Props {
   onRefresh: () => void
 }
@@ -110,8 +120,7 @@ export function ImageGenPanel({ onRefresh }: Props) {
       }
       appendGeneratedImages(images)
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err)
-      setError(msg)
+      setError(getRequestErrorMessage(err))
     } finally {
       setIsGenerating(false)
     }

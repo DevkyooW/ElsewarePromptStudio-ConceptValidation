@@ -144,7 +144,9 @@ export async function generateImages(data: {
   enable_web_search?: boolean
   sequential_image_generation?: boolean
 }): Promise<GeneratedImage[]> {
-  const response = await api.post('/api/imagegen-hub/generate', data)
+  const response = await api.post('/api/imagegen-hub/generate', data, {
+    timeout: 600000,
+  })
   return response.data.images
 }
 
@@ -174,7 +176,7 @@ export async function generateWithReferences(
   const url = '/api/imagegen-hub/generate-with-references'
   const response = await api.post(url, formData, {
     headers: { 'Content-Type': 'multipart/form-data' },
-    timeout: 300000,
+    timeout: 600000,
   })
   return response.data.images
 }

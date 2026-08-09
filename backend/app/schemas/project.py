@@ -84,6 +84,11 @@ class ScriptUpdateRequest(BaseModel):
 
 class ScriptAnalysisRequest(BaseModel):
     use_ai: bool = True
+    confirm_large_repairs: bool = False
+
+
+class AgentRunApplyRequest(BaseModel):
+    confirm_large_repairs: bool = False
 
 
 class SceneAnalysisUpdateRequest(BaseModel):

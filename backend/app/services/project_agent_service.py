@@ -558,6 +558,7 @@ class ProjectAgentService:
         user_instruction: str = "",
         conversation_history: list[dict[str, Any]] | None = None,
         run_id: str | None = None,
+        semantic_breakdown: bool = False,
     ) -> dict[str, Any]:
         engine = engine or self.selected_engine()
         emit = on_output or (lambda _content: None)
@@ -605,7 +606,16 @@ class ProjectAgentService:
             f"PROJECT KNOWLEDGE BASE:\n{knowledge_context or 'No knowledge entries.'}\n\n"
             f"KB-LINKED ASSETS: {asset_context or 'None'}\n\n{project_contract}\n\n{resolved_skill_context}"
         )
-        source_scenes = workspace_service._build_scenes(script) if revision else workspace.get("scenes", [])
+        if semantic_breakdown:
+            system = (
+                "You are Elseware's semantic script-breakdown agent. Read the complete authoritative script and split it into episodes and scenes "
+                "using headings plus narrative transitions. Return JSON only with keys scenes, knowledge, and entity_mapping_proposals. Every scene "
+                "must contain source_scene_number, episode, scene_number, title, source_text, summary, narrative_goal, conflict, emotional_shift, continuity_notes, characters, "
+                "props, and special_terms. source_text must be copied verbatim and contiguously from the script; never paraphrase dialogue or source wording. "
+                "Do not design shots. Repair duplicate headings and incorrect numbering in episode/scene_number while retaining the exact original title. "
+                "Number source_scene_number globally from 1, and number each episode's scene_number from 1.\n\n" + project_contract + "\n\n" + resolved_skill_context
+            )
+        source_scenes = [] if semantic_breakdown else (workspace_service._build_scenes(script) if revision else workspace.get("scenes", []))
         target_numbers = {int(item) for item in (scene_numbers or []) if int(item) > 0}
         source_map = "\n\n".join(
             f"SOURCE SCENE {index}\n{scene.get('source_text', '')}"
@@ -615,7 +625,7 @@ class ProjectAgentService:
         source_registry = workspace_service._build_source_registry(script_revision_id, source_scenes) if revision else workspace.get("source_registry", {})
         source_registry_text = json.dumps(source_registry, ensure_ascii=False, indent=2)
         user_prompt = (
-            f"Project script:\n{script}\n\nAUTHORITATIVE SOURCE SCENE MAP:\n{source_map}\n\n"
+            f"Project script:\n{script}\n\nAUTHORITATIVE SOURCE SCENE MAP:\n{source_map or 'Infer scene boundaries semantically from the complete script.'}\n\n"
             f"SOURCE FIDELITY REGISTRY (exact anchors and variant-preserving mentions):\n{source_registry_text}"
         )
         if target_numbers:

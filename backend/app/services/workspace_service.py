@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import hashlib
 import re
 import mimetypes
@@ -18,6 +19,12 @@ from pypdf import PdfReader
 from ..core.config import settings
 from ..core.project_presets import project_working_language
 from .project_service import project_service
+
+
+class BreakdownConfirmationRequired(ValueError):
+    def __init__(self, diagnostics: dict):
+        super().__init__("Large script-breakdown repairs require confirmation")
+        self.diagnostics = diagnostics
 
 
 class WorkspaceService:
@@ -231,10 +238,13 @@ class WorkspaceService:
             "sha256": digest,
             "updated_at": now,
         }
-        scenes = self._build_scenes(content)
+        # Saving/importing establishes the immutable source revision only. The user
+        # explicitly chooses rule-based or semantic breakdown afterwards.
+        source_scenes = self._build_scenes(content)
+        scenes: list[dict] = []
         workspace["scenes"] = scenes
         workspace["source_registry"] = self._build_source_registry(
-            revision["revision_id"], scenes, workspace.get("source_registry")
+            revision["revision_id"], source_scenes, workspace.get("source_registry")
         )
         return revision
 
@@ -382,11 +392,12 @@ class WorkspaceService:
                 "source_text": block,
                 "dialogue_lines": dialogue,
                 "shots": [],
+                "display_label": f"EP{episode:02d} Sc{scene_number:02d}",
             })
             current = []
 
-        episode_pattern = re.compile(r"^\s*(?:#\s*)?(?:第\s*\d+\s*集|EP(?:ISODE)?\s*\d+)\b", re.IGNORECASE)
-        scene_pattern = re.compile(r"^\s*(?:#{1,6}\s*)?(?:(?:场景|第\s*\d+\s*场|INT\.?|EXT\.?|内景|外景)|\d+[.、])", re.IGNORECASE)
+        episode_pattern = re.compile(r"^\s*(?:#\s*)?(?:第\s*\d+\s*集|EP(?:ISODE)?\s*\d+)(?:\s|$)", re.IGNORECASE)
+        scene_pattern = re.compile(r"^\s*(?:#{1,6}\s*)?(?:(?:场景\s*\d*|第\s*\d+\s*场|SC(?:ENE)?\s*\d+|INT\.?|EXT\.?|内景|外景)|\d+(?:[-.、]\d*)?)", re.IGNORECASE)
         for line in content.replace("\r\n", "\n").split("\n"):
             if episode_pattern.match(line):
                 flush()
@@ -403,13 +414,109 @@ class WorkspaceService:
             flush()
         return scenes
 
-    def analyze_script(self, project_id: str) -> dict:
+    @staticmethod
+    def _scene_number_from_title(title: str) -> int | None:
+        patterns = [r"(?:第\s*|场景\s*|SC(?:ENE)?\s*)(\d+)\s*场?", r"^\s*(\d+)[.、]\s*"]
+        for pattern in patterns:
+            match = re.search(pattern, title, re.IGNORECASE)
+            if match:
+                return int(match.group(1))
+        return None
+
+    def _normalize_breakdown(self, scenes: list[dict]) -> tuple[list[dict], dict]:
+        normalized: list[dict] = []
+        seen_blocks: set[str] = set()
+        duplicate_blocks = 0
+        repaired_numbers = 0
+        for scene in scenes:
+            block_key = re.sub(r"\s+", " ", str(scene.get("source_text", "")).strip()).casefold()
+            if block_key and block_key in seen_blocks:
+                duplicate_blocks += 1
+                continue
+            seen_blocks.add(block_key)
+            episode = max(1, int(scene.get("episode") or 1))
+            expected = 1 + sum(1 for item in normalized if int(item.get("episode", 1)) == episode)
+            explicit = self._scene_number_from_title(str(scene.get("source_title") or scene.get("title") or ""))
+            if explicit is not None and explicit != expected:
+                repaired_numbers += 1
+            scene["episode"] = episode
+            scene["scene_number"] = expected
+            scene["display_label"] = f"EP{episode:02d} Sc{expected:02d}"
+            source_title = str(scene.get("source_title") or scene.get("title") or f"Scene {expected}")
+            scene["title"] = f"{scene['display_label']} · {source_title}"
+            normalized.append(scene)
+        repair_count = duplicate_blocks + repaired_numbers
+        threshold = max(3, math.ceil(max(1, len(normalized)) * 0.25))
+        diagnostics = {
+            "scene_count": len(normalized), "duplicate_blocks_removed": duplicate_blocks,
+            "scene_numbers_repaired": repaired_numbers, "repair_count": repair_count,
+            "requires_confirmation": repair_count >= threshold,
+        }
+        return normalized, diagnostics
+
+    def preview_rule_breakdown(self, project_id: str) -> dict:
+        workspace = self.load(project_id)
+        content = workspace["script"].get("content", "").strip()
+        if not content:
+            raise ValueError("Save a script before running a breakdown")
+        scenes, diagnostics = self._normalize_breakdown(self._build_scenes(content))
+        return {"scenes": scenes, "diagnostics": diagnostics}
+
+    def analyze_script(self, project_id: str, *, confirm_large_repairs: bool = False) -> dict:
         workspace = self.load(project_id)
         content = workspace["script"].get("content", "").strip()
         if not content:
             raise ValueError("Save a script before running a breakdown")
 
-        workspace["scenes"] = self._build_scenes(content)
+        preview = self.preview_rule_breakdown(project_id)
+        if preview["diagnostics"]["requires_confirmation"] and not confirm_large_repairs:
+            raise BreakdownConfirmationRequired(preview["diagnostics"])
+        workspace["scenes"] = preview["scenes"]
+        workspace["source_registry"] = self._build_source_registry(workspace.get("active_script_revision_id", ""), workspace["scenes"], workspace.get("source_registry"))
+        return self.save(project_id, workspace)
+
+    def preview_semantic_breakdown(self, project_id: str, result: dict) -> dict:
+        candidate = []
+        for index, item in enumerate(result.get("scenes", []), start=1):
+            if not isinstance(item, dict):
+                continue
+            episode = max(1, int(item.get("episode") or 1))
+            source_text = str(item.get("source_text") or "").strip()
+            title = str(item.get("title") or f"Scene {index}").strip()
+            candidate.append({
+                "scene_id": str(uuid.uuid4()), "episode": episode, "scene_number": int(item.get("scene_number") or index),
+                "title": title, "source_title": title, "resolved_title": str(item.get("resolved_scene_title") or title),
+                "location_resolution_status": "explicit", "continuation_of_scene_id": None, "continuation_of_source_scene_number": None,
+                "summary": str(item.get("summary") or ""), "narrative_goal": str(item.get("narrative_goal") or ""),
+                "conflict": str(item.get("conflict") or ""), "emotional_shift": str(item.get("emotional_shift") or ""),
+                "continuity_notes": str(item.get("continuity_notes") or ""), "characters": item.get("characters") or [],
+                "props": item.get("props") or [], "special_terms": item.get("special_terms") or [], "source_text": source_text,
+                "dialogue_lines": self._dialogue_lines(source_text), "shots": [],
+            })
+        scenes, diagnostics = self._normalize_breakdown(candidate)
+        script_content = self.load(project_id)["script"].get("content", "")
+        if not scenes:
+            raise ValueError("The semantic breakdown returned no scenes")
+        rule_count = len(self._normalize_breakdown(self._build_scenes(script_content))[0])
+        diagnostics["rule_scene_count"] = rule_count
+        diagnostics["scene_count_difference"] = abs(len(scenes) - rule_count)
+        source_chars = sum(len(re.sub(r"\s+", "", str(scene.get("source_text", "")))) for scene in scenes)
+        script_chars = max(1, len(re.sub(r"\s+", "", script_content)))
+        diagnostics["source_coverage"] = round(min(1.0, source_chars / script_chars), 3)
+        if diagnostics["source_coverage"] < 0.6:
+            diagnostics["requires_confirmation"] = True
+        if rule_count and diagnostics["scene_count_difference"] >= max(3, math.ceil(rule_count * 0.3)):
+            diagnostics["requires_confirmation"] = True
+        return {"scenes": scenes, "diagnostics": diagnostics}
+
+    def apply_semantic_breakdown(self, project_id: str, result: dict, *, source_run_id: str, confirm_large_repairs: bool = False) -> dict:
+        workspace = self.load(project_id)
+        preview = self.preview_semantic_breakdown(project_id, result)
+        if preview["diagnostics"]["requires_confirmation"] and not confirm_large_repairs:
+            raise BreakdownConfirmationRequired(preview["diagnostics"])
+        workspace["scenes"] = preview["scenes"]
+        workspace["source_registry"] = self._build_source_registry(workspace.get("active_script_revision_id", ""), workspace["scenes"], workspace.get("source_registry"))
+        workspace.setdefault("analysis_history", []).append({"analysis_id": f"analysis_{uuid.uuid4().hex}", "source_run_id": source_run_id, "script_revision_id": workspace.get("active_script_revision_id"), "applied_at": datetime.now(timezone.utc).isoformat(), "kind": "semantic_breakdown", "diagnostics": preview["diagnostics"]})
         return self.save(project_id, workspace)
 
     def clear_scene_analysis(self, project_id: str) -> dict:

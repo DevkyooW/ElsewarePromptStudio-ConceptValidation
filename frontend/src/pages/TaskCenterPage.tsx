@@ -178,7 +178,15 @@ function AgentTaskCenterPage() {
     if (!detail) return
     setBusy(true)
     try {
-      await applyAgentRun(detail.project_id, detail.run_id)
+      try {
+        await applyAgentRun(detail.project_id, detail.run_id)
+      } catch (error: any) {
+        const responseDetail = error.response?.data?.detail
+        if (responseDetail?.code !== 'breakdown_confirmation_required') throw error
+        const diagnostics = responseDetail.diagnostics || {}
+        if (!window.confirm(t('The semantic breakdown requires substantial repairs or differs greatly from rule detection ({scenes} scenes, {coverage}% source coverage). Continue?', { scenes: diagnostics.scene_count || 0, coverage: Math.round(Number(diagnostics.source_coverage || 0) * 100) }))) return
+        await applyAgentRun(detail.project_id, detail.run_id, true)
+      }
       setDetail({ ...detail, applied_at: new Date().toISOString() })
       setNotice({ kind: 'ok', text: t('Draft applied to project') })
     } catch (error) {

@@ -21,6 +21,7 @@ from ..schemas.project import (
     ProjectMemberUpdateRequest,
     ScriptUpdateRequest,
     ScriptAnalysisRequest,
+    AgentRunApplyRequest,
     SceneAnalysisUpdateRequest,
     AgentSceneRunRequest,
     AgentShotDesignRequest,
@@ -34,7 +35,7 @@ from ..schemas.project import (
 )
 from ..services.project_service import project_service
 from ..services.user_service import user_service
-from ..services.workspace_service import workspace_service
+from ..services.workspace_service import BreakdownConfirmationRequired, workspace_service
 from ..services.annotation_service import annotation_service
 from ..services.project_agent_service import AgentProviderError, project_agent_service
 
@@ -319,7 +320,9 @@ async def analyze_script(project_id: str, request: ScriptAnalysisRequest, curren
     try:
         if request.use_ai:
             raise ValueError("AI analysis now creates a reviewable Agent draft. Use the Script Analysis Agent workflow.")
-        return {"workspace": workspace_service.analyze_script(project_id), "model_used": "local-rules"}
+        return {"workspace": workspace_service.analyze_script(project_id, confirm_large_repairs=request.confirm_large_repairs), "model_used": "local-rules"}
+    except BreakdownConfirmationRequired as error:
+        raise HTTPException(status_code=409, detail={"code": "breakdown_confirmation_required", "diagnostics": error.diagnostics}) from error
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error))
     except AgentProviderError as error:
@@ -630,7 +633,7 @@ async def run_script_analysis_agent(project_id: str, current_user: CurrentUser =
     _require_capability(project_id, current_user, ProjectCapability.AGENT_RUN)
     _require_capability(project_id, current_user, ProjectCapability.SCRIPT_READ)
     try:
-        run = project_agent_service.start_run(project_id, current_user.user_id)
+        run = project_agent_service.start_run(project_id, current_user.user_id, run_type="semantic_breakdown")
     except AgentProviderError as error:
         raise HTTPException(status_code=503, detail=str(error))
 
@@ -644,6 +647,7 @@ async def run_script_analysis_agent(project_id: str, current_user: CurrentUser =
                 contract_text=run.get("contract_text_snapshot"),
                 working_language=run.get("contract_snapshot", {}).get("working_language"),
                 run_id=run["run_id"],
+                semantic_breakdown=True,
             )
             project_agent_service.finish_run(project_id, run["run_id"], result=result["result"])
         except asyncio.CancelledError:
@@ -840,7 +844,7 @@ async def get_agent_run(project_id: str, run_id: str, current_user: CurrentUser 
 
 
 @router.post("/{project_id}/agents/runs/{run_id}/apply")
-async def apply_agent_run(project_id: str, run_id: str, current_user: CurrentUser = Depends(get_current_user)):
+async def apply_agent_run(project_id: str, run_id: str, request: AgentRunApplyRequest = AgentRunApplyRequest(), current_user: CurrentUser = Depends(get_current_user)):
     _require_capability(project_id, current_user, ProjectCapability.AGENT_RUN)
     run = project_agent_service.get_run_for_user(
         project_id, run_id, current_user.user_id, current_user.is_admin()
@@ -863,6 +867,15 @@ async def apply_agent_run(project_id: str, run_id: str, current_user: CurrentUse
     elif run_type == "vfx_import":
         _require_capability(project_id, current_user, ProjectCapability.ASSETS_WRITE)
         workspace = workspace_service.apply_vfx_import(project_id, run["result"], source_run_id=run_id)
+    elif run_type == "semantic_breakdown":
+        _require_capability(project_id, current_user, ProjectCapability.SCRIPT_WRITE)
+        workspace = workspace_service.load(project_id)
+        if run.get("script_revision_id") and run["script_revision_id"] != workspace.get("active_script_revision_id"):
+            raise HTTPException(status_code=409, detail="The active script changed after this draft was created. Start a new breakdown run.")
+        try:
+            workspace = workspace_service.apply_semantic_breakdown(project_id, run["result"], source_run_id=run_id, confirm_large_repairs=request.confirm_large_repairs)
+        except BreakdownConfirmationRequired as error:
+            raise HTTPException(status_code=409, detail={"code": "breakdown_confirmation_required", "diagnostics": error.diagnostics}) from error
     else:
         _require_capability(project_id, current_user, ProjectCapability.SCRIPT_WRITE)
         workspace = workspace_service.load(project_id)

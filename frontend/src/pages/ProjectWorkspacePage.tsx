@@ -157,7 +157,15 @@ export function ProjectWorkspacePage() {
     setBusy(true); setError(null)
     try {
       await saveScript(projectId, title, script)
-      setWorkspace(await analyzeScript(projectId, false))
+      try {
+        setWorkspace(await analyzeScript(projectId, false))
+      } catch (error: any) {
+        const detail = error.response?.data?.detail
+        if (detail?.code !== 'breakdown_confirmation_required') throw error
+        const diagnostics = detail.diagnostics || {}
+        if (!window.confirm(t('Large numbering or duplicate-title repairs were detected ({repairs} repairs across {scenes} scenes). Continue?', { repairs: diagnostics.repair_count || 0, scenes: diagnostics.scene_count || 0 }))) return
+        setWorkspace(await analyzeScript(projectId, false, true))
+      }
       setTab('breakdown')
     } catch (err: any) { setError(err.response?.data?.detail || t('Unable to analyze script')) }
     finally { setBusy(false) }
@@ -223,7 +231,7 @@ export function ProjectWorkspacePage() {
     const file = event.target.files?.[0]
     if (!projectId || !file) return
     setBusy(true); setError(null)
-    try { setWorkspace(await importScript(projectId, file)); setTab('breakdown') }
+    try { setWorkspace(await importScript(projectId, file)) }
     catch (err: any) { setError(err.response?.data?.detail || t('Unable to import script')) }
     finally { setBusy(false); event.target.value = '' }
   }
@@ -327,7 +335,16 @@ export function ProjectWorkspacePage() {
     if (!projectId || !activeAgentRun) return
     setBusy(true); setError(null)
     try {
-      const applied = await applyAgentRun(projectId, activeAgentRun.run_id)
+      let applied
+      try {
+        applied = await applyAgentRun(projectId, activeAgentRun.run_id)
+      } catch (error: any) {
+        const detail = error.response?.data?.detail
+        if (detail?.code !== 'breakdown_confirmation_required') throw error
+        const diagnostics = detail.diagnostics || {}
+        if (!window.confirm(t('The semantic breakdown requires substantial repairs or differs greatly from rule detection ({scenes} scenes, {coverage}% source coverage). Continue?', { scenes: diagnostics.scene_count || 0, coverage: Math.round(Number(diagnostics.source_coverage || 0) * 100) }))) return
+        applied = await applyAgentRun(projectId, activeAgentRun.run_id, true)
+      }
       setWorkspace(applied.workspace); setActiveAgentRun(applied.run); if (applied.run.run_type === 'vfx_import') { loadVfxReferences(); setTab('vfx') } else setTab(applied.run.run_type === 'prompt_generation' ? 'prompts' : 'breakdown')
     } catch (err: any) { setError(err.response?.data?.detail || t('Unable to apply Agent draft')) }
     finally { setBusy(false) }
@@ -370,7 +387,7 @@ export function ProjectWorkspacePage() {
         </div>
         <Input placeholder={t('Script title')} value={title} onChange={(e) => setTitle(e.target.value)} disabled={!can('script:write')} />
         <Textarea className="min-h-[360px]" placeholder={t('Paste or write the script. Separate scenes with blank lines.')} value={script} onChange={(e) => setScript(e.target.value)} disabled={!can('script:write')} />
-        <div className="flex flex-wrap gap-3">{can('script:write') && <label className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border px-3 text-sm font-medium"><Upload className="h-4 w-4" />{t('Import script')}<Input className="hidden" type="file" accept=".pdf,.txt,.doc,.docx,.md,.markdown" onChange={importScriptFile} /></label>}{can('script:read') && <Button variant="outline" onClick={() => projectId && runDownload(() => downloadScript(projectId))} disabled={busy}><Download />{t('Download script')}</Button>}{can('script:write') && <Button onClick={saveCurrentScript} disabled={busy || !script.trim()}>{t('Save script')}</Button>}{can('script:write') && <Button variant="outline" onClick={runBreakdown} disabled={busy || !script.trim()}><WandSparkles />{t('Detect source scenes')}</Button>}{can('agent:run') && <Button variant="secondary" onClick={runAgentAnalysis} disabled={busy || !script.trim()}><Bot />{t('Create scene analysis draft')}</Button>}</div>
+        <div className="flex flex-wrap gap-3">{can('script:write') && <label className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border px-3 text-sm font-medium"><Upload className="h-4 w-4" />{t('Import script')}<Input className="hidden" type="file" accept=".pdf,.txt,.doc,.docx,.md,.markdown" onChange={importScriptFile} /></label>}{can('script:read') && <Button variant="outline" onClick={() => projectId && runDownload(() => downloadScript(projectId))} disabled={busy}><Download />{t('Download script')}</Button>}{can('script:write') && <Button onClick={saveCurrentScript} disabled={busy || !script.trim()}>{t('Save script')}</Button>}{can('script:write') && <Button variant="outline" onClick={runBreakdown} disabled={busy || !script.trim()}><WandSparkles />{t('Rule-based breakdown')}</Button>}{can('agent:run') && <Button variant="secondary" onClick={runAgentAnalysis} disabled={busy || !script.trim()}><Bot />{t('Semantic analysis breakdown')}</Button>}</div>
       </CardContent></Card>}
 
       {tab === 'breakdown' && <div className="space-y-4">
@@ -470,7 +487,7 @@ function AgentOutputDialog({ run, busy, canApply, onApply, onMessage, onClose }:
   const { t } = useLanguage()
   const [message, setMessage] = useState('')
   const output = run.output?.map((item) => item.content).join('') || t('Waiting for AI output...')
-  const title = run.run_type === 'vfx_import' ? t('Agent VFX-import draft') : run.run_type === 'shot_design' ? t('Agent shot-design draft') : run.run_type === 'prompt_generation' ? t('Agent prompt-generation draft') : t('Agent scene-analysis draft')
+  const title = run.run_type === 'vfx_import' ? t('Agent VFX-import draft') : run.run_type === 'shot_design' ? t('Agent shot-design draft') : run.run_type === 'prompt_generation' ? t('Agent prompt-generation draft') : run.run_type === 'semantic_breakdown' ? t('Agent semantic-breakdown draft') : t('Agent scene-analysis draft')
   const hint = run.run_type === 'vfx_import' ? t('Review the proposed reference entries before applying.') : run.run_type === 'shot_design' ? t('Review the shot plan and Batch grouping before applying.') : run.run_type === 'prompt_generation' ? t('Review the Batch prompts before applying.') : t('Review scenes, knowledge, and entity mappings before applying.')
   let resultView: ReactNode = null
   if (run.result) {

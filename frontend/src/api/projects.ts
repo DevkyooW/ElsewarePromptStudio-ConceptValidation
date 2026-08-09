@@ -129,6 +129,7 @@ export interface Workspace {
     scene_id: string
     episode: number
     scene_number: number
+    display_label?: string
     title: string
     source_title?: string
     resolved_title?: string
@@ -188,7 +189,7 @@ export interface AgentRun {
   engine: string
   model: string
   status: 'running' | 'completed' | 'failed' | 'cancelled'
-  run_type?: 'scene_analysis' | 'manual_scene_refinement' | 'shot_design' | 'prompt_generation' | 'vfx_import'
+  run_type?: 'scene_analysis' | 'semantic_breakdown' | 'manual_scene_refinement' | 'shot_design' | 'prompt_generation' | 'vfx_import'
   scene_numbers?: number[]
   scene_ids?: string[]
   conversation_messages?: Array<{ role: 'user' | 'assistant'; content: string; at: string }>
@@ -272,8 +273,8 @@ export async function importScript(projectId: string, file: File): Promise<Works
   return response.data.workspace
 }
 
-export async function analyzeScript(projectId: string, useAi = true): Promise<Workspace> {
-  const response = await api.post(`/api/projects/${projectId}/script/analyze`, { use_ai: useAi })
+export async function analyzeScript(projectId: string, useAi = true, confirmLargeRepairs = false): Promise<Workspace> {
+  const response = await api.post(`/api/projects/${projectId}/script/analyze`, { use_ai: useAi, confirm_large_repairs: confirmLargeRepairs })
   return response.data.workspace
 }
 
@@ -463,7 +464,7 @@ export async function getAgentRun(projectId: string, runId: string): Promise<Age
   return response.data.run
 }
 
-export async function applyAgentRun(projectId: string, runId: string): Promise<{ workspace: Workspace; run: AgentRun }> {
-  const response = await api.post(`/api/projects/${projectId}/agents/runs/${runId}/apply`)
+export async function applyAgentRun(projectId: string, runId: string, confirmLargeRepairs = false): Promise<{ workspace: Workspace; run: AgentRun }> {
+  const response = await api.post(`/api/projects/${projectId}/agents/runs/${runId}/apply`, { confirm_large_repairs: confirmLargeRepairs })
   return response.data
 }

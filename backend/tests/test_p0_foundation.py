@@ -7,7 +7,7 @@ from unittest.mock import patch
 from backend.app.services.agent_run_store import AgentRunStore
 from backend.app.services.project_contract_service import ProjectContractService
 from backend.app.services.skill_runtime_service import SkillRuntimeService
-from backend.app.services.workspace_service import WorkspaceService
+from backend.app.services.workspace_service import BreakdownConfirmationRequired, WorkspaceService
 
 
 class SourceRevisionTests(unittest.TestCase):
@@ -40,22 +40,41 @@ class SourceRevisionTests(unittest.TestCase):
         self.service.update_script("project-1", "剧本", "场景1 房间\n甲：你好")
         workspace = self.service.update_script("project-1", "剧本", "场景1 房间\n甲：你好")
         self.assertEqual(len(workspace["script_revisions"]), 1)
+        self.assertEqual(workspace["scenes"], [])
 
     def test_continuation_heading_preserves_source_title_and_resolves_previous_scene(self) -> None:
         script = "场景1 客厅 夜\n甲：先坐下\n\n场景2 接上文\n乙：我不坐"
-        workspace = self.service.update_script("project-1", "剧本", script)
+        self.service.update_script("project-1", "剧本", script)
+        workspace = self.service.analyze_script("project-1")
         first, second = workspace["scenes"]
 
-        self.assertEqual(second["title"], "场景2 接上文")
+        self.assertEqual(second["title"], "EP01 Sc02 · 场景2 接上文")
         self.assertEqual(second["source_title"], "场景2 接上文")
         self.assertEqual(second["resolved_title"], first["resolved_title"])
         self.assertEqual(second["location_resolution_status"], "resolved_from_previous")
         self.assertEqual(second["continuation_of_source_scene_number"], 1)
         self.assertEqual(second["shots"], [])
 
+    def test_rule_breakdown_requires_confirmation_for_large_number_repairs(self) -> None:
+        script = "场景9 甲\n内容A\n场景9 乙\n内容B\n场景9 丙\n内容C\n场景9 丁\n内容D"
+        self.service.update_script("project-1", "剧本", script)
+        with self.assertRaises(BreakdownConfirmationRequired):
+            self.service.analyze_script("project-1")
+        workspace = self.service.analyze_script("project-1", confirm_large_repairs=True)
+        self.assertEqual([scene["display_label"] for scene in workspace["scenes"]], ["EP01 Sc01", "EP01 Sc02", "EP01 Sc03", "EP01 Sc04"])
+
+    def test_semantic_breakdown_replaces_scenes_with_episode_scene_labels(self) -> None:
+        script = "第一集\n场景1 客厅\n甲：你好"
+        self.service.update_script("project-1", "剧本", script)
+        result = {"scenes": [{"episode": 1, "scene_number": 1, "title": "客厅", "source_text": script, "summary": "甲打招呼"}]}
+        workspace = self.service.apply_semantic_breakdown("project-1", result, source_run_id="agent_semantic", confirm_large_repairs=True)
+        self.assertEqual(workspace["scenes"][0]["display_label"], "EP01 Sc01")
+        self.assertEqual(workspace["scenes"][0]["summary"], "甲打招呼")
+
     def test_single_scene_agent_result_merges_and_clear_keeps_source_scenes(self) -> None:
         script = "场景1 客厅 夜\n甲：先坐下\n\n场景2 接上文\n乙：我不坐"
         self.service.update_script("project-1", "剧本", script)
+        self.service.analyze_script("project-1")
         result = {
             "scenes": [{
                 "source_scene_number": 2,
@@ -83,7 +102,7 @@ class SourceRevisionTests(unittest.TestCase):
         cleared = self.service.clear_scene_analysis("project-1")
         self.assertEqual(len(cleared["scenes"]), 2)
         self.assertEqual(cleared["scenes"][1]["summary"], "")
-        self.assertEqual(cleared["scenes"][1]["title"], "场景2 接上文")
+        self.assertEqual(cleared["scenes"][1]["title"], "EP01 Sc02 · 场景2 接上文")
 
 
 class SkillRuntimeTests(unittest.TestCase):
@@ -140,6 +159,7 @@ class ShotDesignApplicationTests(unittest.TestCase):
 
     def test_apply_shot_design_groups_shots_and_batches_per_scene(self) -> None:
         self.service.update_script("project-1", "剧本", "场景1 客厅 夜\n甲：先坐下\n\n场景2 卧室 夜\n乙：我不坐")
+        self.service.analyze_script("project-1")
         result = {
             "shots": [
                 {"source_scene_number": 1, "order": 2, "task": "反应", "shot_size": "close-up", "camera_position": "low", "camera_movement": "push in", "duration_seconds": 4, "description": "甲皱眉", "action_chain": "甲由笑转怒", "opening_state": "甲站立", "continuity_carrier": "茶杯", "dialogue_covered": ["先坐下"], "vfx_markers": []},
@@ -166,11 +186,13 @@ class ShotDesignApplicationTests(unittest.TestCase):
 
     def test_apply_shot_design_ignores_unknown_scene_numbers(self) -> None:
         self.service.update_script("project-1", "剧本", "场景1 客厅 夜\n甲：先坐下")
+        self.service.analyze_script("project-1")
         workspace = self.service.apply_shot_design("project-1", {"shots": [{"source_scene_number": 9, "order": 1, "task": "x", "shot_size": "wide", "camera_position": "high", "camera_movement": "static", "duration_seconds": 5, "description": "d", "action_chain": "a", "opening_state": "o", "continuity_carrier": "c", "dialogue_covered": [], "vfx_markers": []}], "batches": []})
         self.assertEqual(workspace["scenes"][0]["shots"], [])
 
     def test_apply_batch_prompts_appends_prompts_with_scene_link(self) -> None:
-        workspace = self.service.update_script("project-1", "剧本", "场景1 客厅 夜\n甲：先坐下")
+        self.service.update_script("project-1", "剧本", "场景1 客厅 夜\n甲：先坐下")
+        workspace = self.service.analyze_script("project-1")
         scene_id = workspace["scenes"][0]["scene_id"]
         result = {
             "batch_prompts": [

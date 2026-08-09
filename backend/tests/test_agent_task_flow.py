@@ -137,6 +137,8 @@ class AgentTaskFlowTests(unittest.TestCase):
             headers=headers,
         )
         self.assertEqual(response.status_code, 200, response.text)
+        response = self.client.post(f"/api/projects/{project_id}/script/analyze", json={"use_ai": False}, headers=headers)
+        self.assertEqual(response.status_code, 200, response.text)
         return project_id, headers
 
     def _poll_run(self, project_id: str, run_id: str, headers: dict, timeout: float = 10.0) -> dict:

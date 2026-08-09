@@ -11,6 +11,8 @@ export interface ProviderSummary {
   use_full_endpoint: boolean
   model_capabilities: Record<string, ModelCapabilities>
   access_control: ProviderAccess
+  owner_id: string
+  api_key?: string
 }
 
 export interface AccessGrant { user_ids: string[]; groups: string[] }

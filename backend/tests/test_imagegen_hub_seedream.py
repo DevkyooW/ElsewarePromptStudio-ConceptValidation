@@ -110,6 +110,20 @@ def test_model_access_grant_implicitly_exposes_restricted_provider() -> None:
     assert service.can_access_model("provider", "public-model", "admin", is_admin=True) is True
 
 
+def test_provider_owner_can_manage_and_use_private_models() -> None:
+    service = ImageGenHubService()
+    service.get_provider = lambda _provider_id: {
+        "owner_id": "owner-1",
+        "models": ["private-model"],
+        "access_control": {"server_wide": False, "user_ids": [], "groups": [], "models": {}},
+    }  # type: ignore[method-assign]
+
+    assert service.can_manage_provider("provider", "owner-1") is True
+    assert service.can_access_model("provider", "private-model", "owner-1") is True
+    assert service.can_manage_provider("provider", "other-user") is False
+    assert service.can_manage_provider("provider", "admin", is_admin=True) is True
+
+
 def test_provider_requires_at_least_one_model() -> None:
     service = ImageGenHubService()
     service._load_config = lambda: {}  # type: ignore[method-assign]

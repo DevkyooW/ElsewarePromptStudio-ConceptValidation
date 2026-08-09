@@ -95,6 +95,7 @@ class ImageGenHubService:
                 "use_full_endpoint": bool(p.get("use_full_endpoint", False)),
                 "model_capabilities": p.get("model_capabilities", {}),
                 "access_control": p.get("access_control", {"server_wide": True, "user_ids": [], "groups": [], "models": {}}),
+                "owner_id": p.get("owner_id", ""),
             })
         return result
 
@@ -113,6 +114,7 @@ class ImageGenHubService:
                     "use_full_endpoint": bool(p.get("use_full_endpoint", False)),
                     "model_capabilities": p.get("model_capabilities", {}),
                     "access_control": p.get("access_control", {"server_wide": True, "user_ids": [], "groups": [], "models": {}}),
+                    "owner_id": p.get("owner_id", ""),
                 }
         return None
 
@@ -165,6 +167,7 @@ class ImageGenHubService:
             "access_control": data.get("access_control") or {
                 "server_wide": True, "user_ids": [], "groups": [], "models": {}
             },
+            "owner_id": data.get("owner_id", ""),
         }
         providers.append(entry)
         config["providers"] = providers
@@ -202,6 +205,8 @@ class ImageGenHubService:
         provider = self.get_provider(provider_id)
         if not provider or model_id not in provider.get("models", []):
             return False
+        if provider.get("owner_id") == user_id:
+            return True
         access = provider.get("access_control") or {"server_wide": True}
         if access.get("server_wide", True):
             return True
@@ -209,6 +214,17 @@ class ImageGenHubService:
             return True
         model_access = access.get("models", {}).get(model_id, {})
         return bool(user_id in model_access.get("user_ids", []) or (group and group in model_access.get("groups", [])))
+
+    def can_manage_provider(self, provider_id: str, user_id: str, is_admin: bool = False) -> bool:
+        provider = self.get_provider(provider_id)
+        return bool(provider and (is_admin or provider.get("owner_id") == user_id))
+
+    def provider_with_secret(self, provider_id: str) -> dict[str, Any] | None:
+        provider = self.get_provider(provider_id)
+        if not provider:
+            return None
+        resolved = self._resolve_provider(provider_id)
+        return {**provider, "api_key": resolved.api_key}
 
     def list_accessible_models(self, user_id: str, group: str = "", is_admin: bool = False) -> list[dict[str, Any]]:
         """Shared model catalogue for the Hub and embedded image-generation modules."""

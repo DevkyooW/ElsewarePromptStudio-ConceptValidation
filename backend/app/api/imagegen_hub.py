@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from ..core.auth import CurrentUser, get_current_user, require_admin
+from ..core.auth import CurrentUser, get_current_user
 from ..services.user_service import user_service
 from ..services.imagegen_hub_service import (
     ImageGenHubError,
@@ -37,6 +37,11 @@ def _require_model_access(provider_id: str, model_id: str, current_user: Current
         provider_id, model_id, current_user.user_id, _user_group(current_user), current_user.is_admin()
     ):
         raise HTTPException(status_code=403, detail="You do not have access to this image model")
+
+
+def _require_provider_manager(provider_id: str, current_user: CurrentUser) -> None:
+    if not imagegen_hub_service.can_manage_provider(provider_id, current_user.user_id, current_user.is_admin()):
+        raise HTTPException(status_code=403, detail="Only the provider owner or an administrator can modify it")
 
 
 # ==================== Schemas ====================
@@ -142,10 +147,14 @@ async def list_providers(current_user: CurrentUser = Depends(get_current_user)):
 @router.post("/providers")
 async def create_provider(
     request: ProviderCreateRequest,
-    current_user: CurrentUser = Depends(require_admin),
+    current_user: CurrentUser = Depends(get_current_user),
 ):
     try:
-        result = imagegen_hub_service.add_provider(request.model_dump())
+        data = request.model_dump()
+        data["owner_id"] = current_user.user_id
+        if not current_user.is_admin():
+            data["access_control"] = {"server_wide": False, "user_ids": [], "groups": [], "models": {}}
+        result = imagegen_hub_service.add_provider(data)
         return result
     except ImageGenHubError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -154,22 +163,34 @@ async def create_provider(
 @router.get("/providers/{provider_id}")
 async def get_provider(
     provider_id: str,
-    current_user: CurrentUser = Depends(require_admin),
+    current_user: CurrentUser = Depends(get_current_user),
 ):
     provider = imagegen_hub_service.get_provider(provider_id)
     if not provider:
         raise HTTPException(status_code=404, detail="Provider not found")
-    return provider
+    if imagegen_hub_service.can_manage_provider(provider_id, current_user.user_id, current_user.is_admin()):
+        detailed = imagegen_hub_service.provider_with_secret(provider_id)
+        if detailed and not current_user.is_admin():
+            detailed["access_control"] = {"server_wide": False, "user_ids": [], "groups": [], "models": {}}
+        return detailed
+    if not any(imagegen_hub_service.can_access_model(provider_id, model, current_user.user_id, _user_group(current_user)) for model in provider.get("models", [])):
+        raise HTTPException(status_code=404, detail="Provider not found")
+    public_provider = dict(provider)
+    public_provider["access_control"] = {"server_wide": False, "user_ids": [], "groups": [], "models": {}}
+    return public_provider
 
 
 @router.put("/providers/{provider_id}")
 async def update_provider(
     provider_id: str,
     request: ProviderUpdateRequest,
-    current_user: CurrentUser = Depends(require_admin),
+    current_user: CurrentUser = Depends(get_current_user),
 ):
+    _require_provider_manager(provider_id, current_user)
     try:
         data = {k: v for k, v in request.model_dump().items() if v is not None}
+        if not current_user.is_admin():
+            data.pop("access_control", None)
         return imagegen_hub_service.update_provider(provider_id, data)
     except ImageGenHubError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -178,8 +199,9 @@ async def update_provider(
 @router.delete("/providers/{provider_id}")
 async def delete_provider(
     provider_id: str,
-    current_user: CurrentUser = Depends(require_admin),
+    current_user: CurrentUser = Depends(get_current_user),
 ):
+    _require_provider_manager(provider_id, current_user)
     if not imagegen_hub_service.delete_provider(provider_id):
         raise HTTPException(status_code=404, detail="Provider not found")
     return {"status": "deleted"}
@@ -191,7 +213,7 @@ async def delete_provider(
 @router.post("/discover-models")
 async def discover_models(
     request: ModelDiscoveryRequest,
-    current_user: CurrentUser = Depends(require_admin),
+    current_user: CurrentUser = Depends(get_current_user),
 ):
     try:
         models = await imagegen_hub_service.discover_models(request.model_dump())
@@ -205,7 +227,7 @@ async def discover_models(
 @router.post("/test-model")
 async def test_model_connection(
     request: ModelConnectionTestRequest,
-    current_user: CurrentUser = Depends(require_admin),
+    current_user: CurrentUser = Depends(get_current_user),
 ):
     try:
         data = request.model_dump(exclude={"model_id"})
@@ -217,10 +239,14 @@ async def test_model_connection(
 @router.get("/providers/{provider_id}/models")
 async def list_models(
     provider_id: str,
-    current_user: CurrentUser = Depends(require_admin),
+    current_user: CurrentUser = Depends(get_current_user),
 ):
     provider = imagegen_hub_service.get_provider(provider_id)
     if not provider:
+        raise HTTPException(status_code=404, detail="Provider not found")
+    if not imagegen_hub_service.can_manage_provider(provider_id, current_user.user_id, current_user.is_admin()) and not any(
+        imagegen_hub_service.can_access_model(provider_id, model, current_user.user_id, _user_group(current_user)) for model in provider.get("models", [])
+    ):
         raise HTTPException(status_code=404, detail="Provider not found")
     return {"models": provider.get("models", [])}
 
@@ -229,8 +255,9 @@ async def list_models(
 async def add_model(
     provider_id: str,
     request: AddModelRequest,
-    current_user: CurrentUser = Depends(require_admin),
+    current_user: CurrentUser = Depends(get_current_user),
 ):
+    _require_provider_manager(provider_id, current_user)
     try:
         return imagegen_hub_service.add_model(provider_id, request.model_id, request.capabilities.model_dump())
     except ImageGenHubError as e:
@@ -241,8 +268,9 @@ async def add_model(
 async def remove_model(
     provider_id: str,
     model_id: str,
-    current_user: CurrentUser = Depends(require_admin),
+    current_user: CurrentUser = Depends(get_current_user),
 ):
+    _require_provider_manager(provider_id, current_user)
     if not imagegen_hub_service.remove_model(provider_id, model_id):
         raise HTTPException(status_code=404, detail="Model not found")
     return {"status": "removed"}
@@ -251,8 +279,9 @@ async def remove_model(
 @router.post("/providers/{provider_id}/fetch-models")
 async def fetch_available_models(
     provider_id: str,
-    current_user: CurrentUser = Depends(require_admin),
+    current_user: CurrentUser = Depends(get_current_user),
 ):
+    _require_provider_manager(provider_id, current_user)
     try:
         models = await imagegen_hub_service.fetch_available_models(provider_id)
         return {"models": models, "count": len(models)}

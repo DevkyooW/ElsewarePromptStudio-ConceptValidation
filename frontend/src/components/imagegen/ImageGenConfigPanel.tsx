@@ -31,6 +31,7 @@ import {
   discoverModels,
   fetchAvailableModels,
   getAllConfiguredModels,
+  getProvider,
   listProviders,
   removeModel,
   testProviderModel,
@@ -68,6 +69,7 @@ export function ImageGenConfigPanel({ onRefresh }: Props) {
     editingProvider, setEditingProvider,
     setAllModels,
   } = useImageGenStore()
+  const user = useAuthStore((state) => state.user)
 
   const loadProviders = useCallback(async () => {
     try {
@@ -85,9 +87,11 @@ export function ImageGenConfigPanel({ onRefresh }: Props) {
     setConfigView('add')
   }
 
-  function handleEdit(p: ProviderSummary) {
-    setEditingProvider(p)
-    setConfigView('edit')
+  async function handleEdit(p: ProviderSummary) {
+    try {
+      setEditingProvider(await getProvider(p.provider_id))
+      setConfigView('edit')
+    } catch { /* permissions may have changed since the list loaded */ }
   }
 
   function handleBack() {
@@ -112,6 +116,8 @@ export function ImageGenConfigPanel({ onRefresh }: Props) {
             providers={providers}
             onAdd={handleAdd}
             onEdit={handleEdit}
+            currentUserId={user?.user_id || ''}
+            isAdmin={user?.role === 'admin'}
             onDelete={async (id) => {
               await deleteProvider(id)
               loadProviders()
@@ -141,11 +147,15 @@ function ProviderList({
   onAdd,
   onEdit,
   onDelete,
+  currentUserId,
+  isAdmin,
 }: {
   providers: ProviderSummary[]
   onAdd: () => void
   onEdit: (p: ProviderSummary) => void
   onDelete: (id: string) => void
+  currentUserId: string
+  isAdmin: boolean
 }) {
   const { t } = useLanguage()
   const [deletingId, setDeletingId] = useState<string | null>(null)
@@ -197,10 +207,10 @@ function ProviderList({
                 <span>{p.models.length} {t('models')}</span>
               </div>
               <div className="flex items-center gap-1">
-                <Button variant="ghost" size="icon" onClick={() => onEdit(p)} title={t('Edit')}>
+                {(isAdmin || p.owner_id === currentUserId) && <Button variant="ghost" size="icon" onClick={() => onEdit(p)} title={t('Edit')}>
                   <ExternalLink className="h-4 w-4" />
-                </Button>
-                {deletingId === p.provider_id ? (
+                </Button>}
+                {(isAdmin || p.owner_id === currentUserId) && (deletingId === p.provider_id ? (
                   <div className="flex items-center gap-1">
                     <Button variant="destructive" size="sm" onClick={() => { onDelete(p.provider_id); setDeletingId(null) }}>
                       {t('Confirm')}
@@ -213,7 +223,7 @@ function ProviderList({
                   <Button variant="ghost" size="icon" onClick={() => setDeletingId(p.provider_id)} title={t('Delete')}>
                     <Trash2 className="h-4 w-4 text-destructive" />
                   </Button>
-                )}
+                ))}
               </div>
             </div>
           ))}
@@ -237,7 +247,7 @@ function ProviderForm({
   const [name, setName] = useState(provider?.name || '')
   const [protocol, setProtocol] = useState(provider?.protocol || 'openai-chat')
   const [endpoint, setEndpoint] = useState(provider?.endpoint || '')
-  const [apiKey, setApiKey] = useState('')
+  const [apiKey, setApiKey] = useState(provider?.api_key || '')
   const [preset, setPreset] = useState(provider?.preset || '')
   const [useFullEndpoint, setUseFullEndpoint] = useState(provider?.use_full_endpoint || false)
   const [showApiKey, setShowApiKey] = useState(false)

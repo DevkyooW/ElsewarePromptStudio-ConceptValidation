@@ -6,13 +6,11 @@ import { getAllConfiguredModels, listProviders } from '@/api/imagegenHub'
 import { ImageGenPanel } from '@/components/imagegen/ImageGenPanel'
 import { ImageGenConfigPanel } from '@/components/imagegen/ImageGenConfigPanel'
 import { cn } from '@/lib/utils'
-import { useAuthStore } from '@/stores/authStore'
 
 type Tab = 'generate' | 'config'
 
 export function ImageGenPage() {
   const { t } = useLanguage()
-  const isAdmin = useAuthStore((state) => state.user?.role === 'admin')
   const [tab, setTab] = useState<Tab>('generate')
   const { setProviders, setAllModels } = useImageGenStore()
 
@@ -57,7 +55,7 @@ export function ImageGenPage() {
 
       {/* Tab bar */}
       <div className="flex gap-1 rounded-2xl border bg-muted/30 p-1">
-        {isAdmin && <button
+        <button
           onClick={() => setTab('generate')}
           className={cn(
             'flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-medium transition-all',
@@ -68,7 +66,7 @@ export function ImageGenPage() {
         >
           <Sparkles className="h-4 w-4" />
           {t('Generate')}
-        </button>}
+        </button>
         <button
           onClick={() => setTab('config')}
           className={cn(
@@ -84,7 +82,7 @@ export function ImageGenPage() {
       </div>
 
       {/* Content */}
-      {tab === 'generate' || !isAdmin ? (
+      {tab === 'generate' ? (
         <ImageGenPanel onRefresh={loadData} />
       ) : (
         <ImageGenConfigPanel onRefresh={loadData} />

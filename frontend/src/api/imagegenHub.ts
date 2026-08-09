@@ -7,6 +7,7 @@ export interface ProviderSummary {
   endpoint: string
   has_api_key: boolean
   models: string[]
+  preset: string
 }
 
 export interface AllModelEntry {
@@ -38,6 +39,7 @@ export async function createProvider(data: {
   api_key: string
   extra_headers?: Record<string, string>
   extra_params?: Record<string, unknown>
+  preset?: string
 }): Promise<{ provider_id: string; name: string }> {
   const response = await api.post('/api/imagegen-hub/providers', data)
   return response.data
@@ -52,6 +54,7 @@ export async function updateProvider(
     api_key: string
     extra_headers: Record<string, string>
     extra_params: Record<string, unknown>
+    preset: string
   }>
 ): Promise<{ provider_id: string; name: string }> {
   const url = '/api/imagegen-hub/providers/' + providerId

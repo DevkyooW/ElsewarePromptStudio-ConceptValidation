@@ -1,9 +1,9 @@
-﻿\"\"\"Image Generation Hub — multi-provider image generation service.
+"""Image Generation Hub — multi-provider image generation service.
 
 Supports OpenAI Chat Completions, OpenAI Responses API, Gemini native,
 and Zizo skill for reference image search. Providers are configured
 independently from the main agent model connection.
-\"\"\"
+"""
 
 from __future__ import annotations
 
@@ -43,7 +43,7 @@ def media_type_from_bytes(data: bytes) -> str:
 
 
 class ImageGenHubError(Exception):
-    \"\"\"Raised when the image generation hub request fails.\"\"\"
+    """Raised when the image generation hub request fails."""
 
 
 @dataclass
@@ -63,10 +63,11 @@ class ProviderConfig:
     models: list[str] = field(default_factory=list)
     extra_headers: dict[str, str] = field(default_factory=dict)
     extra_params: dict[str, Any] = field(default_factory=dict)
+    preset: str = ""
 
 
 class ImageGenHubService:
-    \"\"\"Multi-provider image generation service.\"\"\"
+    """Multi-provider image generation service."""
 
     # ==================== Config ====================
 
@@ -88,6 +89,7 @@ class ImageGenHubService:
                 "endpoint": p.get("endpoint", ""),
                 "has_api_key": bool(p.get("api_key")),
                 "models": p.get("models", []),
+                "preset": p.get("preset", ""),
             })
         return result
 
@@ -102,6 +104,7 @@ class ImageGenHubService:
                     "endpoint": p.get("endpoint", ""),
                     "has_api_key": bool(p.get("api_key")),
                     "models": p.get("models", []),
+                    "preset": p.get("preset", ""),
                 }
         return None
 
@@ -118,6 +121,7 @@ class ImageGenHubService:
                     models=p.get("models", []),
                     extra_headers=p.get("extra_headers", {}),
                     extra_params=p.get("extra_params", {}),
+                    preset=p.get("preset", ""),
                 )
         raise ImageGenHubError(f"Provider not found: {provider_id}")
 
@@ -138,6 +142,7 @@ class ImageGenHubService:
             "models": [],
             "extra_headers": data.get("extra_headers", {}),
             "extra_params": data.get("extra_params", {}),
+            "preset": data.get("preset", ""),
         }
         providers.append(entry)
         config["providers"] = providers
@@ -149,7 +154,7 @@ class ImageGenHubService:
         providers = config.get("providers", [])
         for i, p in enumerate(providers):
             if p.get("provider_id") == provider_id:
-                for key in ["name", "protocol", "endpoint", "api_key", "extra_headers", "extra_params"]:
+                for key in ["name", "protocol", "endpoint", "api_key", "extra_headers", "extra_params", "preset"]:
                     if key in data:
                         providers[i][key] = data[key]
                 if "endpoint" in providers[i]:
@@ -204,11 +209,11 @@ class ImageGenHubService:
     # ==================== Model Discovery ====================
 
     async def fetch_available_models(self, provider_id: str) -> list[str]:
-        \"\"\"Fetch available models from a provider's endpoint.\"\"\"
+        """Fetch available models from a provider's endpoint."""
         prov = self._resolve_provider(provider_id)
         protocol = prov.protocol
 
-        if protocol in ("openai-chat", "openai-responses"):
+        if protocol in ("openai-chat", "openai-responses", "openai-images"):
             return await self._fetch_openai_models(prov)
         elif protocol == "gemini":
             return await self._fetch_gemini_models(prov)
@@ -283,6 +288,8 @@ class ImageGenHubService:
         protocol = prov.protocol
         refs = reference_images[:MAX_REFERENCES] if reference_images else []
 
+        if prov.preset == "volcengine-ark" or protocol == "openai-images":
+            return await self._gen_openai_images(prov, model_id, prompt, negative_prompt, refs, size, n)
         if protocol == "openai-chat":
             return await self._gen_openai_chat(prov, model_id, prompt, negative_prompt, refs, size, n)
         elif protocol == "openai-responses":
@@ -312,7 +319,7 @@ class ImageGenHubService:
         return f"{base}{path_suffix}"
 
     async def _encode_references(self, references: list[Path]) -> list[str]:
-        \"\"\"Encode reference images as base64 data URIs.\"\"\"
+        """Encode reference images as base64 data URIs."""
         encoded = []
         for ref in references:
             if not ref.exists():
@@ -324,6 +331,53 @@ class ImageGenHubService:
             b64 = base64.b64encode(data).decode()
             encoded.append(f"data:{mt};base64,{b64}")
         return encoded
+
+    # ---- OpenAI Images-compatible APIs (including Volcengine Ark) ----
+
+    async def _gen_openai_images(
+        self, prov: ProviderConfig, model: str, prompt: str,
+        neg: str, refs: list[Path], size: str, n: int,
+    ) -> list[ImageGenResult]:
+        url = self._resolve_endpoint(prov, "/images/generations")
+        headers = self._build_headers(prov)
+        headers["Content-Type"] = "application/json"
+        full_prompt = prompt + (f"\n\nNegative prompt: {neg}" if neg else "")
+        payload: dict[str, Any] = {"model": model, "prompt": full_prompt, "size": size}
+        encoded_refs = await self._encode_references(refs)
+        if encoded_refs:
+            payload["image"] = encoded_refs[0] if len(encoded_refs) == 1 else encoded_refs
+
+        params = {k: v for k, v in prov.extra_params.items() if k != "timeout"}
+        payload.update(params)
+        if prov.preset == "volcengine-ark":
+            # Ark URLs expire after 24 hours; persist the result immediately instead.
+            payload.update({"response_format": "b64_json", "stream": False})
+            # Seedream does not accept OpenAI's `n`; issue independent requests below.
+            if "x" in size.lower():
+                try:
+                    width, height = (int(value) for value in size.lower().split("x", 1))
+                    if width * height < 921_600:
+                        payload["size"] = "2K"
+                except ValueError:
+                    pass
+
+        timeout = httpx.Timeout(float(prov.extra_params.get("timeout", 300)))
+        results: list[ImageGenResult] = []
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
+            for _ in range(n):
+                resp = await client.post(url, json=payload, headers=headers)
+                if resp.status_code >= 400:
+                    raise ImageGenHubError(f"Provider returned HTTP {resp.status_code}: {resp.text[:800]}")
+                body = resp.json()
+                parsed = self._parse_openai_response(body)
+                if not parsed:
+                    error = body.get("error") or next(
+                        (entry.get("error") for entry in body.get("data", []) if isinstance(entry, dict) and entry.get("error")),
+                        None,
+                    )
+                    raise ImageGenHubError(f"Provider returned no image{': ' + str(error) if error else ''}")
+                results.extend(parsed)
+        return results
 
     # ---- OpenAI Chat Completions ----
 

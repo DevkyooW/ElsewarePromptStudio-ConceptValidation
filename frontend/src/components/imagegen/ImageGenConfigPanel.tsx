@@ -34,9 +34,15 @@ import {
 import { cn } from '@/lib/utils'
 
 const PROTOCOLS = [
+  { value: 'openai-images', label: 'OpenAI Images API', description: 'OpenAI-compatible /images/generations API' },
   { value: 'openai-chat', label: 'OpenAI Chat Completions', description: 'Standard OpenAI-compatible image generation via chat' },
   { value: 'openai-responses', label: 'OpenAI Responses API', description: 'OpenAI Responses API with image output' },
   { value: 'gemini', label: 'Google Gemini', description: 'Gemini native image generation API' },
+]
+
+const PROVIDER_PRESETS = [
+  { value: '', label: 'Custom' },
+  { value: 'volcengine-ark', label: '火山引擎（方舟）' },
 ]
 
 interface Props {
@@ -237,6 +243,7 @@ function ProviderForm({
   const [protocol, setProtocol] = useState(provider?.protocol || 'openai-chat')
   const [endpoint, setEndpoint] = useState(provider?.endpoint || '')
   const [apiKey, setApiKey] = useState('')
+  const [preset, setPreset] = useState(provider?.preset || '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -251,11 +258,11 @@ function ProviderForm({
 
     try {
       if (isEdit && provider) {
-        const data: Record<string, unknown> = { name, protocol, endpoint }
+        const data: Record<string, unknown> = { name, protocol, endpoint, preset }
         if (apiKey) data.api_key = apiKey
         await updateProvider(provider.provider_id, data)
       } else {
-        await createProvider({ name, protocol, endpoint, api_key: apiKey })
+        await createProvider({ name, protocol, endpoint, api_key: apiKey, preset })
       }
       onBack()
     } catch (err: unknown) {
@@ -273,6 +280,25 @@ function ProviderForm({
       </Button>
 
       <form onSubmit={handleSubmit} className="space-y-4">
+        <div className="space-y-1.5">
+          <label className="text-sm font-medium">{t('Provider Preset')}</label>
+          <select
+            className="h-10 w-full rounded-xl border bg-background px-3 text-sm"
+            value={preset}
+            onChange={(e) => {
+              const value = e.target.value
+              setPreset(value)
+              if (value === 'volcengine-ark') {
+                setName('火山引擎（方舟）')
+                setProtocol('openai-images')
+                setEndpoint('https://ark.cn-beijing.volces.com/api/v3')
+              }
+            }}
+          >
+            {PROVIDER_PRESETS.map((item) => <option key={item.value} value={item.value}>{t(item.label)}</option>)}
+          </select>
+          {preset === 'volcengine-ark' && <p className="text-xs text-muted-foreground">{t('Seedream requests automatically use the Ark image generation format; only the API key and model IDs are required.')}</p>}
+        </div>
         <div className="space-y-1.5">
           <label className="text-sm font-medium">{t('Provider Name')}</label>
           <Input

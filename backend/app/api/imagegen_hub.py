@@ -1,8 +1,8 @@
-﻿\"\"\"Image Generation Hub API endpoints.
+"""Image Generation Hub API endpoints.
 
 Provides multi-provider image generation with independent configuration.
 Supports OpenAI Chat/Responses, Gemini, and Zizo skill integration.
-\"\"\"
+"""
 
 from __future__ import annotations
 
@@ -31,11 +31,12 @@ router = APIRouter(prefix="/api/imagegen-hub", tags=["imagegen-hub"])
 
 class ProviderCreateRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=64)
-    protocol: str = Field(default="openai-chat", pattern="^(openai-chat|openai-responses|gemini)$")
+    protocol: str = Field(default="openai-chat", pattern="^(openai-chat|openai-responses|openai-images|gemini)$")
     endpoint: str = Field(..., min_length=1)
     api_key: str = ""
     extra_headers: dict[str, str] = Field(default_factory=dict)
     extra_params: dict = Field(default_factory=dict)
+    preset: str = ""
 
 
 class ProviderUpdateRequest(BaseModel):
@@ -45,6 +46,7 @@ class ProviderUpdateRequest(BaseModel):
     api_key: Optional[str] = None
     extra_headers: Optional[dict[str, str]] = None
     extra_params: Optional[dict] = None
+    preset: Optional[str] = None
 
 
 class AddModelRequest(BaseModel):
@@ -272,7 +274,7 @@ async def get_generated_image(
 
 @router.get("/all-models")
 async def list_all_configured_models(current_user: CurrentUser = Depends(get_current_user)):
-    \"\"\"Return all configured models across providers as 'provider_name/model_id' list.\"\"\"
+    """Return all configured models across providers as 'provider_name/model_id' list."""
     providers = imagegen_hub_service.list_providers()
     models = []
     for p in providers:

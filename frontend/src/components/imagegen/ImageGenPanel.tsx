@@ -28,6 +28,7 @@ import { listImageTasks } from '@/api/imageTasks'
 import { applyForImageQuota, getMyImageQuota, type ImageQuotaApplication, type ImageQuotaStatus } from '@/api/imageQuotas'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
+import { ImageModelPicker } from './ImageModelPicker'
 
 type AspectRatio = '1:1' | '4:3' | '3:4' | '16:9' | '9:16' | '3:2' | '2:3' | '21:9'
 
@@ -234,8 +235,6 @@ export function ImageGenPanel({ onRefresh }: Props) {
   }, [])
 
   const configured = allModels.length > 0
-  const modelKey = (m: { provider_id: string; model_id: string }) => m.provider_id + '/' + m.model_id
-
   return (
     <>
       <div className="grid gap-6 xl:grid-cols-[1fr_380px]">
@@ -280,23 +279,15 @@ export function ImageGenPanel({ onRefresh }: Props) {
               <div className="space-y-1.5">
                 <label className="text-sm font-medium">{t('Model')}</label>
                 {configured ? (
-                  <select
-                    className="h-10 w-full rounded-xl border bg-background px-3 text-sm"
-                    value={selectedModel ? modelKey(selectedModel) : ''}
-                    onChange={(e) => {
-                      const m = allModels.find((x) => modelKey(x) === e.target.value)
-                      setSelectedModel(m || null)
+                  <ImageModelPicker
+                    models={allModels}
+                    value={selectedModel}
+                    onChange={(model) => {
+                      setSelectedModel(model)
                       setEnableWebSearch(false)
                       setSequentialImageGeneration(false)
                     }}
-                  >
-                    <option value="">{t('Select a model')}</option>
-                    {allModels.map((m) => (
-                      <option key={modelKey(m)} value={modelKey(m)}>
-                        {m.display}
-                      </option>
-                    ))}
-                  </select>
+                  />
                 ) : (
                   <p className="rounded-xl border border-dashed p-3 text-xs text-muted-foreground">
                     {t('No models configured. Go to Provider Settings to add providers and models.')}

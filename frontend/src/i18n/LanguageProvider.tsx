@@ -720,6 +720,8 @@ const zhCN: Record<string, string> = {
   'Text to Image': '文生图',
   'Image to Image': '图生图',
   'Select a model': '选择模型',
+  'Search models': '搜索模型',
+  'Search models or providers': '搜索模型或供应商',
   'No models configured. Go to Provider Settings to add providers and models.': '未配置模型。请前往提供商设置添加提供商和模型。',
   'Prompt': '提示词',
   'Describe the image you want to generate...': '描述你想生成的图片...',

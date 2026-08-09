@@ -151,5 +151,49 @@ class ImageQuotaService:
             usage["total"] = max(0, int(usage.get("total", 0)) - sum(int(event.get("amount", 0)) for event in removed))
             self._save(data)
 
+    def apply(self, user_id: str, requested_amount: int) -> dict[str, Any]:
+        amount = int(requested_amount)
+        if amount < 1 or amount > 1_000_000:
+            raise ValueError("Requested quota must be between 1 and 1000000")
+        with self._guard():
+            data = self._load()
+            applications = data.setdefault("applications", [])
+            if any(item.get("user_id") == user_id and item.get("status") == "pending" for item in applications):
+                raise ValueError("You already have a pending image quota application")
+            now = datetime.now(timezone.utc).isoformat()
+            application = {"application_id": str(uuid.uuid4()), "user_id": user_id, "requested_amount": amount, "status": "pending", "created_at": now, "reviewed_at": None, "reviewed_by": None, "approved_amount": None}
+            applications.append(application)
+            self._save(data)
+            return application
+
+    def applications(self, user_ids: set[str] | None = None) -> list[dict[str, Any]]:
+        with self._guard():
+            items = self._load().get("applications", [])
+            visible = items if user_ids is None else [item for item in items if item.get("user_id") in user_ids]
+            return sorted(visible, key=lambda item: item.get("created_at", ""), reverse=True)
+
+    def review(self, application_id: str, reviewer_id: str, approved: bool, approved_amount: int | None = None) -> dict[str, Any] | None:
+        with self._guard():
+            data = self._load()
+            application = next((item for item in data.get("applications", []) if item.get("application_id") == application_id), None)
+            if not application or application.get("status") != "pending":
+                return None
+            amount = int(approved_amount or application["requested_amount"])
+            if approved and (amount < 1 or amount > 1_000_000):
+                raise ValueError("Approved quota must be between 1 and 1000000")
+            if approved:
+                user_id = application["user_id"]
+                rules = data.setdefault("rules", {}).setdefault(user_id, [])
+                total_rule = next((rule for rule in rules if rule.get("window") == "total"), None)
+                if total_rule:
+                    total_rule["limit"] = int(total_rule["limit"]) + amount
+                else:
+                    used = int(data.get("usage", {}).get(user_id, {}).get("total", 0))
+                    rules.append({"window": "total", "limit": used + amount})
+                data["rules"][user_id] = self.normalize_rules(rules)
+            application.update({"status": "approved" if approved else "rejected", "approved_amount": amount if approved else 0, "reviewed_at": datetime.now(timezone.utc).isoformat(), "reviewed_by": reviewer_id})
+            self._save(data)
+            return application
+
 
 image_quota_service = ImageQuotaService()

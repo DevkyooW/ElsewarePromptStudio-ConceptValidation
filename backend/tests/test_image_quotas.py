@@ -46,3 +46,18 @@ def test_new_non_system_account_receives_three_image_trial(tmp_path: Path) -> No
     assert quota.status(admin.user_id)["unlimited"] is True
     status = quota.status(member.user_id)
     assert status["rules"] == [{"window": "total", "limit": 3, "used": 0, "remaining": 3}]
+
+
+def test_approved_application_adds_to_total_remaining_quota(tmp_path: Path) -> None:
+    service = ImageQuotaService(str(tmp_path))
+    service.set_rules(["u1"], [{"window": "total", "limit": 3}])
+    service.reserve("u1", 2)
+    application = service.apply("u1", 10)
+    with pytest.raises(ValueError, match="pending"):
+        service.apply("u1", 1)
+
+    reviewed = service.review(application["application_id"], "admin", True)
+
+    assert reviewed and reviewed["status"] == "approved"
+    assert reviewed["approved_amount"] == 10
+    assert service.status("u1")["rules"] == [{"window": "total", "limit": 13, "used": 2, "remaining": 11}]

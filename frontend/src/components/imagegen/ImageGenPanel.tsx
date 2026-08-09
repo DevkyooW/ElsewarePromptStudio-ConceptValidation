@@ -25,6 +25,7 @@ import {
   getAllConfiguredModels,
 } from '@/api/imagegenHub'
 import { listImageTasks } from '@/api/imageTasks'
+import { applyForImageQuota, getMyImageQuota, type ImageQuotaApplication, type ImageQuotaStatus } from '@/api/imageQuotas'
 import { cn } from '@/lib/utils'
 
 type AspectRatio = '1:1' | '4:3' | '3:4' | '16:9' | '9:16' | '3:2' | '2:3' | '21:9'
@@ -96,6 +97,11 @@ export function ImageGenPanel({ onRefresh }: Props) {
   const [resolutionTier, setResolutionTier] = useState('2K')
   const [submittedTaskIds, setSubmittedTaskIds] = useState<string[]>([])
   const [submissionNotice, setSubmissionNotice] = useState('')
+  const [quota, setQuota] = useState<ImageQuotaStatus | null>(null)
+  const [pendingQuotaApplication, setPendingQuotaApplication] = useState<ImageQuotaApplication | null>(null)
+  const [quotaDialogOpen, setQuotaDialogOpen] = useState(false)
+  const [requestedQuota, setRequestedQuota] = useState(10)
+  const [quotaApplicationError, setQuotaApplicationError] = useState('')
 
   const sizesByRatio = selectedModel?.preset === 'volcengine-ark' ? ARK_SIZES : GENERIC_SIZES
   const availableSizes = sizesByRatio[aspectRatio]
@@ -117,6 +123,7 @@ export function ImageGenPanel({ onRefresh }: Props) {
 
   useEffect(() => {
     getAllConfiguredModels().then(setAllModels).catch(() => {})
+    getMyImageQuota().then(({ quota, pending_application }) => { setQuota(quota); setPendingQuotaApplication(pending_application) }).catch(() => {})
   }, [])
 
   useEffect(() => {
@@ -232,6 +239,12 @@ export function ImageGenPanel({ onRefresh }: Props) {
           </CardHeader>
           <CardContent>
             <form onSubmit={handleGenerate} className="space-y-5">
+              <div className="rounded-xl border bg-muted/20 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div><p className="text-sm font-medium">{t('Image generation balance')}</p><p className="text-xs text-muted-foreground">{quota?.unlimited ? t('Unlimited') : quota?.rules.length ? quota.rules.map((rule) => `${t(rule.window)} ${rule.remaining}/${rule.limit}`).join(' · ') : '--'}</p></div>
+                  <Button type="button" size="sm" variant="outline" disabled={Boolean(pendingQuotaApplication)} onClick={() => { setQuotaApplicationError(''); setQuotaDialogOpen(true) }}>{pendingQuotaApplication ? t('Application pending') : t('Apply for quota')}</Button>
+                </div>
+              </div>
               <div className="flex gap-1 rounded-xl border bg-muted/30 p-1">
                 <button
                   type="button"
@@ -517,6 +530,7 @@ export function ImageGenPanel({ onRefresh }: Props) {
           <GeneratedImageDisplay filename={zoomImage} className="max-h-[90vh] max-w-[90vw] rounded-2xl object-contain" />
         </div>
       )}
+      {quotaDialogOpen && <div className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4"><Card className="w-full max-w-md"><CardHeader><CardTitle>{t('Apply for image quota')}</CardTitle></CardHeader><CardContent><form className="space-y-4" onSubmit={async (event) => { event.preventDefault(); try { const application = await applyForImageQuota(requestedQuota); setPendingQuotaApplication(application); setQuotaDialogOpen(false) } catch (error) { setQuotaApplicationError(getRequestErrorMessage(error)) } }}><div className="space-y-1.5"><label className="text-sm font-medium">{t('Requested image count')}</label><Input type="number" min="1" max="1000000" value={requestedQuota} onChange={(event) => setRequestedQuota(Number(event.target.value))} /></div>{quotaApplicationError && <p className="text-sm text-destructive">{quotaApplicationError}</p>}<div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={() => setQuotaDialogOpen(false)}>{t('Cancel')}</Button><Button type="submit">{t('Submit application')}</Button></div></form></CardContent></Card></div>}
     </>
   )
 }

@@ -133,13 +133,18 @@ class ImageGenHubService:
         for p in providers:
             if p.get("provider_id") == provider_id:
                 raise ImageGenHubError(f"Provider already exists: {provider_id}")
+        models = list(dict.fromkeys(model.strip() for model in data.get("models", []) if model.strip()))
+        if not models:
+            raise ImageGenHubError("At least one model is required")
+        if len(models) > MAX_MODELS_PER_PROVIDER:
+            raise ImageGenHubError(f"Maximum {MAX_MODELS_PER_PROVIDER} models per provider")
         entry = {
             "provider_id": provider_id,
             "name": data.get("name", ""),
             "protocol": data.get("protocol", "openai-chat"),
             "endpoint": data.get("endpoint", "").rstrip("/"),
             "api_key": data.get("api_key", ""),
-            "models": [],
+            "models": models,
             "extra_headers": data.get("extra_headers", {}),
             "extra_params": data.get("extra_params", {}),
             "preset": data.get("preset", ""),
@@ -220,6 +225,25 @@ class ImageGenHubService:
         else:
             raise ImageGenHubError(f"Unsupported protocol for model discovery: {protocol}")
 
+    async def discover_models(self, data: dict[str, Any]) -> list[str]:
+        """Discover models from unsaved provider credentials."""
+        prov = ProviderConfig(
+            name=data.get("name", ""),
+            protocol=data.get("protocol", "openai-chat"),
+            endpoint=data.get("endpoint", "").rstrip("/"),
+            api_key=data.get("api_key", ""),
+            extra_headers=data.get("extra_headers", {}),
+            extra_params=data.get("extra_params", {}),
+            preset=data.get("preset", ""),
+        )
+        if not prov.endpoint:
+            raise ImageGenHubError("Endpoint is required before fetching models")
+        if prov.protocol in ("openai-chat", "openai-responses", "openai-images"):
+            return await self._fetch_openai_models(prov)
+        if prov.protocol == "gemini":
+            return await self._fetch_gemini_models(prov)
+        raise ImageGenHubError(f"Unsupported protocol for model discovery: {prov.protocol}")
+
     async def _fetch_openai_models(self, prov: ProviderConfig) -> list[str]:
         headers = {"Authorization": f"Bearer {prov.api_key}"}
         headers.update(prov.extra_headers)
@@ -238,16 +262,17 @@ class ImageGenHubService:
             try:
                 resp = await client.get(url, headers=headers)
                 if resp.status_code >= 400:
-                    logger.warning(f"Model list returned HTTP {resp.status_code}: {resp.text[:200]}")
-                    return []
+                    raise ImageGenHubError(f"Model list returned HTTP {resp.status_code}: {resp.text[:300]}")
                 body = resp.json()
                 models = body.get("data", [])
                 if isinstance(models, list):
                     return [m.get("id", "") for m in models if isinstance(m, dict) and m.get("id")]
-                return []
+                raise ImageGenHubError("The provider returned an invalid model list")
+            except ImageGenHubError:
+                raise
             except Exception as e:
                 logger.warning(f"Failed to fetch models from {url}: {e}")
-                return []
+                raise ImageGenHubError(f"Failed to fetch models: {e.__class__.__name__}") from e
 
     async def _fetch_gemini_models(self, prov: ProviderConfig) -> list[str]:
         headers = {"x-goog-api-key": prov.api_key}
@@ -260,13 +285,15 @@ class ImageGenHubService:
             try:
                 resp = await client.get(url, headers=headers)
                 if resp.status_code >= 400:
-                    return []
+                    raise ImageGenHubError(f"Model list returned HTTP {resp.status_code}: {resp.text[:300]}")
                 body = resp.json()
                 models = body.get("models", [])
                 return [m.get("name", "").split("/")[-1] for m in models if isinstance(m, dict)]
+            except ImageGenHubError:
+                raise
             except Exception as e:
                 logger.warning(f"Failed to fetch Gemini models: {e}")
-                return []
+                raise ImageGenHubError(f"Failed to fetch models: {e.__class__.__name__}") from e
 
     # ==================== Image Generation ====================
 

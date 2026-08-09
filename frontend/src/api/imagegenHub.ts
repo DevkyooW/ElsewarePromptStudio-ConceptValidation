@@ -40,9 +40,20 @@ export async function createProvider(data: {
   extra_headers?: Record<string, string>
   extra_params?: Record<string, unknown>
   preset?: string
+  models: string[]
 }): Promise<{ provider_id: string; name: string }> {
   const response = await api.post('/api/imagegen-hub/providers', data)
   return response.data
+}
+
+export async function discoverModels(data: {
+  protocol: string
+  endpoint: string
+  api_key: string
+  preset?: string
+}): Promise<string[]> {
+  const response = await api.post('/api/imagegen-hub/discover-models', data)
+  return response.data.models
 }
 
 export async function updateProvider(

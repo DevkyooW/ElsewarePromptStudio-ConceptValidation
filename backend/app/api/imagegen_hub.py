@@ -37,6 +37,16 @@ class ProviderCreateRequest(BaseModel):
     extra_headers: dict[str, str] = Field(default_factory=dict)
     extra_params: dict = Field(default_factory=dict)
     preset: str = ""
+    models: list[str] = Field(..., min_length=1, max_length=10)
+
+
+class ModelDiscoveryRequest(BaseModel):
+    protocol: str = Field(default="openai-chat", pattern="^(openai-chat|openai-responses|openai-images|gemini)$")
+    endpoint: str = Field(..., min_length=1)
+    api_key: str = ""
+    extra_headers: dict[str, str] = Field(default_factory=dict)
+    extra_params: dict = Field(default_factory=dict)
+    preset: str = ""
 
 
 class ProviderUpdateRequest(BaseModel):
@@ -117,6 +127,20 @@ async def delete_provider(
 
 
 # ==================== Model Management ====================
+
+
+@router.post("/discover-models")
+async def discover_models(
+    request: ModelDiscoveryRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    try:
+        models = await imagegen_hub_service.discover_models(request.model_dump())
+        if not models:
+            raise ImageGenHubError("The provider returned an empty model list")
+        return {"models": models, "count": len(models)}
+    except ImageGenHubError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @router.get("/providers/{provider_id}/models")

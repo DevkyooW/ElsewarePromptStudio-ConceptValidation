@@ -24,6 +24,7 @@ import {
   addModel,
   createProvider,
   deleteProvider,
+  discoverModels,
   fetchAvailableModels,
   getAllConfiguredModels,
   listProviders,
@@ -244,6 +245,13 @@ function ProviderForm({
   const [endpoint, setEndpoint] = useState(provider?.endpoint || '')
   const [apiKey, setApiKey] = useState('')
   const [preset, setPreset] = useState(provider?.preset || '')
+  const [models, setModels] = useState<string[]>(provider?.models || [])
+  const [newModelId, setNewModelId] = useState('')
+  const [availableModels, setAvailableModels] = useState<string[]>([])
+  const [selectedAvailable, setSelectedAvailable] = useState<string[]>([])
+  const [modelSearch, setModelSearch] = useState('')
+  const [modelDialogOpen, setModelDialogOpen] = useState(false)
+  const [fetchingModels, setFetchingModels] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -252,6 +260,10 @@ function ProviderForm({
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
     if (!name.trim() || !endpoint.trim()) return
+    if (!isEdit && models.length === 0) {
+      setError(t('Add at least one model before saving the provider.'))
+      return
+    }
 
     setBusy(true)
     setError(null)
@@ -262,7 +274,7 @@ function ProviderForm({
         if (apiKey) data.api_key = apiKey
         await updateProvider(provider.provider_id, data)
       } else {
-        await createProvider({ name, protocol, endpoint, api_key: apiKey, preset })
+        await createProvider({ name, protocol, endpoint, api_key: apiKey, preset, models })
       }
       onBack()
     } catch (err: unknown) {
@@ -270,6 +282,39 @@ function ProviderForm({
     } finally {
       setBusy(false)
     }
+  }
+
+  function addDraftModel() {
+    const model = newModelId.trim()
+    if (!model || models.includes(model) || models.length >= 10) return
+    setModels((current) => [...current, model])
+    setNewModelId('')
+  }
+
+  async function handleDiscoverModels() {
+    if (!endpoint.trim()) {
+      setError(t('Enter an endpoint before fetching models.'))
+      return
+    }
+    setFetchingModels(true)
+    setError(null)
+    try {
+      const found = await discoverModels({ protocol, endpoint, api_key: apiKey, preset })
+      setAvailableModels(found)
+      setSelectedAvailable([])
+      setModelSearch('')
+      setModelDialogOpen(true)
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : t('Failed to fetch the model list. Add a model manually.'))
+    } finally {
+      setFetchingModels(false)
+    }
+  }
+
+  function addSelectedModels() {
+    setModels((current) => [...current, ...selectedAvailable.filter((model) => !current.includes(model))].slice(0, 10))
+    setModelDialogOpen(false)
+    setSelectedAvailable([])
   }
 
   return (
@@ -364,6 +409,41 @@ function ProviderForm({
           />
         </div>
 
+        {!isEdit && (
+          <div className="space-y-3 rounded-xl border p-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <label className="text-sm font-medium">{t('Models')}</label>
+                <p className="text-xs text-muted-foreground">{t('Add at least one model before saving the provider.')} ({models.length}/10)</p>
+              </div>
+              <Button type="button" variant="outline" size="sm" onClick={handleDiscoverModels} disabled={fetchingModels || !endpoint.trim()}>
+                {fetchingModels ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+                {t('Fetch Model List')}
+              </Button>
+            </div>
+            <div className="flex gap-2">
+              <Input
+                value={newModelId}
+                onChange={(e) => setNewModelId(e.target.value)}
+                placeholder={t('Enter model ID (e.g. dall-e-3, imagen-3.0)')}
+                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addDraftModel() } }}
+                disabled={models.length >= 10}
+              />
+              <Button type="button" variant="outline" onClick={addDraftModel} disabled={!newModelId.trim() || models.length >= 10}>
+                <Plus className="h-4 w-4" />{t('Add')}
+              </Button>
+            </div>
+            {models.length > 0 && <div className="space-y-1">{models.map((model) => (
+              <div key={model} className="flex items-center justify-between rounded-lg border px-3 py-2">
+                <span className="truncate font-mono text-xs">{model}</span>
+                <Button type="button" variant="ghost" size="icon" onClick={() => setModels((current) => current.filter((item) => item !== model))}>
+                  <X className="h-4 w-4" />
+                </Button>
+              </div>
+            ))}</div>}
+          </div>
+        )}
+
         {error && (
           <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive">
             {error}
@@ -371,7 +451,7 @@ function ProviderForm({
         )}
 
         <div className="flex gap-2">
-          <Button type="submit" disabled={busy}>
+          <Button type="submit" disabled={busy || (!isEdit && models.length === 0)}>
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
             {isEdit ? t('Save Changes') : t('Add Provider')}
           </Button>
@@ -380,6 +460,35 @@ function ProviderForm({
           </Button>
         </div>
       </form>
+
+      {modelDialogOpen && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4" onMouseDown={() => setModelDialogOpen(false)}>
+          <div className="flex max-h-[80vh] w-full max-w-2xl flex-col rounded-2xl border bg-card shadow-2xl" onMouseDown={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between border-b p-4">
+              <div><h3 className="font-semibold">{t('Available Models')}</h3><p className="text-xs text-muted-foreground">{availableModels.length} {t('models found')}</p></div>
+              <Button type="button" variant="ghost" size="icon" onClick={() => setModelDialogOpen(false)}><X className="h-4 w-4" /></Button>
+            </div>
+            <div className="p-4">
+              <div className="relative"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><Input className="pl-9" value={modelSearch} onChange={(e) => setModelSearch(e.target.value)} placeholder={t('Search available models...')} /></div>
+            </div>
+            <div className="min-h-0 flex-1 overflow-auto border-y">
+              {availableModels.filter((model) => model.toLowerCase().includes(modelSearch.toLowerCase())).map((model) => {
+                const alreadyAdded = models.includes(model)
+                const checked = alreadyAdded || selectedAvailable.includes(model)
+                return <label key={model} className="flex cursor-pointer items-center gap-3 border-b px-4 py-3 last:border-0 hover:bg-accent/30">
+                  <input type="checkbox" checked={checked} disabled={alreadyAdded || (!checked && models.length + selectedAvailable.length >= 10)} onChange={() => setSelectedAvailable((current) => current.includes(model) ? current.filter((item) => item !== model) : [...current, model])} />
+                  <span className="min-w-0 flex-1 truncate font-mono text-xs">{model}</span>
+                  {alreadyAdded && <Badge variant="outline">{t('Added')}</Badge>}
+                </label>
+              })}
+            </div>
+            <div className="flex justify-end gap-2 p-4">
+              <Button type="button" variant="ghost" onClick={() => setModelDialogOpen(false)}>{t('Cancel')}</Button>
+              <Button type="button" onClick={addSelectedModels} disabled={selectedAvailable.length === 0}>{t('Add Selected')} ({selectedAvailable.length})</Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

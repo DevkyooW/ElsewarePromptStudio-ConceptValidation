@@ -58,9 +58,34 @@ def test_provider_preset_is_persisted_and_exposed() -> None:
         "endpoint": "https://ark.cn-beijing.volces.com/api/v3",
         "api_key": "secret",
         "preset": "volcengine-ark",
+        "models": ["seedream-model-id"],
     })
 
     provider = service.get_provider(created["provider_id"])
     assert provider is not None
     assert provider["preset"] == "volcengine-ark"
     assert provider["has_api_key"] is True
+    assert provider["models"] == ["seedream-model-id"]
+
+
+def test_provider_requires_at_least_one_model() -> None:
+    service = ImageGenHubService()
+    service._load_config = lambda: {}  # type: ignore[method-assign]
+    with pytest.raises(Exception, match="At least one model"):
+        service.add_provider({"name": "empty", "endpoint": "https://example.com/v1", "models": []})
+
+
+@pytest.mark.asyncio
+async def test_discover_models_uses_unsaved_provider_credentials() -> None:
+    service = ImageGenHubService()
+    with patch.object(service, "_fetch_openai_models", new=AsyncMock(return_value=["model-a", "model-b"])) as fetch:
+        models = await service.discover_models({
+            "protocol": "openai-images",
+            "endpoint": "https://example.com/v1/",
+            "api_key": "secret",
+            "preset": "volcengine-ark",
+        })
+    assert models == ["model-a", "model-b"]
+    provider = fetch.await_args.args[0]
+    assert provider.endpoint == "https://example.com/v1"
+    assert provider.api_key == "secret"

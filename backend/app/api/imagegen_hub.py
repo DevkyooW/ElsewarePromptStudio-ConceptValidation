@@ -344,6 +344,7 @@ async def list_all_configured_models(current_user: CurrentUser = Depends(get_cur
                 "provider_id": p["provider_id"],
                 "model_id": m,
                 "protocol": p.get("protocol", ""),
+                "preset": p.get("preset", ""),
                 "supports_web_search": bool(capabilities.get("web_search", False)),
                 "supports_sequential_images": bool(capabilities.get("sequential_image_generation", False)),
             })

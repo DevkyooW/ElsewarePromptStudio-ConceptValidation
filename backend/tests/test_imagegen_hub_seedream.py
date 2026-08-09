@@ -46,6 +46,27 @@ async def test_seedream_preset_uses_ark_images_payload_and_repeats_count(tmp_pat
     }
 
 
+@pytest.mark.asyncio
+async def test_seedream_preset_forces_watermark_off() -> None:
+    service = ImageGenHubService()
+    provider = ProviderConfig(
+        protocol="openai-images",
+        preset="volcengine-ark",
+        endpoint="https://ark.cn-beijing.volces.com/api/v3",
+        api_key="secret",
+        extra_params={"watermark": True},
+    )
+    response = httpx.Response(
+        200,
+        json={"data": [{"b64_json": "aW1hZ2U="}]},
+        request=httpx.Request("POST", "https://ark.cn-beijing.volces.com/api/v3/images/generations"),
+    )
+    with patch("httpx.AsyncClient.post", new=AsyncMock(return_value=response)) as post:
+        await service._gen_openai_images(provider, "seedream", "draw", "", [], "2048x2048", 1)
+
+    assert post.await_args.kwargs["json"]["watermark"] is False
+
+
 def test_provider_preset_is_persisted_and_exposed() -> None:
     service = ImageGenHubService()
     config: dict = {}

@@ -675,6 +675,8 @@ const zhCN: Record<string, string> = {
   'Add Images': '添加图片',
   'Drop images here or click to upload (max 10)': '拖拽图片到此处或点击上传（最多10张）',
   'Size': '尺寸',
+  'Aspect Ratio': '图片比例',
+  'Resolution': '分辨率',
   'Count': '数量',
   'Current Settings': '当前设置',
   'Configure providers and models in the Provider Settings tab to start generating.': '请在提供商设置标签页中配置提供商和模型以开始生成。',

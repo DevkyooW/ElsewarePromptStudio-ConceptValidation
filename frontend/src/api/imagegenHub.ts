@@ -22,6 +22,7 @@ export interface AllModelEntry {
   provider_id: string
   model_id: string
   protocol: string
+  preset: string
   supports_web_search: boolean
   supports_sequential_images: boolean
 }

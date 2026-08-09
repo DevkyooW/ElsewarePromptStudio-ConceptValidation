@@ -415,7 +415,9 @@ class ImageGenHubService:
         payload.update(params)
         if prov.preset == "volcengine-ark":
             # Ark URLs expire after 24 hours; persist the result immediately instead.
-            payload.update({"response_format": "b64_json", "stream": False})
+            # Ark enables visible watermarks by default. Always disable them for
+            # every Seedream model, even if an old provider config says otherwise.
+            payload.update({"response_format": "b64_json", "stream": False, "watermark": False})
             if enable_web_search:
                 payload["tools"] = [{"type": "web_search"}]
             if sequential_image_generation:

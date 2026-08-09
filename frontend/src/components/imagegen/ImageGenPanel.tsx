@@ -25,7 +25,34 @@ import {
 } from '@/api/imagegenHub'
 import { cn } from '@/lib/utils'
 
-const IMAGE_SIZES = ['512x512', '768x768', '1024x1024', '1024x1792', '1792x1024', '1536x1536', '2048x2048']
+type AspectRatio = '1:1' | '4:3' | '3:4' | '16:9' | '9:16' | '3:2' | '2:3' | '21:9'
+
+const ASPECT_RATIOS: AspectRatio[] = ['1:1', '4:3', '3:4', '16:9', '9:16', '3:2', '2:3', '21:9']
+const ARK_SIZES: Record<AspectRatio, string[]> = {
+  '1:1': ['1024x1024', '2048x2048'],
+  '4:3': ['1152x864', '2368x1776'],
+  '3:4': ['864x1152', '1776x2368'],
+  '16:9': ['1424x800', '2816x1584'],
+  '9:16': ['800x1424', '1584x2816'],
+  '3:2': ['1248x832', '2496x1664'],
+  '2:3': ['832x1248', '1664x2496'],
+  '21:9': ['1568x672', '3136x1344'],
+}
+const GENERIC_SIZES: Record<AspectRatio, string[]> = {
+  '1:1': ['512x512', '768x768', '1024x1024', '1536x1536', '2048x2048'],
+  '4:3': ['1024x768', '1536x1152', '2048x1536'],
+  '3:4': ['768x1024', '1152x1536', '1536x2048'],
+  '16:9': ['1280x720', '1920x1080'],
+  '9:16': ['720x1280', '1080x1920'],
+  '3:2': ['1536x1024', '2048x1365'],
+  '2:3': ['1024x1536', '1365x2048'],
+  '21:9': ['1792x768', '2520x1080'],
+}
+
+function pixelArea(size: string): number {
+  const [width, height] = size.split('x').map(Number)
+  return width * height
+}
 
 function getRequestErrorMessage(error: unknown): string {
   if (typeof error === 'object' && error !== null && 'response' in error) {
@@ -62,6 +89,24 @@ export function ImageGenPanel({ onRefresh }: Props) {
   const [zoomImage, setZoomImage] = useState<string | null>(null)
   const [enableWebSearch, setEnableWebSearch] = useState(false)
   const [sequentialImageGeneration, setSequentialImageGeneration] = useState(false)
+  const [aspectRatio, setAspectRatio] = useState<AspectRatio>('1:1')
+
+  const sizesByRatio = selectedModel?.preset === 'volcengine-ark' ? ARK_SIZES : GENERIC_SIZES
+  const availableSizes = sizesByRatio[aspectRatio]
+
+  const handleAspectRatioChange = useCallback((ratio: AspectRatio) => {
+    const currentArea = pixelArea(imageSize)
+    const candidates = (selectedModel?.preset === 'volcengine-ark' ? ARK_SIZES : GENERIC_SIZES)[ratio]
+    const nearest = candidates.reduce((best, candidate) => (
+      Math.abs(pixelArea(candidate) - currentArea) < Math.abs(pixelArea(best) - currentArea) ? candidate : best
+    ))
+    setAspectRatio(ratio)
+    setImageSize(nearest)
+  }, [imageSize, selectedModel?.preset, setImageSize])
+
+  useEffect(() => {
+    if (!availableSizes.includes(imageSize)) handleAspectRatioChange(aspectRatio)
+  }, [selectedModel?.preset])
 
   useEffect(() => {
     getAllConfiguredModels().then(setAllModels).catch(() => {})
@@ -289,15 +334,25 @@ export function ImageGenPanel({ onRefresh }: Props) {
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-3 gap-3">
                 <div className="space-y-1.5">
-                  <label className="text-sm font-medium">{t('Size')}</label>
+                  <label className="text-sm font-medium">{t('Aspect Ratio')}</label>
+                  <select
+                    className="h-10 w-full rounded-xl border bg-background px-3 text-sm"
+                    value={aspectRatio}
+                    onChange={(e) => handleAspectRatioChange(e.target.value as AspectRatio)}
+                  >
+                    {ASPECT_RATIOS.map((ratio) => <option key={ratio} value={ratio}>{ratio}</option>)}
+                  </select>
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-sm font-medium">{t('Resolution')}</label>
                   <select
                     className="h-10 w-full rounded-xl border bg-background px-3 text-sm"
                     value={imageSize}
                     onChange={(e) => setImageSize(e.target.value)}
                   >
-                    {IMAGE_SIZES.map((s) => (
+                    {availableSizes.map((s) => (
                       <option key={s} value={s}>{s}</option>
                     ))}
                   </select>

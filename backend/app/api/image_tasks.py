@@ -19,6 +19,17 @@ async def list_image_tasks(current_user: CurrentUser = Depends(get_current_user)
     return {"tasks": tasks}
 
 
+@router.get("/{task_id}")
+async def get_image_task(task_id: str, current_user: CurrentUser = Depends(get_current_user)):
+    task = image_task_service.get(task_id, current_user.user_id, current_user.is_admin())
+    if not task:
+        raise HTTPException(status_code=404, detail="Image task not found")
+    if current_user.is_admin():
+        owner = user_service.get_by_id(str(task.get("user_id", "")))
+        task["submitted_by"] = {"user_id": task.get("user_id", ""), "nickname": owner.nickname if owner else "", "email": owner.email if owner else ""}
+    return {"task": task}
+
+
 @router.get("/{task_id}/{kind}/{index}")
 async def image_task_file(task_id: str, kind: str, index: int, current_user: CurrentUser = Depends(get_current_user)):
     if kind not in {"reference", "output"}:

@@ -407,6 +407,7 @@ const zhCN: Record<string, string> = {
   'Image Generation Tasks': '生图任务',
   'Your latest 25 image-generation tasks are retained.': '每位用户保留最近 25 个生图任务。',
   'No image-generation tasks yet.': '暂无生图任务。',
+  'Unable to load image tasks': '无法加载生图任务',
   'Submitted by': '提交人',
   'Progress': '进度',
   'Generation Settings': '生成设置',

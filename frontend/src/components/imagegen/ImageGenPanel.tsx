@@ -208,6 +208,8 @@ export function ImageGenPanel({ onRefresh }: Props) {
       }
       setSubmittedTaskIds((ids) => [...ids, submission.task_id])
       sessionStorage.setItem('task-center-tab', 'image')
+      const recentTaskIds = JSON.parse(sessionStorage.getItem('submitted-image-task-ids') || '[]') as string[]
+      sessionStorage.setItem('submitted-image-task-ids', JSON.stringify([submission.task_id, ...recentTaskIds.filter((id) => id !== submission.task_id)].slice(0, 25)))
       setSubmissionNotice(t('Task submitted successfully. Task ID: {id}', { id: submission.task_id }))
     } catch (err: unknown) {
       setError(getRequestErrorMessage(err))

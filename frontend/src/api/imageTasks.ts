@@ -22,6 +22,11 @@ export async function listImageTasks(): Promise<ImageTask[]> {
   return response.data.tasks
 }
 
+export async function getImageTask(taskId: string): Promise<ImageTask> {
+  const response = await api.get(`/api/image-tasks/${taskId}`, { params: { _: Date.now() } })
+  return response.data.task
+}
+
 export async function fetchImageTaskAsset(taskId: string, kind: 'reference' | 'output', index: number): Promise<Blob> {
   const response = await api.get(`/api/image-tasks/${taskId}/${kind}/${index}`, { responseType: 'blob' })
   return response.data

@@ -20,7 +20,7 @@ export interface ImageTask {
 }
 
 export async function listImageTasks(): Promise<ImageTask[]> {
-  const response = await api.get('/api/image-tasks')
+  const response = await api.get('/api/image-tasks', { params: { _: Date.now() } })
   return response.data.tasks
 }
 

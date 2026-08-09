@@ -47,8 +47,12 @@ export function ImageTasksPanel() {
     } catch (error: any) {
       const recovered = await Promise.all(recentIds.map((id) => getImageTask(id).catch(() => null)))
       const accessibleRecovered = recovered.filter((task): task is ImageTask => Boolean(task))
-      if (accessibleRecovered.length) setTasks(accessibleRecovered)
-      setLoadError(t('Unable to refresh image tasks. Retrying automatically.'))
+      if (accessibleRecovered.length) {
+        setTasks(accessibleRecovered)
+        setLoadError('')
+      } else {
+        setLoadError(t('Unable to refresh image tasks. Retrying automatically.'))
+      }
     }
   }, [t, userId])
   useEffect(() => { load(); const timer = window.setInterval(load, 4000); return () => window.clearInterval(timer) }, [load])

@@ -244,7 +244,7 @@ export function TaskCenterPage() {
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder={t('Search tasks')}
-            className="h-9 w-56 rounded-full border bg-card/60 pl-8 pr-3 text-xs outline-none transition-colors focus:border-primary"
+            className="h-9 w-full rounded-full border bg-card/60 pl-8 pr-3 text-xs outline-none transition-colors focus:border-primary sm:w-56"
           />
         </label>
       </div>

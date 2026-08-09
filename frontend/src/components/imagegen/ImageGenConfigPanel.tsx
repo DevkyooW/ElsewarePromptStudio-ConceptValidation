@@ -168,7 +168,7 @@ function ProviderList({
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col items-stretch justify-between gap-3 sm:flex-row sm:items-center">
         <p className="text-sm text-muted-foreground">
           {t('Configure image generation providers. Each provider can have up to 10 models.')}
         </p>
@@ -190,7 +190,7 @@ function ProviderList({
           {providers.map((p) => (
             <div
               key={p.provider_id}
-              className="flex items-center gap-4 rounded-xl border p-4 transition-colors hover:bg-accent/30"
+              className="flex flex-col items-stretch gap-3 rounded-xl border p-3 transition-colors hover:bg-accent/30 sm:flex-row sm:items-center sm:gap-4 sm:p-4"
             >
               <div className="grid h-10 w-10 place-items-center rounded-xl bg-muted">
                 {protocolIcons[p.protocol] || <Settings className="h-4 w-4" />}
@@ -202,11 +202,11 @@ function ProviderList({
                 </div>
                 <p className="truncate text-xs text-muted-foreground">{p.endpoint}</p>
               </div>
-              <div className="flex items-center gap-1 text-xs text-muted-foreground">
+              <div className="flex items-center gap-1 text-xs text-muted-foreground sm:ml-auto">
                 <Database className="h-3 w-3" />
                 <span>{p.models.length} {t('models')}</span>
               </div>
-              <div className="flex items-center gap-1">
+              <div className="flex items-center justify-end gap-1">
                 {(isAdmin || p.owner_id === currentUserId) && <Button variant="ghost" size="icon" onClick={() => onEdit(p)} title={t('Edit')}>
                   <ExternalLink className="h-4 w-4" />
                 </Button>}
@@ -465,7 +465,7 @@ function ProviderForm({
         </div>
 
         <div className="space-y-3 rounded-xl border p-4">
-            <div className="flex items-start justify-between gap-3">
+            <div className="flex flex-col items-stretch justify-between gap-3 sm:flex-row sm:items-start">
               <div>
                 <label className="text-sm font-medium">{t('Models')}</label>
                 <p className="text-xs text-muted-foreground">{t('Add at least one model before saving the provider.')} ({models.length}/10)</p>
@@ -475,7 +475,7 @@ function ProviderForm({
                 {t('Fetch Model List')}
               </Button>
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-col gap-2 sm:flex-row">
               <Input
                 value={newModelId}
                 onChange={(e) => setNewModelId(e.target.value)}
@@ -489,7 +489,7 @@ function ProviderForm({
             </div>
             {models.length > 0 && <div className="space-y-1">{models.map((model) => (
               <div key={model} className="rounded-lg border px-3 py-2">
-                <div className="flex items-center justify-between"><span className="truncate font-mono text-xs">{model}</span>
+                <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center"><span className="break-all font-mono text-xs">{model}</span>
                 <div className="flex items-center gap-1"><Button type="button" variant="outline" size="sm" onClick={() => setConfiguredModel(configuredModel === model ? null : model)}>
                   <Settings className="h-3.5 w-3.5" />{t('Configure')}
                 </Button><Button type="button" variant="outline" size="sm" onClick={() => handleTestModel(model)} disabled={testingModel !== null || !endpoint.trim() || (!apiKey && !provider?.has_api_key)}>
@@ -524,7 +524,7 @@ function ProviderForm({
           </div>
         )}
 
-        <div className="flex gap-2">
+        <div className="flex flex-col gap-2 sm:flex-row">
           <Button type="submit" disabled={busy || models.length === 0}>
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
             {isEdit ? t('Save Changes') : t('Add Provider')}
@@ -537,7 +537,7 @@ function ProviderForm({
 
       {modelDialogOpen && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4" onMouseDown={() => setModelDialogOpen(false)}>
-          <div className="flex max-h-[80vh] w-full max-w-2xl flex-col rounded-2xl border bg-card shadow-2xl" onMouseDown={(e) => e.stopPropagation()}>
+          <div className="flex max-h-[calc(100dvh-1rem)] w-full max-w-2xl flex-col rounded-2xl border bg-card shadow-2xl sm:max-h-[80vh]" onMouseDown={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between border-b p-4">
               <div><h3 className="font-semibold">{t('Available Models')}</h3><p className="text-xs text-muted-foreground">{availableModels.length} {t('models found')}</p></div>
               <Button type="button" variant="ghost" size="icon" onClick={() => setModelDialogOpen(false)}><X className="h-4 w-4" /></Button>

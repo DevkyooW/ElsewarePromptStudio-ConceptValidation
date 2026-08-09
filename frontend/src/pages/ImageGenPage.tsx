@@ -35,14 +35,14 @@ export function ImageGenPage() {
     <div className="space-y-6">
       {/* Hero strip */}
       <section className="relative overflow-hidden rounded-3xl border bg-card shadow-[var(--shadow-card)]">
-        <div className="bg-brand-gradient px-8 py-10 md:px-12">
+        <div className="bg-brand-gradient px-4 py-6 sm:px-8 sm:py-8 md:px-12 md:py-10">
           <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
             <div className="max-w-xl">
               <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-white/30 bg-white/15 px-3 py-1 text-xs font-medium banner-fg backdrop-blur">
                 <Image className="h-3 w-3" />
                 <span>{t('Image Generation')}</span>
               </div>
-              <h1 className="text-3xl font-bold tracking-tight banner-fg md:text-4xl">
+              <h1 className="text-2xl font-bold tracking-tight banner-fg sm:text-3xl md:text-4xl">
                 {t('Image Generation Hub')}
               </h1>
               <p className="mt-2 text-sm banner-fg-muted md:text-base">
@@ -54,7 +54,7 @@ export function ImageGenPage() {
       </section>
 
       {/* Tab bar */}
-      <div className="flex gap-1 rounded-2xl border bg-muted/30 p-1">
+      <div className="flex gap-1 overflow-x-auto rounded-2xl border bg-muted/30 p-1">
         <button
           onClick={() => setTab('generate')}
           className={cn(

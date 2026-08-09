@@ -334,7 +334,7 @@ export function ImageGenPanel({ onRefresh }: Props) {
                 </div>
               )}
 
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-3">
                 <div className="space-y-1.5">
                   <label className="text-sm font-medium">{t('Aspect Ratio')}</label>
                   <select

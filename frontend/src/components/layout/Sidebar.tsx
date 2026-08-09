@@ -31,10 +31,10 @@ export function Sidebar() {
   const { sidebarOpen, toggleSidebar } = useAppStore()
   const { t } = useLanguage()
 
-  return (
+  return (<>
     <aside
       className={cn(
-        'flex flex-col border-r border-border/60 bg-background transition-[width] duration-300 ease-out',
+        'hidden flex-col border-r border-border/60 bg-background transition-[width] duration-300 ease-out md:flex',
         sidebarOpen ? 'w-72' : 'w-[72px]',
       )}
     >
@@ -125,7 +125,16 @@ export function Sidebar() {
         </Button>
       </div>
     </aside>
-  )
+    <nav className="mobile-bottom-nav fixed inset-x-0 bottom-0 z-50 flex items-stretch gap-1 overflow-x-auto border-t bg-background/95 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 shadow-[0_-8px_24px_-16px_rgba(0,0,0,.5)] backdrop-blur-md md:hidden">
+      {navItems.map((item) => {
+        const active = location.pathname === item.to || (item.to !== '/' && location.pathname.startsWith(item.to))
+        const Icon = item.icon
+        return <Link key={item.to} to={item.to} className={cn('flex min-w-[64px] flex-1 flex-col items-center gap-1 rounded-xl px-2 py-1.5 text-[10px] font-medium', active ? 'bg-primary text-primary-foreground' : 'text-muted-foreground')}>
+          <Icon className="h-5 w-5" /><span className="max-w-[72px] truncate">{t(item.label)}</span>
+        </Link>
+      })}
+    </nav>
+  </>)
 }
 
 

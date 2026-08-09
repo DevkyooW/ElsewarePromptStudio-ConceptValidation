@@ -1,0 +1,28 @@
+import { api } from './client'
+
+export interface ImageTaskAsset { name: string; path: string; media_type?: string; size_bytes?: number }
+export interface ImageTask {
+  task_id: string
+  user_id: string
+  source: string
+  status: 'running' | 'completed' | 'failed'
+  progress: number
+  prompt: string
+  references: ImageTaskAsset[]
+  outputs: ImageTaskAsset[]
+  settings: Record<string, unknown>
+  error: string | null
+  created_at: string
+  updated_at: string
+  submitted_by?: { user_id: string; nickname: string; email: string }
+}
+
+export async function listImageTasks(): Promise<ImageTask[]> {
+  const response = await api.get('/api/image-tasks')
+  return response.data.tasks
+}
+
+export async function fetchImageTaskAsset(taskId: string, kind: 'reference' | 'output', index: number): Promise<Blob> {
+  const response = await api.get(`/api/image-tasks/${taskId}/${kind}/${index}`, { responseType: 'blob' })
+  return response.data
+}

@@ -24,6 +24,7 @@ import { useLanguage } from '@/i18n/LanguageProvider'
 import { Button } from '@/components/ui/Button'
 import { Badge } from '@/components/ui/Badge'
 import { cn } from '@/lib/utils'
+import { ImageTasksPanel } from '@/components/imagegen/ImageTasksPanel'
 
 type StatusFilter = 'all' | GlobalAgentRun['status']
 
@@ -50,7 +51,7 @@ function runTypeLabel(run: GlobalAgentRun): string {
   }
 }
 
-export function TaskCenterPage() {
+function AgentTaskCenterPage() {
   const { runs, runningCount } = useAgentCenter()
   const { user } = useAuthStore()
   const { t } = useLanguage()
@@ -398,6 +399,12 @@ export function TaskCenterPage() {
       )}
     </div>
   )
+}
+
+export function TaskCenterPage() {
+  const { t } = useLanguage()
+  const [taskType, setTaskType] = useState<'agent' | 'image'>('agent')
+  return <div className="space-y-5"><div className="flex gap-1 overflow-x-auto rounded-2xl border bg-muted/30 p-1"><button onClick={() => setTaskType('agent')} className={cn('rounded-xl px-4 py-2 text-sm font-medium', taskType === 'agent' ? 'bg-background shadow-sm' : 'text-muted-foreground')}>{t('Agent Tasks')}</button><button onClick={() => setTaskType('image')} className={cn('rounded-xl px-4 py-2 text-sm font-medium', taskType === 'image' ? 'bg-background shadow-sm' : 'text-muted-foreground')}>{t('Image Generation Tasks')}</button></div>{taskType === 'agent' ? <AgentTaskCenterPage /> : <ImageTasksPanel />}</div>
 }
 
 function TaskRow({

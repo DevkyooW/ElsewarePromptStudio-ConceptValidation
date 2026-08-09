@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from ..core.auth import CurrentUser, get_current_user
 from ..services.user_service import user_service
+from ..services.image_task_service import image_task_service
 from ..services.imagegen_hub_service import (
     ImageGenHubError,
     MAX_REFERENCES,
@@ -298,6 +299,7 @@ async def generate_images(
     current_user: CurrentUser = Depends(get_current_user),
 ):
     _require_model_access(request.provider_id, request.model_id, current_user)
+    task = image_task_service.create(current_user.user_id, source="imagegen-hub", prompt=request.prompt, settings_data=request.model_dump(exclude={"prompt"}))
     try:
         results = await imagegen_hub_service.generate(
             provider_id=request.provider_id,
@@ -320,9 +322,14 @@ async def generate_images(
                 "size_bytes": len(r.data),
                 "revised_prompt": r.revised_prompt,
             })
-        return {"images": saved, "count": len(saved)}
+        image_task_service.complete(task["task_id"], [{"name": item["filename"], "path": item["path"], "media_type": item["media_type"], "size_bytes": item["size_bytes"]} for item in saved])
+        return {"images": saved, "count": len(saved), "task_id": task["task_id"]}
     except ImageGenHubError as e:
+        image_task_service.update(task["task_id"], status="failed", progress=100, error=str(e))
         raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        image_task_service.update(task["task_id"], status="failed", progress=100, error=str(e))
+        raise
 
 
 @router.post("/generate-with-references")
@@ -349,6 +356,7 @@ async def generate_with_references(
         path = imagegen_hub_service.save_upload(data, f.filename or "ref.png")
         ref_paths.append(path)
 
+    task = image_task_service.create(current_user.user_id, source="imagegen-hub", prompt=prompt, reference_paths=ref_paths, settings_data={"provider_id": provider_id, "model_id": model_id, "negative_prompt": negative_prompt, "size": size, "n": n, "enable_web_search": enable_web_search, "sequential_image_generation": sequential_image_generation})
     try:
         results = await imagegen_hub_service.generate(
             provider_id=provider_id,
@@ -371,9 +379,14 @@ async def generate_with_references(
                 "size_bytes": len(r.data),
                 "revised_prompt": r.revised_prompt,
             })
-        return {"images": saved, "count": len(saved)}
+        image_task_service.complete(task["task_id"], [{"name": item["filename"], "path": item["path"], "media_type": item["media_type"], "size_bytes": item["size_bytes"]} for item in saved])
+        return {"images": saved, "count": len(saved), "task_id": task["task_id"]}
     except ImageGenHubError as e:
+        image_task_service.update(task["task_id"], status="failed", progress=100, error=str(e))
         raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        image_task_service.update(task["task_id"], status="failed", progress=100, error=str(e))
+        raise
     finally:
         # Clean up uploaded refs
         for p in ref_paths:

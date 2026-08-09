@@ -21,6 +21,7 @@ from typing import Any
 from ..core.config import settings
 from .imagegen_service import ImageGenError, ImageGenService, imagegen_service, media_type_from_bytes
 from .imagegen_hub_service import ImageGenHubError, ImageGenHubService, imagegen_hub_service
+from .image_task_service import image_task_service
 from .workspace_service import WorkspaceService, workspace_service
 
 logger = logging.getLogger(__name__)
@@ -302,6 +303,7 @@ class VfxDraftService:
         return draft
 
     async def _generate(self, project_id: str, draft_id: str, preferences: dict[str, Any]) -> None:
+        task_id: str | None = None
         try:
             drafts = self._load(project_id)
             draft = self._find(drafts, draft_id)
@@ -313,6 +315,12 @@ class VfxDraftService:
                 if found:
                     _, path = found
                     reference_paths.append(path)
+            task = image_task_service.create(
+                draft.get("created_by", ""), source="vfx-draft", prompt=draft.get("prompt", ""), reference_paths=reference_paths,
+                settings_data={"project_id": project_id, "draft_id": draft_id, "provider_id": draft.get("provider_id", ""), "model_id": draft.get("model_id", ""), "negative_prompt": draft.get("negative_prompt", ""), "size": draft.get("size", "1024x1024"), "n": draft.get("images_per_request", 1), "enable_web_search": draft.get("enable_web_search", False), "sequential_image_generation": draft.get("sequential_image_generation", False)},
+            )
+            task_id = task["task_id"]
+            image_task_service.update(task_id, progress=15)
             if draft.get("provider_id") and draft.get("model_id"):
                 results = await self.imagegen_hub.generate(
                     draft["provider_id"], draft["model_id"], draft.get("prompt", ""),
@@ -334,11 +342,13 @@ class VfxDraftService:
                 directory.mkdir(parents=True, exist_ok=True)
                 if len(draft.get("images", [])) + len(results) > _MAX_IMAGES_PER_DRAFT:
                     results = results[: max(0, _MAX_IMAGES_PER_DRAFT - len(draft.get("images", [])))]
+                task_outputs = []
                 for result in results:
                     image_id = str(uuid.uuid4())
                     extension = _MEDIA_EXTENSIONS.get(result.media_type, ".png")
                     target = directory / f"{image_id}{extension}"
                     target.write_bytes(result.data)
+                    task_outputs.append({"name": target.name, "path": str(target), "media_type": result.media_type, "size_bytes": len(result.data)})
                     draft.setdefault("images", []).append(
                         {
                             "image_id": image_id,
@@ -354,12 +364,17 @@ class VfxDraftService:
                 draft["error"] = None
                 draft["updated_at"] = _now()
                 self._save(project_id, drafts)
+                image_task_service.complete(task_id, task_outputs)
         except (ImageGenError, ImageGenHubError, VfxDraftError) as error:
+            if task_id:
+                image_task_service.update(task_id, status="failed", progress=100, error=str(error))
             self._mark_failed(project_id, draft_id, str(error))
         except asyncio.CancelledError:
             self._mark_failed(project_id, draft_id, "Generation cancelled")
             raise
         except Exception as error:  # noqa: BLE001 - keep drafts alive on unexpected errors
+            if task_id:
+                image_task_service.update(task_id, status="failed", progress=100, error=str(error))
             logger.exception("VFX draft generation failed")
             self._mark_failed(project_id, draft_id, f"Unexpected error: {error}")
         finally:

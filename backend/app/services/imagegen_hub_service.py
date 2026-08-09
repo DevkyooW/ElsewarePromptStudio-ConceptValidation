@@ -64,6 +64,8 @@ class ProviderConfig:
     extra_headers: dict[str, str] = field(default_factory=dict)
     extra_params: dict[str, Any] = field(default_factory=dict)
     preset: str = ""
+    use_full_endpoint: bool = False
+    model_capabilities: dict[str, dict[str, bool]] = field(default_factory=dict)
 
 
 class ImageGenHubService:
@@ -90,6 +92,8 @@ class ImageGenHubService:
                 "has_api_key": bool(p.get("api_key")),
                 "models": p.get("models", []),
                 "preset": p.get("preset", ""),
+                "use_full_endpoint": bool(p.get("use_full_endpoint", False)),
+                "model_capabilities": p.get("model_capabilities", {}),
             })
         return result
 
@@ -105,6 +109,8 @@ class ImageGenHubService:
                     "has_api_key": bool(p.get("api_key")),
                     "models": p.get("models", []),
                     "preset": p.get("preset", ""),
+                    "use_full_endpoint": bool(p.get("use_full_endpoint", False)),
+                    "model_capabilities": p.get("model_capabilities", {}),
                 }
         return None
 
@@ -122,6 +128,8 @@ class ImageGenHubService:
                     extra_headers=p.get("extra_headers", {}),
                     extra_params=p.get("extra_params", {}),
                     preset=p.get("preset", ""),
+                    use_full_endpoint=bool(p.get("use_full_endpoint", False)),
+                    model_capabilities=p.get("model_capabilities", {}),
                 )
         raise ImageGenHubError(f"Provider not found: {provider_id}")
 
@@ -148,6 +156,10 @@ class ImageGenHubService:
             "extra_headers": data.get("extra_headers", {}),
             "extra_params": data.get("extra_params", {}),
             "preset": data.get("preset", ""),
+            "use_full_endpoint": bool(data.get("use_full_endpoint", False)),
+            "model_capabilities": {
+                model: data.get("model_capabilities", {}).get(model, {}) for model in models
+            },
         }
         providers.append(entry)
         config["providers"] = providers
@@ -159,7 +171,7 @@ class ImageGenHubService:
         providers = config.get("providers", [])
         for i, p in enumerate(providers):
             if p.get("provider_id") == provider_id:
-                for key in ["name", "protocol", "endpoint", "api_key", "extra_headers", "extra_params", "preset"]:
+                for key in ["name", "protocol", "endpoint", "api_key", "extra_headers", "extra_params", "preset", "use_full_endpoint"]:
                     if key in data:
                         providers[i][key] = data[key]
                 if "endpoint" in providers[i]:
@@ -179,7 +191,7 @@ class ImageGenHubService:
         self._save_config(config)
         return True
 
-    def add_model(self, provider_id: str, model_id: str) -> dict[str, Any]:
+    def add_model(self, provider_id: str, model_id: str, capabilities: dict[str, bool] | None = None) -> dict[str, Any]:
         config = self._load_config()
         providers = config.get("providers", [])
         for p in providers:
@@ -191,6 +203,7 @@ class ImageGenHubService:
                     raise ImageGenHubError(f"Maximum {MAX_MODELS_PER_PROVIDER} models per provider")
                 models.append(model_id)
                 p["models"] = models
+                p.setdefault("model_capabilities", {})[model_id] = capabilities or {}
                 config["providers"] = providers
                 self._save_config(config)
                 return {"provider_id": provider_id, "model_id": model_id, "models": models}
@@ -206,6 +219,7 @@ class ImageGenHubService:
                     return False
                 models.remove(model_id)
                 p["models"] = models
+                p.setdefault("model_capabilities", {}).pop(model_id, None)
                 config["providers"] = providers
                 self._save_config(config)
                 return True
@@ -235,6 +249,7 @@ class ImageGenHubService:
             extra_headers=data.get("extra_headers", {}),
             extra_params=data.get("extra_params", {}),
             preset=data.get("preset", ""),
+            use_full_endpoint=bool(data.get("use_full_endpoint", False)),
         )
         if not prov.endpoint:
             raise ImageGenHubError("Endpoint is required before fetching models")
@@ -244,18 +259,26 @@ class ImageGenHubService:
             return await self._fetch_gemini_models(prov)
         raise ImageGenHubError(f"Unsupported protocol for model discovery: {prov.protocol}")
 
+    async def test_unsaved_model(self, data: dict[str, Any], model_id: str) -> dict[str, Any]:
+        """Verify credentials and a model ID without invoking image generation."""
+        models = await self.discover_models(data)
+        if not models:
+            raise ImageGenHubError("The provider returned an empty model list")
+        if model_id not in models:
+            raise ImageGenHubError(f"Connection succeeded, but model was not found: {model_id}")
+        return {"connected": True, "model_verified": True, "model_id": model_id}
+
     async def _fetch_openai_models(self, prov: ProviderConfig) -> list[str]:
         headers = {"Authorization": f"Bearer {prov.api_key}"}
         headers.update(prov.extra_headers)
         # Try /models endpoint
         base = prov.endpoint.rstrip("/")
-        url = f"{base}/models" if not base.endswith("/models") else base
         # Remove image generation path if present
         for suffix in ["/images/generations", "/images/edits", "/chat/completions", "/responses"]:
-            if url.endswith(suffix):
-                url = url[: -len(suffix)]
-        if not url.endswith("/models"):
-            url = f"{url}/models"
+            if base.endswith(suffix):
+                base = base[: -len(suffix)]
+                break
+        url = base if base.endswith("/models") else f"{base}/models"
 
         timeout = httpx.Timeout(30)
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
@@ -307,6 +330,8 @@ class ImageGenHubService:
         reference_images: list[Path] | None = None,
         size: str = "1024x1024",
         n: int = 1,
+        enable_web_search: bool = False,
+        sequential_image_generation: bool = False,
     ) -> list[ImageGenResult]:
         prov = self._resolve_provider(provider_id)
         if model_id not in prov.models:
@@ -314,9 +339,17 @@ class ImageGenHubService:
 
         protocol = prov.protocol
         refs = reference_images[:MAX_REFERENCES] if reference_images else []
+        capabilities = prov.model_capabilities.get(model_id, {})
+        if enable_web_search and not capabilities.get("web_search", False):
+            raise ImageGenHubError("This model is not configured to support web search")
+        if sequential_image_generation and not capabilities.get("sequential_image_generation", False):
+            raise ImageGenHubError("This model is not configured to support sequential image generation")
 
         if prov.preset == "volcengine-ark" or protocol == "openai-images":
-            return await self._gen_openai_images(prov, model_id, prompt, negative_prompt, refs, size, n)
+            return await self._gen_openai_images(
+                prov, model_id, prompt, negative_prompt, refs, size, n,
+                enable_web_search, sequential_image_generation,
+            )
         if protocol == "openai-chat":
             return await self._gen_openai_chat(prov, model_id, prompt, negative_prompt, refs, size, n)
         elif protocol == "openai-responses":
@@ -338,6 +371,8 @@ class ImageGenHubService:
 
     def _resolve_endpoint(self, prov: ProviderConfig, path_suffix: str) -> str:
         base = prov.endpoint.rstrip("/")
+        if prov.use_full_endpoint:
+            return base
         # If endpoint already ends with a specific path, replace it
         for suffix in ["/images/generations", "/images/edits", "/chat/completions", "/responses", "/models"]:
             if base.endswith(suffix):
@@ -364,6 +399,8 @@ class ImageGenHubService:
     async def _gen_openai_images(
         self, prov: ProviderConfig, model: str, prompt: str,
         neg: str, refs: list[Path], size: str, n: int,
+        enable_web_search: bool = False,
+        sequential_image_generation: bool = False,
     ) -> list[ImageGenResult]:
         url = self._resolve_endpoint(prov, "/images/generations")
         headers = self._build_headers(prov)
@@ -379,6 +416,11 @@ class ImageGenHubService:
         if prov.preset == "volcengine-ark":
             # Ark URLs expire after 24 hours; persist the result immediately instead.
             payload.update({"response_format": "b64_json", "stream": False})
+            if enable_web_search:
+                payload["tools"] = [{"type": "web_search"}]
+            if sequential_image_generation:
+                payload["sequential_image_generation"] = "auto"
+                payload["sequential_image_generation_options"] = {"max_images": min(n, 15)}
             # Seedream does not accept OpenAI's `n`; issue independent requests below.
             if "x" in size.lower():
                 try:
@@ -391,7 +433,8 @@ class ImageGenHubService:
         timeout = httpx.Timeout(float(prov.extra_params.get("timeout", 300)))
         results: list[ImageGenResult] = []
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
-            for _ in range(n):
+            request_count = 1 if sequential_image_generation else n
+            for _ in range(request_count):
                 resp = await client.post(url, json=payload, headers=headers)
                 if resp.status_code >= 400:
                     raise ImageGenHubError(f"Provider returned HTTP {resp.status_code}: {resp.text[:800]}")
@@ -503,7 +546,7 @@ class ImageGenHubService:
         neg: str, refs: list[Path], size: str, n: int,
     ) -> list[ImageGenResult]:
         base = prov.endpoint.rstrip("/")
-        url = f"{base}/models/{model}:generateContent"
+        url = base if prov.use_full_endpoint else f"{base}/models/{model}:generateContent"
         headers = self._build_headers(prov)
         headers["Content-Type"] = "application/json"
 

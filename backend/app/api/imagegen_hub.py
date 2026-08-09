@@ -10,7 +10,7 @@ import logging
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
@@ -29,6 +29,11 @@ router = APIRouter(prefix="/api/imagegen-hub", tags=["imagegen-hub"])
 # ==================== Schemas ====================
 
 
+class ModelCapabilities(BaseModel):
+    web_search: bool = False
+    sequential_image_generation: bool = False
+
+
 class ProviderCreateRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=64)
     protocol: str = Field(default="openai-chat", pattern="^(openai-chat|openai-responses|openai-images|gemini)$")
@@ -38,6 +43,8 @@ class ProviderCreateRequest(BaseModel):
     extra_params: dict = Field(default_factory=dict)
     preset: str = ""
     models: list[str] = Field(..., min_length=1, max_length=10)
+    use_full_endpoint: bool = False
+    model_capabilities: dict[str, ModelCapabilities] = Field(default_factory=dict)
 
 
 class ModelDiscoveryRequest(BaseModel):
@@ -47,6 +54,11 @@ class ModelDiscoveryRequest(BaseModel):
     extra_headers: dict[str, str] = Field(default_factory=dict)
     extra_params: dict = Field(default_factory=dict)
     preset: str = ""
+    use_full_endpoint: bool = False
+
+
+class ModelConnectionTestRequest(ModelDiscoveryRequest):
+    model_id: str = Field(..., min_length=1, max_length=256)
 
 
 class ProviderUpdateRequest(BaseModel):
@@ -57,10 +69,12 @@ class ProviderUpdateRequest(BaseModel):
     extra_headers: Optional[dict[str, str]] = None
     extra_params: Optional[dict] = None
     preset: Optional[str] = None
+    use_full_endpoint: Optional[bool] = None
 
 
 class AddModelRequest(BaseModel):
     model_id: str = Field(..., min_length=1, max_length=256)
+    capabilities: ModelCapabilities = Field(default_factory=ModelCapabilities)
 
 
 class GenerateRequest(BaseModel):
@@ -69,7 +83,9 @@ class GenerateRequest(BaseModel):
     prompt: str = Field(..., min_length=1, max_length=16000)
     negative_prompt: str = ""
     size: str = "1024x1024"
-    n: int = Field(default=1, ge=1, le=4)
+    n: int = Field(default=1, ge=1, le=15)
+    enable_web_search: bool = False
+    sequential_image_generation: bool = False
 
 
 # ==================== Provider CRUD ====================
@@ -143,6 +159,18 @@ async def discover_models(
         raise HTTPException(status_code=400, detail=str(e))
 
 
+@router.post("/test-model")
+async def test_model_connection(
+    request: ModelConnectionTestRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    try:
+        data = request.model_dump(exclude={"model_id"})
+        return await imagegen_hub_service.test_unsaved_model(data, request.model_id)
+    except ImageGenHubError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 @router.get("/providers/{provider_id}/models")
 async def list_models(
     provider_id: str,
@@ -161,7 +189,7 @@ async def add_model(
     current_user: CurrentUser = Depends(get_current_user),
 ):
     try:
-        return imagegen_hub_service.add_model(provider_id, request.model_id)
+        return imagegen_hub_service.add_model(provider_id, request.model_id, request.capabilities.model_dump())
     except ImageGenHubError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -205,6 +233,8 @@ async def generate_images(
             negative_prompt=request.negative_prompt,
             size=request.size,
             n=request.n,
+            enable_web_search=request.enable_web_search,
+            sequential_image_generation=request.sequential_image_generation,
         )
         # Save results and return paths
         saved = []
@@ -224,12 +254,14 @@ async def generate_images(
 
 @router.post("/generate-with-references")
 async def generate_with_references(
-    provider_id: str,
-    model_id: str,
-    prompt: str,
-    negative_prompt: str = "",
-    size: str = "1024x1024",
-    n: int = 1,
+    provider_id: str = Form(...),
+    model_id: str = Form(...),
+    prompt: str = Form(...),
+    negative_prompt: str = Form(""),
+    size: str = Form("1024x1024"),
+    n: int = Form(1),
+    enable_web_search: bool = Form(False),
+    sequential_image_generation: bool = Form(False),
     files: list[UploadFile] = File(...),
     current_user: CurrentUser = Depends(get_current_user),
 ):
@@ -252,6 +284,8 @@ async def generate_with_references(
             reference_images=ref_paths,
             size=size,
             n=n,
+            enable_web_search=enable_web_search,
+            sequential_image_generation=sequential_image_generation,
         )
         saved = []
         for r in results:
@@ -304,10 +338,13 @@ async def list_all_configured_models(current_user: CurrentUser = Depends(get_cur
     for p in providers:
         name = p.get("name", p.get("provider_id", ""))
         for m in p.get("models", []):
+            capabilities = p.get("model_capabilities", {}).get(m, {})
             models.append({
                 "display": f"{name}/{m}",
                 "provider_id": p["provider_id"],
                 "model_id": m,
                 "protocol": p.get("protocol", ""),
+                "supports_web_search": bool(capabilities.get("web_search", False)),
+                "supports_sequential_images": bool(capabilities.get("sequential_image_generation", False)),
             })
     return {"models": models}

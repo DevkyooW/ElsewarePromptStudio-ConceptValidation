@@ -1,8 +1,12 @@
 ﻿import { FormEvent, useCallback, useEffect, useState } from 'react'
 import {
   ArrowLeft,
+  AlertCircle,
+  CheckCircle2,
   Database,
   ExternalLink,
+  Eye,
+  EyeOff,
   Globe,
   Loader2,
   Plus,
@@ -29,8 +33,10 @@ import {
   getAllConfiguredModels,
   listProviders,
   removeModel,
+  testProviderModel,
   updateProvider,
   type ProviderSummary,
+  type ModelCapabilities,
 } from '@/api/imagegenHub'
 import { cn } from '@/lib/utils'
 
@@ -245,17 +251,26 @@ function ProviderForm({
   const [endpoint, setEndpoint] = useState(provider?.endpoint || '')
   const [apiKey, setApiKey] = useState('')
   const [preset, setPreset] = useState(provider?.preset || '')
+  const [useFullEndpoint, setUseFullEndpoint] = useState(provider?.use_full_endpoint || false)
+  const [showApiKey, setShowApiKey] = useState(false)
   const [models, setModels] = useState<string[]>(provider?.models || [])
+  const [modelCapabilities, setModelCapabilities] = useState<Record<string, ModelCapabilities>>(provider?.model_capabilities || {})
   const [newModelId, setNewModelId] = useState('')
   const [availableModels, setAvailableModels] = useState<string[]>([])
   const [selectedAvailable, setSelectedAvailable] = useState<string[]>([])
   const [modelSearch, setModelSearch] = useState('')
   const [modelDialogOpen, setModelDialogOpen] = useState(false)
   const [fetchingModels, setFetchingModels] = useState(false)
+  const [testingModel, setTestingModel] = useState<string | null>(null)
+  const [modelTestResults, setModelTestResults] = useState<Record<string, { ok: boolean; message: string }>>({})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const isEdit = !!provider
+
+  useEffect(() => {
+    setModelTestResults({})
+  }, [protocol, endpoint, apiKey, useFullEndpoint])
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
@@ -270,11 +285,11 @@ function ProviderForm({
 
     try {
       if (isEdit && provider) {
-        const data: Record<string, unknown> = { name, protocol, endpoint, preset }
+        const data: Record<string, unknown> = { name, protocol, endpoint, preset, use_full_endpoint: useFullEndpoint }
         if (apiKey) data.api_key = apiKey
         await updateProvider(provider.provider_id, data)
       } else {
-        await createProvider({ name, protocol, endpoint, api_key: apiKey, preset, models })
+        await createProvider({ name, protocol, endpoint, api_key: apiKey, preset, models, use_full_endpoint: useFullEndpoint, model_capabilities: modelCapabilities })
       }
       onBack()
     } catch (err: unknown) {
@@ -288,6 +303,7 @@ function ProviderForm({
     const model = newModelId.trim()
     if (!model || models.includes(model) || models.length >= 10) return
     setModels((current) => [...current, model])
+    setModelCapabilities((current) => ({ ...current, [model]: { web_search: false, sequential_image_generation: false } }))
     setNewModelId('')
   }
 
@@ -299,7 +315,7 @@ function ProviderForm({
     setFetchingModels(true)
     setError(null)
     try {
-      const found = await discoverModels({ protocol, endpoint, api_key: apiKey, preset })
+      const found = await discoverModels({ protocol, endpoint, api_key: apiKey, preset, use_full_endpoint: useFullEndpoint })
       setAvailableModels(found)
       setSelectedAvailable([])
       setModelSearch('')
@@ -312,9 +328,37 @@ function ProviderForm({
   }
 
   function addSelectedModels() {
-    setModels((current) => [...current, ...selectedAvailable.filter((model) => !current.includes(model))].slice(0, 10))
+    const additions = selectedAvailable.filter((model) => !models.includes(model)).slice(0, 10 - models.length)
+    setModels((current) => [...current, ...additions])
+    setModelCapabilities((current) => ({
+      ...current,
+      ...Object.fromEntries(additions.map((model) => [model, { web_search: false, sequential_image_generation: false }])),
+    }))
     setModelDialogOpen(false)
     setSelectedAvailable([])
+  }
+
+  async function handleTestModel(model: string) {
+    setTestingModel(model)
+    setModelTestResults((current) => { const next = { ...current }; delete next[model]; return next })
+    try {
+      await testProviderModel({
+        protocol,
+        endpoint,
+        api_key: apiKey,
+        preset,
+        use_full_endpoint: useFullEndpoint,
+        model_id: model,
+      })
+      setModelTestResults((current) => ({ ...current, [model]: { ok: true, message: t('Connection and model ID verified.') } }))
+    } catch (err: unknown) {
+      const detail = typeof err === 'object' && err !== null && 'response' in err
+        ? (err as { response?: { data?: { detail?: string } } }).response?.data?.detail
+        : undefined
+      setModelTestResults((current) => ({ ...current, [model]: { ok: false, message: detail || (err instanceof Error ? err.message : t('Model connection test failed.')) } }))
+    } finally {
+      setTestingModel(null)
+    }
   }
 
   return (
@@ -337,6 +381,7 @@ function ProviderForm({
                 setName('火山引擎（方舟）')
                 setProtocol('openai-images')
                 setEndpoint('https://ark.cn-beijing.volces.com/api/v3')
+                setUseFullEndpoint(false)
               }
             }}
           >
@@ -392,21 +437,24 @@ function ProviderForm({
             required
           />
           <p className="text-xs text-muted-foreground">
-            {t('Base URL of the API. The system will append the appropriate path automatically.')}
+            {useFullEndpoint ? t('The exact endpoint will be used without appending a path.') : t('Base URL of the API. The system will append the appropriate path automatically.')}
           </p>
+          <label className="flex cursor-pointer items-center gap-2 text-sm">
+            <input type="checkbox" checked={useFullEndpoint} onChange={(e) => setUseFullEndpoint(e.target.checked)} />
+            <span>{t('Use full Endpoint address')}</span>
+          </label>
         </div>
 
         <div className="space-y-1.5">
           <label className="text-sm font-medium">
             {t('API Key')} {isEdit && <span className="text-muted-foreground">({t('leave empty to keep current')})</span>}
           </label>
-          <Input
-            type="password"
-            value={apiKey}
-            onChange={(e) => setApiKey(e.target.value)}
-            placeholder={t('sk-... or API key')}
-            required={!isEdit}
-          />
+          <div className="relative">
+            <Input type={showApiKey ? 'text' : 'password'} value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder={t('sk-... or API key')} required={!isEdit} className="pr-10" />
+            <button type="button" className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-muted-foreground hover:text-foreground" onClick={() => setShowApiKey((value) => !value)} title={t(showApiKey ? 'Hide API Key' : 'Show API Key')}>
+              {showApiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            </button>
+          </div>
         </div>
 
         {!isEdit && (
@@ -434,15 +482,26 @@ function ProviderForm({
               </Button>
             </div>
             {models.length > 0 && <div className="space-y-1">{models.map((model) => (
-              <div key={model} className="flex items-center justify-between rounded-lg border px-3 py-2">
-                <span className="truncate font-mono text-xs">{model}</span>
-                <Button type="button" variant="ghost" size="icon" onClick={() => setModels((current) => current.filter((item) => item !== model))}>
+              <div key={model} className="rounded-lg border px-3 py-2">
+                <div className="flex items-center justify-between"><span className="truncate font-mono text-xs">{model}</span>
+                <div className="flex items-center gap-1"><Button type="button" variant="outline" size="sm" onClick={() => handleTestModel(model)} disabled={testingModel !== null || !endpoint.trim() || !apiKey}>
+                  {testingModel === model ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}{t('Test')}
+                </Button><Button type="button" variant="ghost" size="icon" onClick={() => { setModels((current) => current.filter((item) => item !== model)); setModelCapabilities((current) => { const next = { ...current }; delete next[model]; return next }); setModelTestResults((current) => { const next = { ...current }; delete next[model]; return next }) }}>
                   <X className="h-4 w-4" />
-                </Button>
+                </Button></div></div>
+                <div className="mt-2 flex flex-wrap gap-4 border-t pt-2 text-xs text-muted-foreground">
+                  <label className="flex items-center gap-1.5"><input type="checkbox" checked={modelCapabilities[model]?.web_search || false} onChange={(e) => setModelCapabilities((current) => ({ ...current, [model]: { ...current[model], web_search: e.target.checked, sequential_image_generation: current[model]?.sequential_image_generation || false } }))} />{t('Supports web search')}</label>
+                  <label className="flex items-center gap-1.5"><input type="checkbox" checked={modelCapabilities[model]?.sequential_image_generation || false} onChange={(e) => setModelCapabilities((current) => ({ ...current, [model]: { ...current[model], web_search: current[model]?.web_search || false, sequential_image_generation: e.target.checked } }))} />{t('Supports one-to-many image generation')}</label>
+                </div>
+                {modelTestResults[model] && <div className={cn('mt-2 flex items-start gap-1.5 rounded-md p-2 text-xs', modelTestResults[model].ok ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'bg-destructive/10 text-destructive')}>
+                  {modelTestResults[model].ok ? <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" /> : <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />}<span>{modelTestResults[model].message}</span>
+                </div>}
               </div>
             ))}</div>}
           </div>
         )}
+
+        {!isEdit && models.length > 0 && <p className="text-xs text-muted-foreground">{t('Model tests use the provider model-list API and do not generate images or incur image-generation charges.')}</p>}
 
         {error && (
           <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive">
@@ -510,6 +569,8 @@ function ModelManager({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [searchTerm, setSearchTerm] = useState('')
+  const [supportsWebSearch, setSupportsWebSearch] = useState(false)
+  const [supportsSequentialImages, setSupportsSequentialImages] = useState(false)
 
   const filteredAvailable = availableModels.filter(
     (m) => m.toLowerCase().includes(searchTerm.toLowerCase()) && !models.includes(m)
@@ -533,7 +594,10 @@ function ModelManager({
     setBusy(true)
     setError(null)
     try {
-      await addModel(provider.provider_id, modelId)
+      await addModel(provider.provider_id, modelId, {
+        web_search: supportsWebSearch,
+        sequential_image_generation: supportsSequentialImages,
+      })
       setModels((prev) => [...prev, modelId])
       setNewModelId('')
     } catch (err: unknown) {
@@ -573,6 +637,11 @@ function ModelManager({
       </div>
 
       {/* Manual add */}
+      <div className="flex flex-wrap gap-4 rounded-lg border bg-muted/20 p-3 text-xs text-muted-foreground">
+        <span className="font-medium text-foreground">{t('Capabilities for the model being added')}:</span>
+        <label className="flex items-center gap-1.5"><input type="checkbox" checked={supportsWebSearch} onChange={(e) => setSupportsWebSearch(e.target.checked)} />{t('Supports web search')}</label>
+        <label className="flex items-center gap-1.5"><input type="checkbox" checked={supportsSequentialImages} onChange={(e) => setSupportsSequentialImages(e.target.checked)} />{t('Supports one-to-many image generation')}</label>
+      </div>
       <div className="flex gap-2">
         <Input
           value={newModelId}

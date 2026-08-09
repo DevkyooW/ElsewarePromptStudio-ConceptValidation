@@ -59,6 +59,8 @@ def test_provider_preset_is_persisted_and_exposed() -> None:
         "api_key": "secret",
         "preset": "volcengine-ark",
         "models": ["seedream-model-id"],
+        "use_full_endpoint": True,
+        "model_capabilities": {"seedream-model-id": {"web_search": True, "sequential_image_generation": True}},
     })
 
     provider = service.get_provider(created["provider_id"])
@@ -66,6 +68,8 @@ def test_provider_preset_is_persisted_and_exposed() -> None:
     assert provider["preset"] == "volcengine-ark"
     assert provider["has_api_key"] is True
     assert provider["models"] == ["seedream-model-id"]
+    assert provider["use_full_endpoint"] is True
+    assert provider["model_capabilities"]["seedream-model-id"]["web_search"] is True
 
 
 def test_provider_requires_at_least_one_model() -> None:
@@ -89,3 +93,49 @@ async def test_discover_models_uses_unsaved_provider_credentials() -> None:
     provider = fetch.await_args.args[0]
     assert provider.endpoint == "https://example.com/v1"
     assert provider.api_key == "secret"
+
+
+def test_full_endpoint_is_used_verbatim() -> None:
+    service = ImageGenHubService()
+    provider = ProviderConfig(
+        endpoint="https://provider.example/custom/generate",
+        use_full_endpoint=True,
+    )
+    assert service._resolve_endpoint(provider, "/images/generations") == "https://provider.example/custom/generate"
+
+
+@pytest.mark.asyncio
+async def test_seedream_optional_features_are_added_to_payload() -> None:
+    service = ImageGenHubService()
+    provider = ProviderConfig(
+        protocol="openai-images",
+        preset="volcengine-ark",
+        endpoint="https://ark.cn-beijing.volces.com/api/v3",
+        api_key="secret",
+    )
+    response = httpx.Response(
+        200,
+        json={"data": [{"b64_json": "iVBORw0KGgpyZXN1bHQ="}]},
+        request=httpx.Request("POST", "https://ark.cn-beijing.volces.com/api/v3/images/generations"),
+    )
+    with patch("httpx.AsyncClient.post", new=AsyncMock(return_value=response)) as post:
+        await service._gen_openai_images(
+            provider, "seedream-lite", "draw", "", [], "2K", 8, True, True,
+        )
+    assert post.await_count == 1
+    payload = post.await_args.kwargs["json"]
+    assert payload["tools"] == [{"type": "web_search"}]
+    assert payload["sequential_image_generation"] == "auto"
+    assert payload["sequential_image_generation_options"] == {"max_images": 8}
+
+
+@pytest.mark.asyncio
+async def test_unsaved_model_connection_test_verifies_model_without_generation() -> None:
+    service = ImageGenHubService()
+    with patch.object(service, "discover_models", new=AsyncMock(return_value=["model-a", "model-b"])) as discover:
+        result = await service.test_unsaved_model(
+            {"protocol": "openai-images", "endpoint": "https://example.com/v1", "api_key": "secret"},
+            "model-b",
+        )
+    assert result == {"connected": True, "model_verified": True, "model_id": "model-b"}
+    discover.assert_awaited_once()

@@ -8,6 +8,13 @@ export interface ProviderSummary {
   has_api_key: boolean
   models: string[]
   preset: string
+  use_full_endpoint: boolean
+  model_capabilities: Record<string, ModelCapabilities>
+}
+
+export interface ModelCapabilities {
+  web_search: boolean
+  sequential_image_generation: boolean
 }
 
 export interface AllModelEntry {
@@ -15,6 +22,8 @@ export interface AllModelEntry {
   provider_id: string
   model_id: string
   protocol: string
+  supports_web_search: boolean
+  supports_sequential_images: boolean
 }
 
 export interface GeneratedImage {
@@ -41,6 +50,8 @@ export async function createProvider(data: {
   extra_params?: Record<string, unknown>
   preset?: string
   models: string[]
+  use_full_endpoint?: boolean
+  model_capabilities?: Record<string, ModelCapabilities>
 }): Promise<{ provider_id: string; name: string }> {
   const response = await api.post('/api/imagegen-hub/providers', data)
   return response.data
@@ -51,9 +62,22 @@ export async function discoverModels(data: {
   endpoint: string
   api_key: string
   preset?: string
+  use_full_endpoint?: boolean
 }): Promise<string[]> {
   const response = await api.post('/api/imagegen-hub/discover-models', data)
   return response.data.models
+}
+
+export async function testProviderModel(data: {
+  protocol: string
+  endpoint: string
+  api_key: string
+  preset?: string
+  use_full_endpoint?: boolean
+  model_id: string
+}): Promise<{ connected: boolean; model_verified: boolean }> {
+  const response = await api.post('/api/imagegen-hub/test-model', data)
+  return response.data
 }
 
 export async function updateProvider(
@@ -66,6 +90,7 @@ export async function updateProvider(
     extra_headers: Record<string, string>
     extra_params: Record<string, unknown>
     preset: string
+    use_full_endpoint: boolean
   }>
 ): Promise<{ provider_id: string; name: string }> {
   const url = '/api/imagegen-hub/providers/' + providerId
@@ -86,9 +111,9 @@ export async function getProvider(providerId: string): Promise<ProviderSummary> 
 
 // ---- Models ----
 
-export async function addModel(providerId: string, modelId: string): Promise<void> {
+export async function addModel(providerId: string, modelId: string, capabilities?: ModelCapabilities): Promise<void> {
   const url = '/api/imagegen-hub/providers/' + providerId + '/models'
-  await api.post(url, { model_id: modelId })
+  await api.post(url, { model_id: modelId, capabilities })
 }
 
 export async function removeModel(providerId: string, modelId: string): Promise<void> {
@@ -116,6 +141,8 @@ export async function generateImages(data: {
   negative_prompt?: string
   size?: string
   n?: number
+  enable_web_search?: boolean
+  sequential_image_generation?: boolean
 }): Promise<GeneratedImage[]> {
   const response = await api.post('/api/imagegen-hub/generate', data)
   return response.data.images
@@ -128,7 +155,9 @@ export async function generateWithReferences(
   negativePrompt: string,
   size: string,
   n: number,
-  files: File[]
+  files: File[],
+  enableWebSearch = false,
+  sequentialImageGeneration = false
 ): Promise<GeneratedImage[]> {
   const formData = new FormData()
   formData.append('provider_id', providerId)
@@ -137,6 +166,8 @@ export async function generateWithReferences(
   formData.append('negative_prompt', negativePrompt)
   formData.append('size', size)
   formData.append('n', String(n))
+  formData.append('enable_web_search', String(enableWebSearch))
+  formData.append('sequential_image_generation', String(sequentialImageGeneration))
   for (const file of files) {
     formData.append('files', file)
   }

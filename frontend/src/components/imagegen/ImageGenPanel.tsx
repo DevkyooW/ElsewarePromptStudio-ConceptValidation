@@ -50,6 +50,8 @@ export function ImageGenPanel({ onRefresh }: Props) {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [previewUrls, setPreviewUrls] = useState<string[]>([])
   const [zoomImage, setZoomImage] = useState<string | null>(null)
+  const [enableWebSearch, setEnableWebSearch] = useState(false)
+  const [sequentialImageGeneration, setSequentialImageGeneration] = useState(false)
 
   useEffect(() => {
     getAllConfiguredModels().then(setAllModels).catch(() => {})
@@ -72,6 +74,10 @@ export function ImageGenPanel({ onRefresh }: Props) {
   const handleGenerate = useCallback(async (e: FormEvent) => {
     e.preventDefault()
     if (!selectedModel || !prompt.trim()) return
+    if (sequentialImageGeneration && (mode !== 'img2img' || referenceFiles.length !== 1)) {
+      setError(t('One-to-many generation requires exactly one reference image.'))
+      return
+    }
 
     setError(null)
     setIsGenerating(true)
@@ -86,7 +92,9 @@ export function ImageGenPanel({ onRefresh }: Props) {
           negativePrompt,
           imageSize,
           imageCount,
-          referenceFiles
+          referenceFiles,
+          enableWebSearch,
+          sequentialImageGeneration
         )
       } else {
         images = await generateImages({
@@ -96,6 +104,8 @@ export function ImageGenPanel({ onRefresh }: Props) {
           negative_prompt: negativePrompt,
           size: imageSize,
           n: imageCount,
+          enable_web_search: enableWebSearch,
+          sequential_image_generation: sequentialImageGeneration,
         })
       }
       appendGeneratedImages(images)
@@ -105,7 +115,7 @@ export function ImageGenPanel({ onRefresh }: Props) {
     } finally {
       setIsGenerating(false)
     }
-  }, [selectedModel, prompt, negativePrompt, mode, referenceFiles, imageSize, imageCount])
+  }, [selectedModel, prompt, negativePrompt, mode, referenceFiles, imageSize, imageCount, enableWebSearch, sequentialImageGeneration])
 
   const handleDownload = useCallback(async (filename: string) => {
     try {
@@ -137,7 +147,7 @@ export function ImageGenPanel({ onRefresh }: Props) {
               <div className="flex gap-1 rounded-xl border bg-muted/30 p-1">
                 <button
                   type="button"
-                  onClick={() => setMode('text2img')}
+                  onClick={() => { setMode('text2img'); setSequentialImageGeneration(false); if (imageCount > 4) setImageCount(4) }}
                   className={cn(
                     'flex-1 rounded-lg px-3 py-2 text-sm font-medium transition-all',
                     mode === 'text2img' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
@@ -166,6 +176,8 @@ export function ImageGenPanel({ onRefresh }: Props) {
                     onChange={(e) => {
                       const m = allModels.find((x) => modelKey(x) === e.target.value)
                       setSelectedModel(m || null)
+                      setEnableWebSearch(false)
+                      setSequentialImageGeneration(false)
                     }}
                   >
                     <option value="">{t('Select a model')}</option>
@@ -260,6 +272,14 @@ export function ImageGenPanel({ onRefresh }: Props) {
                 </div>
               )}
 
+              {selectedModel && (selectedModel.supports_web_search || selectedModel.supports_sequential_images) && (
+                <div className="space-y-2 rounded-xl border bg-muted/20 p-3">
+                  <p className="text-sm font-medium">{t('Model Features')}</p>
+                  {selectedModel.supports_web_search && <label className="flex cursor-pointer items-center justify-between gap-3 text-sm"><span><span className="block font-medium">{t('Enable web search')}</span><span className="block text-xs text-muted-foreground">{t('Allow the model to search current information while generating.')}</span></span><input type="checkbox" checked={enableWebSearch} onChange={(e) => setEnableWebSearch(e.target.checked)} /></label>}
+                  {selectedModel.supports_sequential_images && mode === 'img2img' && <label className="flex cursor-pointer items-center justify-between gap-3 border-t pt-2 text-sm"><span><span className="block font-medium">{t('One image to multiple images')}</span><span className="block text-xs text-muted-foreground">{t('Use one reference image to generate a related image set.')}</span></span><input type="checkbox" checked={sequentialImageGeneration} onChange={(e) => { setSequentialImageGeneration(e.target.checked); if (!e.target.checked && imageCount > 4) setImageCount(4) }} /></label>}
+                </div>
+              )}
+
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1.5">
                   <label className="text-sm font-medium">{t('Size')}</label>
@@ -280,7 +300,7 @@ export function ImageGenPanel({ onRefresh }: Props) {
                     value={imageCount}
                     onChange={(e) => setImageCount(Number(e.target.value))}
                   >
-                    {[1, 2, 3, 4].map((n) => (
+                    {Array.from({ length: sequentialImageGeneration ? 15 : 4 }, (_, index) => index + 1).map((n) => (
                       <option key={n} value={n}>{n}</option>
                     ))}
                   </select>
@@ -343,6 +363,8 @@ export function ImageGenPanel({ onRefresh }: Props) {
                 <span>{referenceFiles.length}/10</span>
               </div>
             )}
+            {enableWebSearch && <div className="flex justify-between"><span className="text-muted-foreground">{t('Web Search')}</span><Badge variant="secondary">{t('Enabled')}</Badge></div>}
+            {sequentialImageGeneration && <div className="flex justify-between"><span className="text-muted-foreground">{t('Generation Mode')}</span><Badge variant="secondary">{t('One-to-many')}</Badge></div>}
             <div className="flex justify-between">
               <span className="text-muted-foreground">{t('Available Models')}</span>
               <span>{allModels.length}</span>

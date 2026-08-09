@@ -45,8 +45,6 @@ services:
       - REDIS_URL=redis://:${REDIS_PASSWORD:-redis}@redis:6379/0
       - ROUTER_ENDPOINT=http://9router:20128/v1
       - DEBUG=false
-      - SSL_ENABLED=true
-      - CORS_ORIGINS=["https://eps.unimotive.xyz"]
       - TRUSTED_HOSTS=["eps.unimotive.xyz","116.62.57.108","localhost","127.0.0.1"]
     volumes:
       - ./config:/app/config

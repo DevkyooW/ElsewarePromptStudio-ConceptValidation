@@ -2,7 +2,10 @@
 
 export type Language = 'en' | 'zh-CN'
 
+import { useEffect } from 'react'
+
 const STORAGE_KEY = 'elseware-language'
+const DEFAULT_MIGRATION_KEY = 'elseware-language-default-zh-cn-v1'
 
 const zhCN: Record<string, string> = {
   Dashboard: '仪表盘',
@@ -755,12 +758,21 @@ interface LanguageContextValue {
 const LanguageContext = createContext<LanguageContextValue | null>(null)
 
 function readLanguage(): Language {
-  if (typeof window === 'undefined') return 'en'
-  return localStorage.getItem(STORAGE_KEY) === 'zh-CN' ? 'zh-CN' : 'en'
+  if (typeof window === 'undefined') return 'zh-CN'
+  if (localStorage.getItem(DEFAULT_MIGRATION_KEY) !== 'applied') {
+    localStorage.setItem(STORAGE_KEY, 'zh-CN')
+    localStorage.setItem(DEFAULT_MIGRATION_KEY, 'applied')
+    return 'zh-CN'
+  }
+  return localStorage.getItem(STORAGE_KEY) === 'en' ? 'en' : 'zh-CN'
 }
 
 export function LanguageProvider({ children }: { children: ReactNode }) {
   const [language, setLanguageState] = useState<Language>(readLanguage)
+
+  useEffect(() => {
+    document.documentElement.lang = language
+  }, [language])
 
   const setLanguage = (next: Language) => {
     setLanguageState(next)

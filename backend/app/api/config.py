@@ -142,14 +142,15 @@ def _protocol_models_url(endpoint: str, protocol: str) -> str:
 
 def _model_headers(request: ModelConnectionTestRequest) -> dict[str, str]:
     headers = {"Accept": "application/json"}
+    api_key = (settings.ROUTER_API_KEY or "") if request.mode == "9router" else request.api_key
     if request.protocol == "anthropic":
-        if request.api_key:
-            headers["x-api-key"] = request.api_key
+        if api_key:
+            headers["x-api-key"] = api_key
         headers["anthropic-version"] = "2023-06-01"
     elif request.protocol == "gemini":
-        if request.api_key: headers["x-goog-api-key"] = request.api_key
-    elif request.api_key:
-        headers["Authorization"] = f"Bearer {request.api_key}"
+        if api_key: headers["x-goog-api-key"] = api_key
+    elif api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
     return headers
 
 

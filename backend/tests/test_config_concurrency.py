@@ -1,7 +1,7 @@
 import pytest
 from fastapi import HTTPException
 
-from app.api.config import ModelConnectionTestRequest, _effective_endpoint
+from app.api.config import ModelConnectionTestRequest, _effective_endpoint, _model_headers
 
 
 def test_router_model_refresh_does_not_require_form_endpoint() -> None:
@@ -25,3 +25,10 @@ def test_custom_provider_never_falls_back_to_managed_router(monkeypatch) -> None
     with pytest.raises(HTTPException) as error:
         _effective_endpoint(request)
     assert error.value.status_code == 422
+
+
+def test_managed_router_ignores_form_api_key(monkeypatch) -> None:
+    monkeypatch.setattr("app.api.config.settings.ROUTER_API_KEY", "server-key")
+    request = ModelConnectionTestRequest(mode="9router", api_key="user-form-key")
+
+    assert _model_headers(request)["Authorization"] == "Bearer server-key"

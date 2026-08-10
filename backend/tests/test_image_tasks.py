@@ -1,6 +1,17 @@
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
 
 from app.services.image_task_service import ImageTaskService
+
+
+def test_parallel_task_writes_are_queued_without_lost_records(tmp_path: Path) -> None:
+    services = [ImageTaskService(str(tmp_path), max_tasks_per_user=100) for _ in range(4)]
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        list(executor.map(lambda index: services[index % 4].create("user-1", source="hub", prompt=str(index)), range(40)))
+
+    tasks = services[0].list_for_user("user-1")
+    assert len(tasks) == 40
+    assert {task["prompt"] for task in tasks} == {str(index) for index in range(40)}
 
 
 def test_image_tasks_are_scoped_and_pruned_per_configured_user_limit(tmp_path: Path) -> None:

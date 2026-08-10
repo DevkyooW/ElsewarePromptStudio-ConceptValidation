@@ -3,17 +3,30 @@
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import hashlib
 import uuid
 import re
+import tempfile
 from datetime import datetime, timedelta, timezone
+from functools import wraps
 from pathlib import Path
 from typing import Optional
 
 from ..core.config import settings
 from ..core.security import hash_password, verify_password
+from ..core.file_operation_queue import atomic_replace, file_operation_queue
 from ..models.user import UserAccount, UserRole, UserStatus, default_preferences
+
+
+def queued_account_file(operation):
+    """Serialize one complete account-file transaction, including nested calls."""
+    @wraps(operation)
+    def wrapped(self, *args, **kwargs):
+        with file_operation_queue.acquire(self.users_dir):
+            return operation(self, *args, **kwargs)
+    return wrapped
 
 
 class UserService:
@@ -50,8 +63,7 @@ class UserService:
             )
             for user_id, user in users.items()
         }
-        with self.users_file.open("w", encoding="utf-8") as f:
-            json.dump(payload, f, ensure_ascii=False, indent=2)
+        self._atomic_json_write(self.users_file, payload)
 
     def _load_resets(self) -> dict:
         if not self.reset_file.exists():
@@ -61,16 +73,30 @@ class UserService:
 
     def _save_resets(self, resets: dict) -> None:
         self.users_dir.mkdir(parents=True, exist_ok=True)
-        with self.reset_file.open("w", encoding="utf-8") as f:
-            json.dump(resets, f, ensure_ascii=False, indent=2)
+        self._atomic_json_write(self.reset_file, resets)
 
+    @staticmethod
+    def _atomic_json_write(path: Path, payload: dict) -> None:
+        descriptor, temporary_name = tempfile.mkstemp(dir=path.parent, prefix=path.stem, suffix=".tmp")
+        temporary = Path(temporary_name)
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+                json.dump(payload, file, ensure_ascii=False, indent=2)
+            atomic_replace(temporary, path)
+        except Exception:
+            temporary.unlink(missing_ok=True)
+            raise
+
+    @queued_account_file
     def list_users(self) -> list[UserAccount]:
         users = self._load_users()
         return sorted(users.values(), key=lambda u: u.created_at)
 
+    @queued_account_file
     def get_by_id(self, user_id: str) -> Optional[UserAccount]:
         return self._load_users().get(user_id)
 
+    @queued_account_file
     def get_by_email(self, email: str) -> Optional[UserAccount]:
         normalized = email.lower().strip()
         for user in self._load_users().values():
@@ -85,6 +111,7 @@ class UserService:
         if normalized in reserved or normalized.startswith(("admin", "administrator", "root", "superadmin", "systemadmin")):
             raise ValueError("nickname is reserved for the system administrator")
 
+    @queued_account_file
     def create_user(
         self,
         *,
@@ -148,6 +175,7 @@ class UserService:
             )
         return user
 
+    @queued_account_file
     def authenticate(self, email: str, password: str) -> Optional[UserAccount]:
         users = self._load_users()
         normalized = email.lower().strip()
@@ -165,6 +193,7 @@ class UserService:
             return user
         return None
 
+    @queued_account_file
     def update_user(
         self,
         user_id: str,
@@ -262,6 +291,7 @@ class UserService:
             result["custom_provider_api_key"] = api_key.strip()[:4096]
         return result
 
+    @queued_account_file
     def update_preferences(self, user_id: str, preferences: dict) -> Optional[UserAccount]:
         users = self._load_users()
         user = users.get(user_id)
@@ -276,6 +306,7 @@ class UserService:
     def reset_preferences(self, user_id: str) -> Optional[UserAccount]:
         return self.update_preferences(user_id, default_preferences())
 
+    @queued_account_file
     def export_preferences(self, user_ids: list[str] | None = None, include_secrets: bool = False) -> dict:
         users = self._load_users()
         selected = user_ids or list(users)
@@ -295,6 +326,7 @@ class UserService:
             "preferences": preferences,
         }
 
+    @queued_account_file
     def import_preferences(self, payload: dict, allowed_user_ids: set[str] | None = None) -> int:
         entries = payload.get("preferences") if isinstance(payload, dict) else None
         if not isinstance(entries, dict):
@@ -310,6 +342,7 @@ class UserService:
         self._save_users(users)
         return updated
 
+    @queued_account_file
     def reset_all_preferences(self) -> int:
         users = self._load_users()
         for user in users.values():
@@ -318,6 +351,7 @@ class UserService:
         self._save_users(users)
         return len(users)
 
+    @queued_account_file
     def delete_user(self, user_id: str) -> bool:
         users = self._load_users()
         if user_id not in users:
@@ -349,6 +383,7 @@ class UserService:
         alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
         return "".join(secrets.choice(alphabet) for _ in range(12))
 
+    @queued_account_file
     def issue_password_reset_token(self, user_id: str, issued_by: str, expires_at: datetime | None = None) -> Optional[dict]:
         user = self.get_by_id(user_id)
         if not user or user.status != UserStatus.ACTIVE:
@@ -370,6 +405,7 @@ class UserService:
         self._save_resets(resets)
         return {**self._public_reset_record(resets[token_id]), "token": token}
 
+    @queued_account_file
     def issue_registration_token(self, issuer: UserAccount, expires_at: datetime | None = None) -> dict:
         if issuer.role != UserRole.ADMIN:
             raise ValueError("administrator access required")
@@ -397,6 +433,7 @@ class UserService:
     def _public_reset_record(self, record: dict) -> dict:
         return {key: value for key, value in record.items() if key != "token_hash"}
 
+    @queued_account_file
     def list_tokens(self, manager: UserAccount) -> list[dict]:
         users = self._load_users()
         records = []
@@ -415,6 +452,7 @@ class UserService:
     def list_password_reset_tokens(self, manager: UserAccount) -> list[dict]:
         return self.list_tokens(manager)
 
+    @queued_account_file
     def revoke_token(self, token_id: str, manager: UserAccount) -> bool:
         resets = self._load_resets()
         record = resets.get(token_id)
@@ -432,11 +470,13 @@ class UserService:
                 self.update_user(issuer.user_id, registration_token_quota=issuer.registration_token_quota + 1)
         return True
 
+    @queued_account_file
     def revoke_password_reset_token(self, token_id: str) -> bool:
         record = self._load_resets().get(token_id)
         issuer = self.get_by_id(record.get("issued_by", "")) if record else None
         return bool(issuer and self.revoke_token(token_id, issuer))
 
+    @queued_account_file
     def consume_registration_token(self, token: str) -> bool:
         expected_hash = hashlib.sha256(self._normalize_reset_token(token).encode()).hexdigest()
         resets = self._load_resets()
@@ -451,6 +491,7 @@ class UserService:
             return True
         return False
 
+    @queued_account_file
     def reset_password(self, email: str, token: str, new_password: str) -> bool:
         user = self.get_by_email(email)
         if not user or user.status != UserStatus.ACTIVE:

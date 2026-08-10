@@ -64,7 +64,7 @@ class ModelConnectionTestRequest(BaseModel):
 
     mode: Literal["9router", "custom"] = "custom"
     protocol: Literal["openai", "openai-chat", "openai-responses", "anthropic", "gemini"] = "openai-chat"
-    endpoint: str = Field(min_length=1, max_length=2048)
+    endpoint: str = Field(default="", max_length=2048)
     api_key: str = Field(default="", max_length=4096)
     models: dict[str, str] = Field(default_factory=dict, max_length=3)
 
@@ -84,7 +84,11 @@ class ModelPromptTestRequest(ModelConnectionTestRequest):
 
 
 def _effective_endpoint(request: ModelConnectionTestRequest) -> str:
-    return settings.ROUTER_ENDPOINT.rstrip("/") if request.mode == "9router" else request.endpoint
+    endpoint = settings.ROUTER_ENDPOINT if request.mode == "9router" else request.endpoint
+    endpoint = endpoint.strip().rstrip("/")
+    if not endpoint:
+        raise HTTPException(status_code=422, detail="Enter an endpoint before fetching models")
+    return endpoint
 
 
 def _personal_ai_config(user_id: str) -> dict:

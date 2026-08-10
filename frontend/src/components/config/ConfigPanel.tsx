@@ -54,7 +54,11 @@ export function ConfigPanel() {
     try {
       const config = await getAllConfig()
       setSections(config.sections)
-      setActiveSection('global')
+      const current = useConfigStore.getState()
+      const currentKey = current.activeModule ? `module:${current.activeSection}` : current.activeSection
+      if (!current.activeSection || !currentKey || !(currentKey in config.sections)) {
+        setActiveSection('global')
+      }
     } catch (err) {
       console.error('Failed to load configuration:', err)
     } finally {

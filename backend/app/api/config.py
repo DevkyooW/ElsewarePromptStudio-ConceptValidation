@@ -92,7 +92,7 @@ class ModelPromptTestRequest(ModelConnectionTestRequest):
 def _effective_endpoint(request: ModelConnectionTestRequest) -> str:
     # Managed 9Router is resolved by the server. An empty endpoint retained in
     # an old personal-provider draft must not replace the internal connection.
-    endpoint = (os.getenv("ROUTER_ENDPOINT") or settings.ROUTER_ENDPOINT) if request.mode == "9router" or not request.endpoint.strip() else request.endpoint
+    endpoint = (os.getenv("ROUTER_ENDPOINT") or settings.ROUTER_ENDPOINT) if request.mode == "9router" else request.endpoint
     endpoint = endpoint.strip().rstrip("/")
     if not endpoint:
         raise HTTPException(status_code=422, detail="Enter an endpoint before fetching models")

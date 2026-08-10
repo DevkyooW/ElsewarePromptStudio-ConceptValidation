@@ -1,3 +1,6 @@
+import pytest
+from fastapi import HTTPException
+
 from app.api.config import ModelConnectionTestRequest, _effective_endpoint
 
 
@@ -15,8 +18,10 @@ def test_router_model_refresh_uses_server_endpoint(monkeypatch) -> None:
     assert _effective_endpoint(request) == "http://9router:20128/v1"
 
 
-def test_empty_stale_custom_endpoint_falls_back_to_server_router(monkeypatch) -> None:
+def test_custom_provider_never_falls_back_to_managed_router(monkeypatch) -> None:
     monkeypatch.setenv("ROUTER_ENDPOINT", "http://9router:20128/v1")
     request = ModelConnectionTestRequest(mode="custom", endpoint="")
 
-    assert _effective_endpoint(request) == "http://9router:20128/v1"
+    with pytest.raises(HTTPException) as error:
+        _effective_endpoint(request)
+    assert error.value.status_code == 422

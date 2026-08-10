@@ -24,9 +24,11 @@ export interface AccountPreferences {
   accent_color: 'clay' | 'sage' | 'mist' | 'mauve' | 'ochre' | 'custom'
   custom_accent_hsl: string
   ai_provider_mode: '9router' | 'custom'
-  custom_provider_protocol: 'openai' | 'anthropic'
+  custom_provider_protocol: 'openai' | 'openai-chat' | 'openai-responses' | 'anthropic' | 'gemini'
   custom_provider_endpoint: string
   custom_provider_api_key: string
+  custom_provider_name: string
+  custom_provider_models: { tier_1: string; tier_2: string; tier_3: string }
   agent_yolo_mode: boolean
   imagegen_mode?: 'default' | 'custom'
   imagegen_endpoint?: string

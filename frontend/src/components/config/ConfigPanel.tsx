@@ -26,6 +26,9 @@ const MODULE_SECTIONS = [
   { id: 'annotation', label: 'Annotation', icon: '🏷️' },
 ]
 
+type LlmProtocol = 'openai' | 'openai-chat' | 'openai-responses' | 'anthropic' | 'gemini'
+const llmProtocol = (value: unknown): LlmProtocol => ['openai', 'openai-chat', 'openai-responses', 'anthropic', 'gemini'].includes(String(value)) ? String(value) as LlmProtocol : 'openai-chat'
+
 export function ConfigPanel() {
   const { t } = useLanguage()
   const user = useAuthStore((state) => state.user)
@@ -234,7 +237,7 @@ function ConfigEditor({ section, isModule, sectionData, onSave }: ConfigEditorPr
     try {
       setConnectionResult(await testModelConnection({
         mode: connection.mode === '9router' ? '9router' : 'custom',
-        protocol: connection.protocol === 'anthropic' ? 'anthropic' : 'openai',
+        protocol: llmProtocol(connection.protocol),
         endpoint: String(connection.endpoint || ''),
         api_key: String(connection.api_key || ''),
         models,
@@ -256,7 +259,7 @@ function ConfigEditor({ section, isModule, sectionData, onSave }: ConfigEditorPr
     const tiers = (data.model_tiers || {}) as Record<string, Record<string, unknown>>
     return {
       mode: connection.mode === '9router' ? '9router' as const : 'custom' as const,
-      protocol: connection.protocol === 'anthropic' ? 'anthropic' as const : 'openai' as const,
+      protocol: llmProtocol(connection.protocol),
       endpoint: String(connection.endpoint || ''),
       api_key: String(connection.api_key || ''),
       models: Object.fromEntries(['tier_1', 'tier_2', 'tier_3'].map((tier) => [tier, String(tiers[tier]?.model || '')])),
@@ -283,20 +286,20 @@ function ConfigEditor({ section, isModule, sectionData, onSave }: ConfigEditorPr
     const tiers = (editedData.model_tiers || {}) as Record<string, Record<string, unknown>>
     const models = Object.fromEntries(['tier_1', 'tier_2', 'tier_3'].map((tier) => [tier, String(tiers[tier]?.model || '')]))
     const model = models.tier_2 || models.tier_1 || models.tier_3
-    if (!model || !window.confirm(t('Zero-token verification could not confirm this model. Send one minimal hello request with a one-token response limit?'))) return
+    if (!model) return
     setIsTestingPrompt(true)
     setPromptResult(null)
     try {
       setPromptResult(await testModelPrompt({
         mode: connection.mode === '9router' ? '9router' : 'custom',
-        protocol: connection.protocol === 'anthropic' ? 'anthropic' : 'openai',
+        protocol: llmProtocol(connection.protocol),
         endpoint: String(connection.endpoint || ''),
         api_key: String(connection.api_key || ''),
         models,
         model,
       }))
     } catch (err: any) {
-      setPromptResult({ responded: false, endpoint: String(connection.endpoint || ''), message: connectionTestError(err, t('Unable to run hello test')) })
+      setPromptResult({ responded: false, endpoint: String(connection.endpoint || ''), message: connectionTestError(err, t('Unable to run zero-token model test')) })
     } finally {
       setIsTestingPrompt(false)
     }
@@ -370,12 +373,12 @@ function ConfigEditor({ section, isModule, sectionData, onSave }: ConfigEditorPr
         <p className="mt-1 text-muted-foreground">{t(connectionResult.message)}</p>
         <p className="mt-2 break-all font-mono text-xs text-muted-foreground">{connectionResult.endpoint}{connectionResult.latency_ms !== undefined ? ` · ${connectionResult.latency_ms} ms` : ''}</p>
         {connectionResult.models && <div className="mt-3 flex flex-wrap gap-2">{connectionResult.models.map((item) => <span key={item.tier} className={cn('rounded-full border px-2 py-1 text-xs', item.available ? 'border-[hsl(var(--success)/0.3)]' : 'border-destructive/30')}><b>{item.tier}</b>: {item.model || t('Not configured')} · {item.available ? t('Available') : t('Not found')}</span>)}</div>}
-        {connectionResult.can_prompt_test && <Button className="mt-3" variant="outline" onClick={handlePromptTest} disabled={isTestingPrompt}>{isTestingPrompt ? <Loader2 className="h-4 w-4 animate-spin" /> : <PlugZap className="h-4 w-4" />}{isTestingPrompt ? t('Testing hello…') : t('Run one-token hello test')}</Button>}
+        {connectionResult.can_prompt_test && <Button className="mt-3" variant="outline" onClick={handlePromptTest} disabled={isTestingPrompt}>{isTestingPrompt ? <Loader2 className="h-4 w-4 animate-spin" /> : <PlugZap className="h-4 w-4" />}{isTestingPrompt ? t('Testing model…') : t('Run zero-token model test')}</Button>}
         <p className="mt-3 text-xs text-muted-foreground">{t('This check only calls the model-list endpoint and does not generate text or consume generation tokens.')}</p>
       </div>}
 
       {promptResult && <div className={cn('rounded-2xl border p-4 text-sm', promptResult.responded ? 'border-[hsl(var(--success)/0.3)] bg-[hsl(var(--success)/0.08)]' : 'border-destructive/30 bg-destructive/10')}>
-        <p className="font-medium">{promptResult.responded ? t('Hello test succeeded') : t('Hello test failed')}</p>
+        <p className="font-medium">{promptResult.responded ? t('Model test succeeded') : t('Model test failed')}</p>
         <p className="mt-1 text-muted-foreground">{t(promptResult.message)}</p>
         {promptResult.preview && <pre className="mt-3 whitespace-pre-wrap rounded-lg border bg-background p-3 text-xs">{promptResult.preview}</pre>}
         <p className="mt-2 break-all font-mono text-xs text-muted-foreground">{promptResult.endpoint}{promptResult.latency_ms !== undefined ? ` · ${promptResult.latency_ms} ms` : ''}</p>
@@ -432,7 +435,7 @@ const ENUM_OPTIONS: Record<string, string[]> = {
   model_tier: ['tier_1', 'tier_2', 'tier_3'],
   score_model_tier: ['tier_1', 'tier_2', 'tier_3'],
   mode: ['9router', 'custom'],
-  protocol: ['openai', 'anthropic'],
+  protocol: ['openai-chat', 'openai-responses', 'anthropic', 'gemini'],
 }
 
 function ModelSelectionEditor({ value, models, loading, error, onRefresh, onChange }: { value: Record<string, Record<string, unknown>>; models: string[]; loading: boolean; error: string | null; onRefresh: () => void; onChange: (value: Record<string, Record<string, unknown>>) => void }) {

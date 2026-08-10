@@ -16,6 +16,8 @@ def default_preferences() -> dict:
         "custom_provider_protocol": "openai",
         "custom_provider_endpoint": "",
         "custom_provider_api_key": "",
+        "custom_provider_name": "Personal LLM provider",
+        "custom_provider_models": {"tier_1": "", "tier_2": "", "tier_3": ""},
         "agent_yolo_mode": False,
         "imagegen_mode": "default",
         "imagegen_endpoint": "",

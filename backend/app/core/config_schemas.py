@@ -106,7 +106,8 @@ class ModelConnectionConfig(BaseModel):
     """The sole model connection shared by every agent engine."""
 
     mode: Literal["9router", "custom"] = "9router"
-    protocol: Literal["openai", "anthropic"] = "openai"
+    name: str = Field(default="LLM provider", max_length=180)
+    protocol: Literal["openai", "openai-chat", "openai-responses", "anthropic", "gemini"] = "openai-chat"
     endpoint: str = "http://localhost:20128/v1"
     api_key: str = ""
 

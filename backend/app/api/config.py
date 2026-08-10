@@ -14,6 +14,7 @@ from ..core.auth import CurrentUser, get_current_user, require_admin
 from ..core.config import settings
 from ..core.config_manager import config_manager
 from ..core.config_schemas import MODULE_SCHEMA_REGISTRY, SCHEMA_REGISTRY
+from ..services.user_service import user_service
 
 router = APIRouter(
     prefix="/api/config",
@@ -62,7 +63,7 @@ class ModelConnectionTestRequest(BaseModel):
     """A no-generation model connection test requested by an administrator."""
 
     mode: Literal["9router", "custom"] = "custom"
-    protocol: Literal["openai", "anthropic"] = "openai"
+    protocol: Literal["openai", "openai-chat", "openai-responses", "anthropic", "gemini"] = "openai-chat"
     endpoint: str = Field(min_length=1, max_length=2048)
     api_key: str = Field(default="", max_length=4096)
     models: dict[str, str] = Field(default_factory=dict, max_length=3)
@@ -86,8 +87,41 @@ def _effective_endpoint(request: ModelConnectionTestRequest) -> str:
     return settings.ROUTER_ENDPOINT.rstrip("/") if request.mode == "9router" else request.endpoint
 
 
+def _personal_ai_config(user_id: str) -> dict:
+    account = user_service.get_by_id(user_id)
+    prefs = account.preferences if account else {}
+    models = prefs.get("custom_provider_models") or {}
+    return {"model_connection": {"mode": prefs.get("ai_provider_mode", "9router"), "name": prefs.get("custom_provider_name", "Personal LLM provider"),
+            "protocol": prefs.get("custom_provider_protocol", "openai-chat"), "endpoint": prefs.get("custom_provider_endpoint", ""),
+            "api_key": prefs.get("custom_provider_api_key", "")},
+            "model_tiers": {tier: {"model": models.get(tier, ""), "max_tokens": limit} for tier, limit in (("tier_1", 4096), ("tier_2", 8192), ("tier_3", 16384))}}
+
+
+def _save_personal_ai_config(user_id: str, data: dict) -> None:
+    connection = data.get("model_connection") or {}
+    tiers = data.get("model_tiers") or {}
+    if connection.get("mode", "custom") == "custom" and not any(str((tiers.get(tier) or {}).get("model", "")).strip() for tier in ("tier_1", "tier_2", "tier_3")):
+        raise HTTPException(status_code=422, detail="At least one model is required for a custom LLM provider")
+    user_service.update_preferences(user_id, {
+        "ai_provider_mode": connection.get("mode", "custom"),
+        "custom_provider_name": connection.get("name", "Personal LLM provider"),
+        "custom_provider_protocol": connection.get("protocol", "openai-chat"),
+        "custom_provider_endpoint": connection.get("endpoint", ""),
+        "custom_provider_api_key": connection.get("api_key", ""),
+        "custom_provider_models": {
+            tier: (tiers.get(tier) or {}).get("model", "")
+            for tier in ("tier_1", "tier_2", "tier_3")
+        },
+    })
+
+
 def _models_url(endpoint: str) -> str:
     return f"{endpoint}/models" if endpoint.endswith("/v1") else f"{endpoint}/v1/models"
+
+
+def _protocol_models_url(endpoint: str, protocol: str) -> str:
+    if protocol == "gemini": return f"{endpoint}/models" if endpoint.endswith("/v1beta") else f"{endpoint}/v1beta/models"
+    return _models_url(endpoint)
 
 
 def _model_headers(request: ModelConnectionTestRequest) -> dict[str, str]:
@@ -96,6 +130,8 @@ def _model_headers(request: ModelConnectionTestRequest) -> dict[str, str]:
         if request.api_key:
             headers["x-api-key"] = request.api_key
         headers["anthropic-version"] = "2023-06-01"
+    elif request.protocol == "gemini":
+        if request.api_key: headers["x-goog-api-key"] = request.api_key
     elif request.api_key:
         headers["Authorization"] = f"Bearer {request.api_key}"
     return headers
@@ -111,6 +147,7 @@ async def get_all_config(current_user: CurrentUser = Depends(get_current_user)):
         all_config = config_manager.load_all()
         if not current_user.is_admin():
             all_config = {section: data for section, data in all_config.items() if section not in ADMIN_ONLY_SECTIONS}
+            all_config["ai"] = _personal_ai_config(current_user.user_id)
         return {
             "sections": all_config,
             "files": _visible_config_files(current_user),
@@ -138,7 +175,7 @@ async def get_config_guide():
 async def get_section(section: str, module: Optional[str] = None, current_user: CurrentUser = Depends(get_current_user)):
     _require_section_access(section, current_user, module)
     """Get a single config section."""
-    data = config_manager.load_section(section, module)
+    data = _personal_ai_config(current_user.user_id) if section == "ai" and not current_user.is_admin() and module is None else config_manager.load_section(section, module)
     if not data:
         # Check if schema exists (section is valid but file may be empty)
         if module:
@@ -166,13 +203,18 @@ async def save_section(
     section: str,
     request: ConfigSaveRequest,
     module: Optional[str] = None,
-    _: CurrentUser = Depends(require_admin),
+    current_user: CurrentUser = Depends(get_current_user),
 ):
     """
     Save a config section.
     Validates against schema before saving.
     Creates backup of previous version.
     """
+    if section == "ai" and module is None and not current_user.is_admin():
+        _save_personal_ai_config(current_user.user_id, request.data)
+        return {"status": "saved", "section": section, "module": module}
+    if not current_user.is_admin():
+        raise HTTPException(status_code=403, detail="Administrator access required")
     # Check schema exists
     if module:
         schema = MODULE_SCHEMA_REGISTRY.get(module)
@@ -236,11 +278,11 @@ async def validate_config(request: ValidationRequest, current_user: CurrentUser 
 @router.post("/ai/test-connection")
 async def test_ai_connection(
     request: ModelConnectionTestRequest,
-    _: CurrentUser = Depends(require_admin),
+    _: CurrentUser = Depends(get_current_user),
 ):
     """Validate endpoint, credentials, and configured model IDs without generation."""
     endpoint = _effective_endpoint(request)
-    models_url = _models_url(endpoint)
+    models_url = _protocol_models_url(endpoint, request.protocol)
     headers = _model_headers(request)
 
     started = perf_counter()
@@ -260,7 +302,9 @@ async def test_ai_connection(
 
     try:
         payload = response.json()
-        available_models = {str(item.get("id")) for item in payload.get("data", []) if isinstance(item, dict) and item.get("id")}
+        items = payload.get("models", []) if request.protocol == "gemini" else payload.get("data", [])
+        available_models = {str(item.get("name") if request.protocol == "gemini" else item.get("id")) for item in items if isinstance(item, dict) and (item.get("name") or item.get("id"))}
+        available_models |= {item.removeprefix("models/") for item in available_models}
     except ValueError:
         available_models = set()
     configured_models = {tier: model for tier, model in request.models.items() if model.strip()}
@@ -278,7 +322,7 @@ async def test_ai_connection(
     return {
         "connected": True,
         "models_verified": models_verified,
-        "can_prompt_test": bool(configured_models) and (not models_verified or not all(item["available"] for item in checks)),
+        "can_prompt_test": bool(configured_models),
         "status_code": response.status_code,
         "latency_ms": latency_ms,
         "endpoint": models_url,
@@ -290,11 +334,11 @@ async def test_ai_connection(
 @router.post("/ai/models")
 async def list_ai_models(
     request: ModelConnectionTestRequest,
-    _: CurrentUser = Depends(require_admin),
+    _: CurrentUser = Depends(get_current_user),
 ):
     """List models using the selected provider protocol without generating tokens."""
     endpoint = _effective_endpoint(request)
-    url = _models_url(endpoint)
+    url = _protocol_models_url(endpoint, request.protocol)
     started = perf_counter()
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(15.0), follow_redirects=True) as client:
@@ -309,7 +353,8 @@ async def list_ai_models(
         return {"success": False, "models": [], "endpoint": url, "status_code": response.status_code, "latency_ms": latency_ms, "message": "The model service did not return a model list"}
     try:
         payload = response.json()
-        models = sorted({str(item.get("id")) for item in payload.get("data", []) if isinstance(item, dict) and item.get("id")}, key=str.casefold)
+        items = payload.get("models", []) if request.protocol == "gemini" else payload.get("data", [])
+        models = sorted({str(item.get("name") if request.protocol == "gemini" else item.get("id")).removeprefix("models/") for item in items if isinstance(item, dict) and (item.get("name") or item.get("id"))}, key=str.casefold)
     except ValueError:
         models = []
     if not models:
@@ -320,52 +365,27 @@ async def list_ai_models(
 @router.post("/ai/test-prompt")
 async def test_ai_prompt(
     request: ModelPromptTestRequest,
-    _: CurrentUser = Depends(require_admin),
+    _: CurrentUser = Depends(get_current_user),
 ):
-    """Run one explicit, minimal hello request after zero-token verification is unavailable."""
+    """Verify a concrete model through metadata only; never generate or consume tokens."""
     endpoint = _effective_endpoint(request)
-    headers = {"Content-Type": "application/json", "Accept": "application/json"}
-    if request.protocol == "anthropic":
-        if request.api_key:
-            headers["x-api-key"] = request.api_key
-        headers["anthropic-version"] = "2023-06-01"
-        url = f"{endpoint}/messages" if endpoint.endswith("/v1") else f"{endpoint}/v1/messages"
-        payload = {"model": request.model, "max_tokens": 1, "messages": [{"role": "user", "content": "hello"}]}
-    else:
-        url = f"{endpoint}/chat/completions" if endpoint.endswith("/v1") else f"{endpoint}/v1/chat/completions"
-        if request.api_key:
-            headers["Authorization"] = f"Bearer {request.api_key}"
-        payload = {
-            "model": request.model,
-            "messages": [{"role": "user", "content": "hello"}],
-            "max_tokens": 1,
-            "temperature": 0,
-            "stream": False,
-            "reasoning_effort": "none",
-        }
+    model = request.model.removeprefix("models/")
+    if request.protocol == "gemini": url = f"{endpoint}/models/{model}" if endpoint.endswith("/v1beta") else f"{endpoint}/v1beta/models/{model}"
+    else: url = f"{_models_url(endpoint)}/{model}"
 
     started = perf_counter()
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(15.0), follow_redirects=True) as client:
-            response = await client.post(url, json=payload, headers=headers)
+            response = await client.get(url, headers=_model_headers(request))
     except httpx.TimeoutException:
-        return {"responded": False, "message": "Hello test timed out after 15 seconds", "endpoint": url}
+        return {"responded": False, "message": "Zero-token model test timed out after 15 seconds", "endpoint": url}
     except httpx.HTTPError as error:
         return {"responded": False, "message": f"Hello test failed: {error.__class__.__name__}", "endpoint": url}
 
     latency_ms = round((perf_counter() - started) * 1000)
     if not response.is_success:
-        return {"responded": False, "status_code": response.status_code, "latency_ms": latency_ms, "endpoint": url, "message": "The model service rejected the hello test"}
-    try:
-        body = response.json()
-        if request.protocol == "anthropic":
-            preview = "".join(str(block.get("text", "")) for block in body.get("content", []) if isinstance(block, dict)).strip()
-        else:
-            content = (body.get("choices") or [{}])[0].get("message", {}).get("content", "")
-            preview = content if isinstance(content, str) else str(content)
-    except ValueError:
-        preview = ""
-    return {"responded": True, "status_code": response.status_code, "latency_ms": latency_ms, "endpoint": url, "preview": preview[:120], "message": "The model returned a response to the one-token hello test"}
+        return {"responded": False, "status_code": response.status_code, "latency_ms": latency_ms, "endpoint": url, "message": "The model metadata test was rejected"}
+    return {"responded": True, "status_code": response.status_code, "latency_ms": latency_ms, "endpoint": url, "preview": request.model, "message": "The model is callable according to its metadata endpoint; zero tokens were generated"}
 
 
 # ==================== Conflict Resolution ====================

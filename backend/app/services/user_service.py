@@ -232,8 +232,16 @@ class UserService:
         if isinstance(preferences.get("agent_yolo_mode"), bool):
             result["agent_yolo_mode"] = preferences["agent_yolo_mode"]
         protocol = preferences.get("custom_provider_protocol")
-        if protocol in {"openai", "anthropic"}:
+        if protocol in {"openai", "openai-chat", "openai-responses", "anthropic", "gemini"}:
             result["custom_provider_protocol"] = protocol
+        provider_name = preferences.get("custom_provider_name")
+        if isinstance(provider_name, str):
+            result["custom_provider_name"] = provider_name.strip()[:180]
+        models = preferences.get("custom_provider_models")
+        if isinstance(models, dict):
+            result["custom_provider_models"] = {
+                tier: str(models.get(tier, "")).strip()[:512] for tier in ("tier_1", "tier_2", "tier_3")
+            }
         endpoint = preferences.get("custom_provider_endpoint")
         if isinstance(endpoint, str):
             result["custom_provider_endpoint"] = endpoint.strip()[:2048]

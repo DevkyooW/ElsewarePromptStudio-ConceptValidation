@@ -135,7 +135,7 @@ export async function resolveConflict(section: string, useFile: boolean): Promis
 
 export async function testModelConnection(data: {
   mode: '9router' | 'custom'
-  protocol: 'openai' | 'anthropic'
+  protocol: 'openai' | 'openai-chat' | 'openai-responses' | 'anthropic' | 'gemini'
   endpoint: string
   api_key: string
   models: Record<string, string>
@@ -146,7 +146,7 @@ export async function testModelConnection(data: {
 
 export async function testModelPrompt(data: {
   mode: '9router' | 'custom'
-  protocol: 'openai' | 'anthropic'
+  protocol: 'openai' | 'openai-chat' | 'openai-responses' | 'anthropic' | 'gemini'
   endpoint: string
   api_key: string
   models: Record<string, string>
@@ -158,7 +158,7 @@ export async function testModelPrompt(data: {
 
 export async function listModelOptions(data: {
   mode: '9router' | 'custom'
-  protocol: 'openai' | 'anthropic'
+  protocol: 'openai' | 'openai-chat' | 'openai-responses' | 'anthropic' | 'gemini'
   endpoint: string
   api_key: string
   models: Record<string, string>

@@ -1,8 +1,10 @@
+import { useEffect, useState } from 'react'
 import { Card, CardContent } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
 import { FileText, Settings, Database, Cpu, ArrowRight, Sparkles, BarChart3, Wand2 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useLanguage } from '@/i18n/LanguageProvider'
+import { getMyLlmUsage, type LlmUsageSummary } from '@/api/system'
 
 const stats = [
   {
@@ -39,16 +41,17 @@ const stats = [
   },
 ]
 
-const steps = [
-  { n: 1, text: 'Configure system settings and modules' },
-  { n: 2, text: 'Create a project and import scripts' },
-  { n: 3, text: 'Generate structured prompts with AI' },
-  { n: 4, text: 'Annotate, edit, and compare prompts' },
-  { n: 5, text: 'Export refined data for fine-tuning' },
-]
+const formatTokens = (value: number) => value >= 1_000_000 ? `${(value / 1_000_000).toFixed(2)}M` : value >= 1_000 ? `${(value / 1_000).toFixed(1)}K` : String(value)
 
 export function Dashboard() {
   const { t } = useLanguage()
+  const [usagePeriod, setUsagePeriod] = useState<LlmUsageSummary['period']>('total')
+  const [usage, setUsage] = useState<LlmUsageSummary>({ period: 'total', calls: 0, input_tokens: 0, output_tokens: 0, models: [] })
+  useEffect(() => { getMyLlmUsage(usagePeriod).then(setUsage).catch(() => undefined) }, [usagePeriod])
+  const modelTotal = Math.max(1, usage.models.reduce((sum, item) => sum + item.calls, 0))
+  const colors = ['hsl(var(--primary))', '#22c55e', '#f59e0b', '#8b5cf6', '#06b6d4']
+  let angle = 0
+  const pie = usage.models.length ? `conic-gradient(${usage.models.map((item, index) => { const start = angle; angle += item.calls / modelTotal * 360; return `${colors[index % colors.length]} ${start}deg ${angle}deg` }).join(',')})` : 'hsl(var(--muted))'
   return (
     <div className="space-y-10">
       {/* HERO — echoes MiniMax's centered, big-title hero with a gradient banner */}
@@ -140,29 +143,19 @@ export function Dashboard() {
 
       {/* QUICK ACTIONS + GETTING STARTED */}
       <section className="grid gap-5 lg:grid-cols-5">
-        <Card interactiveLg className="lg:col-span-3">
+        <Card className="lg:col-span-3">
           <CardContent className="p-8">
-            <div className="mb-6 flex items-center gap-3">
+            <div className="mb-6 flex flex-wrap items-center gap-3">
               <span className="grid h-9 w-9 place-items-center rounded-xl bg-primary/10 text-primary">
                 <Sparkles className="h-4 w-4" />
               </span>
               <h3 className="text-lg font-semibold tracking-tight">
-                {t('Getting started')}
+                {t('Personal token usage')}
               </h3>
+              <div className="ml-auto flex flex-wrap gap-1">{(['total', 'day', 'week', 'month'] as const).map((period) => <Button size="sm" variant={usagePeriod === period ? 'default' : 'outline'} key={period} onClick={() => setUsagePeriod(period)}>{t(period === 'total' ? 'Total' : period === 'day' ? 'Daily' : period === 'week' ? 'Weekly' : 'Monthly')}</Button>)}</div>
             </div>
-            <ol className="space-y-3">
-              {steps.map((step) => (
-                <li
-                  key={step.n}
-                  className="group flex items-start gap-3 rounded-xl px-3 py-2.5 transition-colors hover:bg-accent"
-                >
-                  <span className="mt-0.5 grid h-6 w-6 flex-shrink-0 place-items-center rounded-full bg-primary/10 text-xs font-semibold text-primary transition-transform group-hover:scale-110">
-                    {step.n}
-                  </span>
-                  <span className="text-sm leading-relaxed">{t(step.text)}</span>
-                </li>
-              ))}
-            </ol>
+            <div className="grid gap-5 sm:grid-cols-3"><div className="rounded-xl border p-4"><p className="text-xs text-muted-foreground">{t('LLM calls')}</p><p className="mt-1 text-2xl font-bold">{usage.calls}</p></div><div className="rounded-xl border p-4"><p className="text-xs text-muted-foreground">{t('Input tokens')}</p><p className="mt-1 text-2xl font-bold">{formatTokens(usage.input_tokens)}</p></div><div className="rounded-xl border p-4"><p className="text-xs text-muted-foreground">{t('Output tokens')}</p><p className="mt-1 text-2xl font-bold">{formatTokens(usage.output_tokens)}</p></div></div>
+            <div className="mt-6 flex flex-wrap items-center gap-6"><div className="h-36 w-36 shrink-0 rounded-full" style={{ background: pie }} aria-label={t('Model usage share')} /><div className="min-w-0 flex-1 space-y-2">{usage.models.length ? usage.models.map((item, index) => <div className="flex items-center gap-2 text-sm" key={item.model}><span className="h-3 w-3 rounded-full" style={{ background: colors[index % colors.length] }} /><span className="min-w-0 flex-1 truncate">{item.model}</span><span>{Math.round(item.calls / modelTotal * 100)}%</span></div>) : <p className="text-sm text-muted-foreground">{t('No LLM usage in this period.')}</p>}</div></div>
           </CardContent>
         </Card>
 

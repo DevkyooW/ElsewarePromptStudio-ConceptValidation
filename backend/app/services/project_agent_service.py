@@ -25,6 +25,7 @@ from .skill_runtime_service import skill_runtime_service
 from .vfx_library_service import vfx_library_service
 from .user_service import user_service
 from .workspace_service import workspace_service
+from .llm_usage_service import llm_usage_service
 
 logger = logging.getLogger(__name__)
 
@@ -234,21 +235,26 @@ class ProjectAgentService:
             for item in skill_runtime_service.list()
         ]
 
-    def _model_connection(self) -> dict[str, str]:
+    def _model_connection(self, user_id: str | None = None) -> dict[str, str]:
         """Return the only model connection Agent engines are allowed to use."""
         ai = config_manager.load_section("ai")
         connection = ai.get("model_connection") or ai.get("router", {})
+        account = user_service.get_by_id(user_id) if user_id else None
+        preferences = account.preferences if account else {}
+        personal = bool(account and account.role != UserRole.ADMIN and preferences.get("ai_provider_mode") == "custom")
+        personal_models = preferences.get("custom_provider_models") or {}
         mode = str(connection.get("mode", "9router"))
         configured_endpoint = str(connection.get("endpoint", settings.ROUTER_ENDPOINT)).rstrip("/")
         # Settings may use localhost for host/browser access. Containers reach
         # the same managed 9router through the deployment-only service address.
         runtime_endpoint = os.getenv("ROUTER_ENDPOINT", "").rstrip("/") if mode == "9router" else ""
         return {
-            "id": mode,
-            "protocol": str(connection.get("protocol", settings.ROUTER_PROTOCOL)),
-            "base_url": runtime_endpoint or configured_endpoint,
-            "api_key": str(connection.get("api_key") or settings.ROUTER_API_KEY or ""),
-            "model": str(ai.get("model_tiers", {}).get("tier_2", {}).get("model") or settings.TIER_2_MODEL),
+            "id": str(preferences.get("custom_provider_name") or "personal") if personal else mode,
+            "protocol": str(preferences.get("custom_provider_protocol") or "openai-chat") if personal else str(connection.get("protocol", settings.ROUTER_PROTOCOL)),
+            "base_url": str(preferences.get("custom_provider_endpoint") or "").rstrip("/") if personal else runtime_endpoint or configured_endpoint,
+            "api_key": str(preferences.get("custom_provider_api_key") or "") if personal else str(connection.get("api_key") or settings.ROUTER_API_KEY or ""),
+            "model": str(personal_models.get("tier_2") or personal_models.get("tier_1") or personal_models.get("tier_3") or "") if personal else str(ai.get("model_tiers", {}).get("tier_2", {}).get("model") or settings.TIER_2_MODEL),
+            "user_id": user_id or "",
         }
 
     def available_engines(self) -> list[dict[str, str]]:
@@ -261,6 +267,10 @@ class ProjectAgentService:
             if agents.get(key, {}).get("enabled", False):
                 engines.append({"id": engine_id, "label": label})
         return engines
+
+    def _model_connection_for_run(self, project_id: str, run_id: str | None) -> dict[str, str]:
+        run = self.get_run(project_id, run_id) if run_id else None
+        return self._model_connection(run.get("created_by") if run else None)
 
     def selected_engine(self) -> str:
         """Return the single system-selected engine; never silently fall back."""
@@ -287,7 +297,7 @@ class ProjectAgentService:
         prompt: str = "",
     ) -> dict[str, Any]:
         engine = self.selected_engine()
-        provider = self._model_connection()
+        provider = self._model_connection(created_by)
         if not provider["base_url"] or not provider["model"]:
             raise AgentProviderError("Configure the system model connection and tier 2 model first")
         language, contract_text, contract = project_contract_service.render(project_id)
@@ -575,7 +585,7 @@ class ProjectAgentService:
         script = (revision or workspace["script"]).get("content", "").strip()
         if not script:
             raise ValueError("Save a script before starting the Script Analysis skill")
-        provider = self._model_connection()
+        provider = self._model_connection_for_run(project_id, run_id)
         if not provider["base_url"] or not provider["model"]:
             raise AgentProviderError("Configure the system model connection and tier 2 model first")
         selected_engine = self.selected_engine()
@@ -702,7 +712,7 @@ class ProjectAgentService:
         ]
         if not scenes:
             raise ValueError("Run scene analysis before starting the Shot Design skill")
-        provider = self._model_connection()
+        provider = self._model_connection_for_run(project_id, run_id)
         if not provider["base_url"] or not provider["model"]:
             raise AgentProviderError("Configure the system model connection and tier 2 model first")
         selected_engine = self.selected_engine()
@@ -822,7 +832,7 @@ class ProjectAgentService:
         ]
         if not scenes:
             raise ValueError("Run shot design before starting the Prompt Generation skill")
-        provider = self._model_connection()
+        provider = self._model_connection_for_run(project_id, run_id)
         if not provider["base_url"] or not provider["model"]:
             raise AgentProviderError("Configure the system model connection and tier 2 model first")
         selected_engine = self.selected_engine()
@@ -926,7 +936,7 @@ class ProjectAgentService:
         emit = on_output or (lambda _content: None)
         current_language, _contract_text, _contract = project_contract_service.render(project_id)
         language = working_language or current_language
-        provider = self._model_connection()
+        provider = self._model_connection_for_run(project_id, run_id)
         if not provider["base_url"] or not provider["model"]:
             raise AgentProviderError("Configure the system model connection and tier 2 model first")
         selected_engine = self.selected_engine()
@@ -982,7 +992,7 @@ class ProjectAgentService:
         }
 
     async def refine_prompt(self, project_id: str, prompt: str) -> tuple[str, str]:
-        provider = self._model_connection()
+        provider = self._model_connection_for_run(project_id, run_id)
         if not provider["base_url"] or not provider["model"]:
             raise AgentProviderError("Configure the system model connection and tier 2 model first")
         _language, project_contract = self._project_contract(project_id)
@@ -1028,11 +1038,19 @@ class ProjectAgentService:
         if response.status_code >= 400:
             detail = response.json().get("error", "OpenCode Runner request failed") if response.headers.get("content-type", "").startswith("application/json") else response.text
             raise AgentProviderError(f"OpenCode Runner returned HTTP {response.status_code}: {detail}")
-        result = response.json().get("result")
+        response_body = response.json()
+        result = response_body.get("result")
         if structured and not isinstance(result, dict):
             raise AgentProviderError("OpenCode did not return validated structured output")
         if not structured and not isinstance(result, str):
             raise AgentProviderError("OpenCode did not return text output")
+        usage = response_body.get("usage") or {}
+        llm_usage_service.record(
+            provider.get("user_id", ""),
+            provider["model"],
+            usage.get("input_tokens", usage.get("prompt_tokens", 0)),
+            usage.get("output_tokens", usage.get("completion_tokens", 0)),
+        )
         return result
 
     async def _cancel_opencode_run(self, run_id: str) -> None:
@@ -1046,11 +1064,12 @@ class ProjectAgentService:
 
     async def _complete(self, provider: dict[str, str], system: str, script: str, openai_payload: dict[str, Any], on_chunk: Callable[[str], None]) -> str:
         headers = {"Content-Type": "application/json"}
-        if provider["protocol"] == "anthropic":
+        protocol = provider["protocol"]
+        base = provider["base_url"].rstrip("/")
+        if protocol == "anthropic":
             if provider["api_key"]:
                 headers["x-api-key"] = provider["api_key"]
             headers["anthropic-version"] = "2023-06-01"
-            base = provider["base_url"].rstrip("/")
             url = f"{base}/messages" if base.endswith("/v1") else f"{base}/v1/messages"
             payload = {
                 "model": provider["model"],
@@ -1063,15 +1082,43 @@ class ProjectAgentService:
                 response = await client.post(url, json=payload, headers=headers)
             if response.status_code >= 400:
                 raise AgentProviderError(f"{provider['id']} returned HTTP {response.status_code}")
-            content = "".join(block.get("text", "") for block in response.json().get("content", []) if block.get("type") == "text")
+            body = response.json()
+            content = "".join(block.get("text", "") for block in body.get("content", []) if block.get("type") == "text")
+            usage = body.get("usage", {})
+            llm_usage_service.record(provider.get("user_id", ""), provider["model"], usage.get("input_tokens", 0), usage.get("output_tokens", 0))
             on_chunk(content)
             return content
+        if protocol == "gemini":
+            if provider["api_key"]: headers["x-goog-api-key"] = provider["api_key"]
+            model = provider["model"].removeprefix("models/")
+            url = f"{base}/models/{model}:generateContent" if base.endswith("/v1beta") else f"{base}/v1beta/models/{model}:generateContent"
+            payload = {"systemInstruction": {"parts": [{"text": system}]}, "contents": [{"role": "user", "parts": [{"text": script}]}],
+                       "generationConfig": {"temperature": 0.2, "maxOutputTokens": 4096}}
+            async with httpx.AsyncClient(timeout=90) as client: response = await client.post(url, json=payload, headers=headers)
+            if response.status_code >= 400: raise AgentProviderError(f"{provider['id']} returned HTTP {response.status_code}")
+            body = response.json(); content = "".join(part.get("text", "") for candidate in body.get("candidates", []) for part in candidate.get("content", {}).get("parts", []))
+            usage = body.get("usageMetadata", {})
+            llm_usage_service.record(provider.get("user_id", ""), provider["model"], usage.get("promptTokenCount", 0), usage.get("candidatesTokenCount", 0))
+            on_chunk(content); return content
         if provider["api_key"]:
             headers["Authorization"] = f"Bearer {provider['api_key']}"
+        if protocol == "openai-responses":
+            url = f"{base}/responses" if base.endswith("/v1") else f"{base}/v1/responses"
+            payload = {"model": provider["model"], "instructions": system, "input": script, "max_output_tokens": 4096}
+            async with httpx.AsyncClient(timeout=90) as client: response = await client.post(url, json=payload, headers=headers)
+            if response.status_code >= 400: raise AgentProviderError(f"{provider['id']} returned HTTP {response.status_code}")
+            body = response.json(); content = str(body.get("output_text") or "")
+            if not content: content = "".join(item.get("text", "") for output in body.get("output", []) for item in output.get("content", []) if item.get("type") in {"output_text", "text"})
+            usage = body.get("usage", {})
+            llm_usage_service.record(provider.get("user_id", ""), provider["model"], usage.get("input_tokens", 0), usage.get("output_tokens", 0))
+            on_chunk(content); return content
         payload = {**openai_payload, "stream": True}
+        payload["stream_options"] = {"include_usage": True}
         chunks: list[str] = []
+        usage: dict[str, int] = {}
         async with httpx.AsyncClient(timeout=90) as client:
-            async with client.stream("POST", f"{provider['base_url']}/chat/completions", json=payload, headers=headers) as response:
+            url = f"{base}/chat/completions" if base.endswith("/v1") else f"{base}/v1/chat/completions"
+            async with client.stream("POST", url, json=payload, headers=headers) as response:
                 if response.status_code >= 400:
                     raise AgentProviderError(f"{provider['id']} returned HTTP {response.status_code}")
                 async for line in response.aiter_lines():
@@ -1081,12 +1128,15 @@ class ProjectAgentService:
                     if data == "[DONE]":
                         break
                     try:
-                        delta = json.loads(data)["choices"][0].get("delta", {}).get("content", "")
+                        event = json.loads(data)
+                        if event.get("usage"): usage = event["usage"]
+                        delta = (event.get("choices") or [{}])[0].get("delta", {}).get("content", "")
                     except (json.JSONDecodeError, KeyError, IndexError):
                         continue
                     if delta:
                         chunks.append(delta)
                         on_chunk(delta)
+        llm_usage_service.record(provider.get("user_id", ""), provider["model"], usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0))
         return "".join(chunks)
 
     @staticmethod

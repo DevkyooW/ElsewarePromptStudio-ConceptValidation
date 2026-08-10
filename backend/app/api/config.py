@@ -72,6 +72,10 @@ class ModelConnectionTestRequest(BaseModel):
     @classmethod
     def endpoint_must_be_http(cls, value: str) -> str:
         normalized = value.strip().rstrip("/")
+        # 9Router requests deliberately send an empty form endpoint because
+        # _effective_endpoint resolves the server-managed router URL later.
+        if not normalized:
+            return ""
         if not normalized.startswith(("https://", "http://")):
             raise ValueError("Endpoint must start with http:// or https://")
         return normalized

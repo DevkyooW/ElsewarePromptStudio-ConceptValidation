@@ -206,10 +206,6 @@ function ConfigEditor({ section, isModule, sectionData, onSave }: ConfigEditorPr
     setModelListError(null)
   }, [section, isModule, sectionData])
 
-  useEffect(() => {
-    if (section === 'ai' && !isModule && Object.keys(sectionData).length > 0) loadModelOptions(sectionData)
-  }, [section, isModule, sectionData])
-
   async function handleSave() {
     setIsSaving(true)
     setMessage(null)

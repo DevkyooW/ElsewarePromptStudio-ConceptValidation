@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 from pathlib import Path
 import tempfile
+from uuid import UUID
 
 from ..core.auth import CurrentUser, get_current_user
 from ..models.project import ProjectCapability, ProjectMemberRole
@@ -100,6 +101,7 @@ def _serialize_project(project):
     data["storage_bytes"] = project_service.storage_bytes(project.project_id)
     data["member_profiles"] = {
         user_id: {
+            "user_id": account.user_id,
             "username": account.username,
             "nickname": account.nickname,
             "email": account.email,
@@ -227,14 +229,14 @@ async def add_member(
 @router.put("/{project_id}/members/{user_id}")
 async def update_member(
     project_id: str,
-    user_id: str,
+    user_id: UUID,
     request: ProjectMemberUpdateRequest,
     current_user: CurrentUser = Depends(get_current_user),
 ):
     project = _get_visible_project(project_id, current_user)
     if not project_service.can_manage_members(project, current_user.user_id, _role(current_user)):
         raise HTTPException(status_code=403, detail="Only project owners can manage members")
-    updated = project_service.update_member(project_id, user_id=user_id, role=request.role, capabilities=request.capabilities)
+    updated = project_service.update_member(project_id, user_id=str(user_id), role=request.role, capabilities=request.capabilities)
     if not updated:
         raise HTTPException(status_code=404, detail="Member not found")
     return {"status": "member_updated", "project": _serialize_project(updated)}
@@ -243,14 +245,14 @@ async def update_member(
 @router.delete("/{project_id}/members/{user_id}")
 async def remove_member(
     project_id: str,
-    user_id: str,
+    user_id: UUID,
     current_user: CurrentUser = Depends(get_current_user),
 ):
     project = _get_visible_project(project_id, current_user)
     if not project_service.can_manage_members(project, current_user.user_id, _role(current_user)):
         raise HTTPException(status_code=403, detail="Only project owners can manage members")
     try:
-        updated = project_service.remove_member(project_id, user_id)
+        updated = project_service.remove_member(project_id, str(user_id))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     if not updated:

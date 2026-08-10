@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -8,6 +9,43 @@ from backend.app.services.agent_run_store import AgentRunStore
 from backend.app.services.project_contract_service import ProjectContractService
 from backend.app.services.skill_runtime_service import SkillRuntimeService
 from backend.app.services.workspace_service import BreakdownConfirmationRequired, WorkspaceService
+from backend.app.models.project import Project
+from backend.app.models.user import UserAccount
+from backend.app.services.project_service import ProjectService
+
+
+class ProjectMemberIdentityTests(unittest.TestCase):
+    def test_legacy_member_dictionary_key_is_replaced_by_immutable_user_uuid(self) -> None:
+        account_uuid = "59c73763-9ee7-4456-87a3-1776e2677494"
+        project = Project.from_dict({
+            "project_id": "7dc090dc-52ae-4c4e-941f-14544193d653",
+            "owner_id": "owner@example.com",
+            "members": {
+                "owner@example.com": {"user_id": account_uuid, "role": "owner", "capabilities": []},
+            },
+        })
+
+        self.assertEqual(project.owner_id, account_uuid)
+        self.assertEqual(list(project.members), [account_uuid])
+        self.assertEqual(project.members[account_uuid].user_id, account_uuid)
+
+    def test_legacy_email_membership_is_migrated_and_removed_by_uuid(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            service = ProjectService(directory)
+            account = UserAccount(user_id="59c73763-9ee7-4456-87a3-1776e2677494", email="member@example.com")
+            service.index_file.parent.mkdir(parents=True)
+            service.index_file.write_text(json.dumps({"project-1": {
+                "project_id": "project-1", "owner_id": "owner-id", "members": {
+                    "owner-id": {"user_id": "owner-id", "role": "owner"},
+                    "member@example.com": {"user_id": "member@example.com", "role": "editor"},
+                },
+            }}), encoding="utf-8")
+            with patch("backend.app.services.project_service.user_service.list_users", return_value=[account]):
+                project = service.get_project("project-1")
+                self.assertIn(account.user_id, project.members)
+                removed = service.remove_member("project-1", account.user_id)
+
+            self.assertNotIn(account.user_id, removed.members)
 
 
 class SourceRevisionTests(unittest.TestCase):

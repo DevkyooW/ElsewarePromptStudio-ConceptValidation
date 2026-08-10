@@ -27,10 +27,33 @@ class ProjectService:
             return {}
         with self.index_file.open("r", encoding="utf-8") as f:
             raw = json.load(f)
-        return {
+        projects = {
             project_id: Project.from_dict(data)
             for project_id, data in raw.items()
         }
+        accounts = user_service.list_users()
+        by_id = {account.user_id: account for account in accounts}
+        by_email = {account.email.casefold(): account for account in accounts}
+        changed = False
+        for project in projects.values():
+            normalized_members: dict[str, ProjectMember] = {}
+            aliases: dict[str, str] = {}
+            for stored_id, member in project.members.items():
+                account = by_id.get(member.user_id) or by_id.get(stored_id) or by_email.get(member.user_id.casefold()) or by_email.get(stored_id.casefold())
+                account_uuid = account.user_id if account else member.user_id or stored_id
+                member.user_id = account_uuid
+                normalized_members[account_uuid] = member
+                aliases[stored_id] = account_uuid
+                changed = changed or stored_id != account_uuid
+            next_owner = aliases.get(project.owner_id, project.owner_id)
+            owner_account = by_id.get(next_owner) or by_email.get(next_owner.casefold())
+            next_owner = owner_account.user_id if owner_account else next_owner
+            changed = changed or project.owner_id != next_owner
+            project.owner_id = next_owner
+            project.members = normalized_members
+        if changed:
+            self._save_projects(projects)
+        return projects
 
     def _save_projects(self, projects: dict[str, Project]) -> None:
         self.index_file.parent.mkdir(parents=True, exist_ok=True)

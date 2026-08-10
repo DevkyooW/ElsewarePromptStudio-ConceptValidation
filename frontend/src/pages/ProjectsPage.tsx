@@ -254,11 +254,11 @@ function CollaboratorModal({ project, onClose, onChanged }: { project: Project; 
   async function remove(member: ProjectMember) { if (!window.confirm(t('Remove this collaborator?'))) return; try { await removeProjectMember(project.project_id, member.user_id); await onChanged() } catch (err: any) { setError(err.response?.data?.detail || t('Failed to remove collaborator')) } }
   return <Modal title={t('Collaborators')} onClose={onClose}><div className="space-y-5">{error && <p className="text-sm text-destructive">{error}</p>}
     <form className="space-y-3 border-b pb-5" onSubmit={add}><Input type="email" placeholder={t('Member email')} value={email} onChange={(e) => setEmail(e.target.value)} required /><RoleSelect value={role} onChange={setRole} /><CapabilityChecks values={capabilities} onChange={toggle} /><Button><UserPlus />{t('Add collaborator')}</Button></form>
-    <div className="space-y-3">{Object.values(project.members).map((member) => <MemberRow key={member.user_id} member={member} profile={project.member_profiles?.[member.user_id]} onUpdate={update} onRemove={remove} />)}</div>
+    <div className="space-y-3">{Object.entries(project.members).map(([accountUuid, storedMember]) => { const member = { ...storedMember, user_id: accountUuid }; return <MemberRow key={accountUuid} member={member} profile={project.member_profiles?.[accountUuid]} onUpdate={update} onRemove={remove} /> })}</div>
   </div></Modal>
 }
 
-function MemberRow({ member, profile, onUpdate, onRemove }: { member: ProjectMember; profile?: { username: string; nickname: string; email: string }; onUpdate: (member: ProjectMember, role: 'editor' | 'viewer', capabilities: ProjectCapability[]) => void; onRemove: (member: ProjectMember) => void }) {
+function MemberRow({ member, profile, onUpdate, onRemove }: { member: ProjectMember; profile?: { user_id: string; username: string; nickname: string; email: string }; onUpdate: (member: ProjectMember, role: 'editor' | 'viewer', capabilities: ProjectCapability[]) => void; onRemove: (member: ProjectMember) => void }) {
   const { t } = useLanguage(); const owner = member.role === 'owner'; const [role, setRole] = useState<'editor' | 'viewer'>(member.role === 'viewer' ? 'viewer' : 'editor'); const [caps, setCaps] = useState<ProjectCapability[]>(member.capabilities)
   const displayName = profile?.nickname || profile?.username || t('Unknown collaborator')
   const username = profile?.username || ''

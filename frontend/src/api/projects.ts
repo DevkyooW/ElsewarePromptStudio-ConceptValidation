@@ -20,7 +20,7 @@ export interface Project {
   description: string
   owner_id: string
   members: Record<string, ProjectMember>
-  member_profiles: Record<string, { username: string; nickname: string; email: string }>
+  member_profiles: Record<string, { user_id: string; username: string; nickname: string; email: string }>
   config: ProjectConfig
   created_at: string
   start_date: string | null

@@ -41,17 +41,26 @@ class UserService:
             return {}
         with self.users_file.open("r", encoding="utf-8") as f:
             raw = json.load(f)
-        users = {
-            user_id: UserAccount.from_dict(data)
-            for user_id, data in raw.items()
-        }
+        users: dict[str, UserAccount] = {}
+        needs_save = False
+        for stored_key, data in raw.items():
+            candidate = str(data.get("user_id") or stored_key)
+            try:
+                account_uuid = str(uuid.UUID(candidate))
+            except (ValueError, AttributeError, TypeError):
+                account_uuid = str(uuid.uuid4())
+            normalized = {**data, "user_id": account_uuid}
+            users[account_uuid] = UserAccount.from_dict(normalized)
+            needs_save = needs_save or stored_key != account_uuid or data.get("user_id") != account_uuid
         # Existing installations predate the system-admin flag. Promote the
         # oldest administrator exactly once so there is always an account root.
         if users and not any(user.is_system_admin for user in users.values()):
             admins = sorted((user for user in users.values() if user.role == UserRole.ADMIN), key=lambda user: user.created_at)
             if admins:
                 admins[0].is_system_admin = True
-                self._save_users(users)
+                needs_save = True
+        if needs_save:
+            self._save_users(users)
         return users
 
     def _save_users(self, users: dict[str, UserAccount]) -> None:

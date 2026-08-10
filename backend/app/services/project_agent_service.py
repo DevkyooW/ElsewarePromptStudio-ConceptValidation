@@ -323,6 +323,8 @@ class ProjectAgentService:
             "scene_ids": sorted(set(scene_ids or [])),
             "conversation_messages": ([{"role": "user", "content": prompt.strip(), "at": datetime.now(timezone.utc).isoformat()}] if prompt.strip() else []),
             "status": "running",
+            "progress": 5,
+            "progress_message": "Agent task created",
             "created_at": datetime.now(timezone.utc).isoformat(),
             "output": [
                 {"at": datetime.now(timezone.utc).isoformat(), "content": "[system] 正在等待 Agent 引擎…" if language == "zh-CN" else "[system] Waiting for Agent engine..."},
@@ -335,6 +337,7 @@ class ProjectAgentService:
     def register_task(self, project_id: str, run_id: str, task: asyncio.Task) -> None:
         key = (project_id, run_id)
         self._tasks[key] = task
+        agent_run_store.update(project_id, run_id, lambda run: run.update({"progress": max(10, int(run.get("progress", 0))), "progress_message": "Agent is running"}))
         task.add_done_callback(lambda _task: self._tasks.pop(key, None))
 
     def continue_conversation(self, project_id: str, run_id: str, prompt: str) -> dict[str, Any]:
@@ -349,6 +352,8 @@ class ProjectAgentService:
         run.setdefault("conversation_messages", []).append({"role": "user", "content": prompt.strip(), "at": now})
         run.setdefault("output", []).append({"at": now, "content": f"\n[user]\n{prompt.strip()}\n"})
         run["status"] = "running"
+        run["progress"] = 5
+        run["progress_message"] = "Agent follow-up created"
         run.pop("finished_at", None)
         run.pop("error", None)
         agent_run_store.save(project_id, run)
@@ -369,6 +374,8 @@ class ProjectAgentService:
         if run.get("status") == "running":
             now = datetime.now(timezone.utc).isoformat()
             run["status"] = "cancelled"
+            run["progress"] = 100
+            run["progress_message"] = "Agent task cancelled"
             run["finished_at"] = now
             run.setdefault("output", []).append({"at": now, "content": "[system] Agent run terminated."})
             agent_run_store.save(project_id, run)
@@ -498,6 +505,8 @@ class ProjectAgentService:
             return
         output = run.setdefault("output", [])
         output.append({"at": datetime.now(timezone.utc).isoformat(), "content": content})
+        run["progress"] = min(90, max(10, 10 + len(output) * 2))
+        run["progress_message"] = "Receiving Agent output"
         # Keep stored terminal output useful without allowing an unbounded file.
         if len(output) > 2000:
             del output[:-2000]
@@ -510,6 +519,8 @@ class ProjectAgentService:
         if run.get("status") == "cancelled":
             return
         run["status"] = "failed" if error else "completed"
+        run["progress"] = 100
+        run["progress_message"] = "Agent task failed" if error else "Agent task completed"
         run["finished_at"] = datetime.now(timezone.utc).isoformat()
         if result is not None:
             run["result"] = result
@@ -550,6 +561,8 @@ class ProjectAgentService:
                 if run.get("status") != "running":
                     continue
                 run["status"] = "failed"
+                run["progress"] = 100
+                run["progress_message"] = "Agent task interrupted"
                 run["finished_at"] = datetime.now(timezone.utc).isoformat()
                 run["error"] = "Agent process was interrupted by a service restart. The persisted conversation is available; start a new run to retry."
                 run.setdefault("output", []).append({"at": run["finished_at"], "content": f"[error] {run['error']}"})

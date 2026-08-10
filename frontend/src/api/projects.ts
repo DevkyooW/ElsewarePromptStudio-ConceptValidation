@@ -194,6 +194,8 @@ export interface AgentRun {
   engine: string
   model: string
   status: 'running' | 'completed' | 'failed' | 'cancelled'
+  progress?: number
+  progress_message?: string
   run_type?: 'scene_analysis' | 'semantic_breakdown' | 'manual_scene_refinement' | 'script_revision_edit' | 'shot_design' | 'prompt_generation' | 'vfx_import'
   scene_numbers?: number[]
   scene_ids?: string[]

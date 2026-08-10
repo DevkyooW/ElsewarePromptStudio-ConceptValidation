@@ -177,6 +177,7 @@ class AgentTaskFlowTests(unittest.TestCase):
 
         run = self._poll_run(project_id, run["run_id"], headers)
         self.assertEqual(run["status"], "completed", run.get("error"))
+        self.assertEqual(run["progress"], 100)
         self.assertEqual(len(run["result"]["shots"]), 2)
         self.assertEqual(len(run["result"]["batches"]), 1)
 
@@ -306,6 +307,7 @@ class AgentTaskFlowTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200, response.text)
             cancelled = response.json()["run"]
             self.assertEqual(cancelled["status"], "cancelled")
+            self.assertEqual(cancelled["progress"], 100)
             self.assertTrue(cancelled.get("finished_at"))
 
         run = self._poll_run(project_id, run["run_id"], headers)

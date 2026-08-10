@@ -411,6 +411,8 @@ function ConfigEditor({ section, isModule, sectionData, onSave }: ConfigEditorPr
           ) : (
             Object.entries(editedData).map(([key, value]) => key === 'model_tiers' && section === 'ai' && !isModule ? (
               <ModelSelectionEditor key={key} value={value as Record<string, Record<string, unknown>>} models={availableModels} loading={isLoadingModels} error={modelListError} onRefresh={loadModelOptions} onChange={(next) => updateField(key, next)} />
+            ) : key === 'model_connection' && section === 'ai' && !isModule ? (
+              <LlmConnectionEditor key={key} value={value as Record<string, unknown>} onChange={(next) => updateField(key, next)} />
             ) : (
               <ConfigField
                 key={key}
@@ -424,6 +426,36 @@ function ConfigEditor({ section, isModule, sectionData, onSave }: ConfigEditorPr
       </Card>
     </div>
   )
+}
+
+function LlmConnectionEditor({ value, onChange }: { value: Record<string, unknown>; onChange: (value: Record<string, unknown>) => void }) {
+  const { t } = useLanguage()
+  const managed = value.mode === '9router'
+  const update = (key: string, next: unknown) => onChange({ ...value, [key]: next })
+
+  return <div className="space-y-4 rounded-xl border bg-muted/20 p-4">
+    <div>
+      <h3 className="text-sm font-semibold">{t('LLM connection')}</h3>
+      <p className="mt-1 text-xs text-muted-foreground">{t('9Router uses the server-managed internal address. Custom connection settings are only shown in custom mode.')}</p>
+    </div>
+    <div className="space-y-1.5">
+      <label className="text-sm font-medium">{t('Mode')}</label>
+      <select className="h-10 w-full rounded-xl border bg-background px-3 text-sm" value={managed ? '9router' : 'custom'} onChange={(event) => update('mode', event.target.value)}>
+        <option value="9router">9Router</option>
+        <option value="custom">{t('Custom provider')}</option>
+      </select>
+    </div>
+    {managed ? (
+      <div className="rounded-xl border border-[hsl(var(--success)/0.3)] bg-[hsl(var(--success)/0.08)] p-3 text-sm text-[hsl(var(--success))]">
+        {t('The internal 9Router Endpoint is configured by the server; no Endpoint or API key is required here.')}
+      </div>
+    ) : <div className="space-y-4 border-t pt-4">
+      <ConfigField fieldKey="protocol" value={value.protocol ?? 'openai-chat'} onChange={(next) => update('protocol', next)} />
+      <ConfigField fieldKey="endpoint" value={value.endpoint ?? ''} onChange={(next) => update('endpoint', next)} />
+      <ConfigField fieldKey="use_full_endpoint" value={Boolean(value.use_full_endpoint)} onChange={(next) => update('use_full_endpoint', next)} />
+      <ConfigField fieldKey="api_key" value={value.api_key ?? ''} onChange={(next) => update('api_key', next)} />
+    </div>}
+  </div>
 }
 
 function connectionTestError(error: any, fallback: string) {

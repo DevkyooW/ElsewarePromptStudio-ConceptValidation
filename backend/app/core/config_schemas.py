@@ -109,6 +109,7 @@ class ModelConnectionConfig(BaseModel):
     name: str = Field(default="LLM provider", max_length=180)
     protocol: Literal["openai", "openai-chat", "openai-responses", "anthropic", "gemini"] = "openai-chat"
     endpoint: str = "http://localhost:20128/v1"
+    use_full_endpoint: bool = False
     api_key: str = ""
 
 

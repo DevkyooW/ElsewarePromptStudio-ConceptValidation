@@ -38,6 +38,7 @@ export interface ModelConnectionTestResult {
   status_code?: number
   latency_ms?: number
   endpoint: string
+  use_full_endpoint?: boolean
   message: string
   can_prompt_test?: boolean
   models?: Array<{ tier: string; model: string; available: boolean }>
@@ -48,6 +49,7 @@ export interface ModelPromptTestResult {
   status_code?: number
   latency_ms?: number
   endpoint: string
+  use_full_endpoint?: boolean
   preview?: string
   message: string
 }
@@ -56,6 +58,7 @@ export interface ModelListResult {
   success: boolean
   models: string[]
   endpoint: string
+  use_full_endpoint?: boolean
   status_code?: number
   latency_ms?: number
   message?: string
@@ -137,6 +140,7 @@ export async function testModelConnection(data: {
   mode: '9router' | 'custom'
   protocol: 'openai' | 'openai-chat' | 'openai-responses' | 'anthropic' | 'gemini'
   endpoint: string
+  use_full_endpoint?: boolean
   api_key: string
   models: Record<string, string>
 }): Promise<ModelConnectionTestResult> {
@@ -148,6 +152,7 @@ export async function testModelPrompt(data: {
   mode: '9router' | 'custom'
   protocol: 'openai' | 'openai-chat' | 'openai-responses' | 'anthropic' | 'gemini'
   endpoint: string
+  use_full_endpoint?: boolean
   api_key: string
   models: Record<string, string>
   model: string
@@ -160,6 +165,7 @@ export async function listModelOptions(data: {
   mode: '9router' | 'custom'
   protocol: 'openai' | 'openai-chat' | 'openai-responses' | 'anthropic' | 'gemini'
   endpoint: string
+  use_full_endpoint?: boolean
   api_key: string
   models: Record<string, string>
 }): Promise<ModelListResult> {

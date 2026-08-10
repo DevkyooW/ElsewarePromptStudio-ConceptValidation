@@ -65,6 +65,7 @@ class ModelConnectionTestRequest(BaseModel):
     mode: Literal["9router", "custom"] = "custom"
     protocol: Literal["openai", "openai-chat", "openai-responses", "anthropic", "gemini"] = "openai-chat"
     endpoint: str = Field(default="", max_length=2048)
+    use_full_endpoint: bool = False
     api_key: str = Field(default="", max_length=4096)
     models: dict[str, str] = Field(default_factory=dict, max_length=3)
 
@@ -99,8 +100,11 @@ def _personal_ai_config(user_id: str) -> dict:
     account = user_service.get_by_id(user_id)
     prefs = account.preferences if account else {}
     models = prefs.get("custom_provider_models") or {}
-    return {"model_connection": {"mode": prefs.get("ai_provider_mode", "9router"), "name": prefs.get("custom_provider_name", "Personal LLM provider"),
+    custom_ready = bool(str(prefs.get("custom_provider_endpoint") or "").strip() and any(str(models.get(tier) or "").strip() for tier in ("tier_1", "tier_2", "tier_3")))
+    effective_mode = "custom" if prefs.get("ai_provider_mode") == "custom" and custom_ready else "9router"
+    return {"model_connection": {"mode": effective_mode, "name": prefs.get("custom_provider_name", "Personal LLM provider"),
             "protocol": prefs.get("custom_provider_protocol", "openai-chat"), "endpoint": prefs.get("custom_provider_endpoint", ""),
+            "use_full_endpoint": bool(prefs.get("custom_provider_use_full_endpoint", False)),
             "api_key": prefs.get("custom_provider_api_key", "")},
             "model_tiers": {tier: {"model": models.get(tier, ""), "max_tokens": limit} for tier, limit in (("tier_1", 4096), ("tier_2", 8192), ("tier_3", 16384))}}
 
@@ -115,6 +119,7 @@ def _save_personal_ai_config(user_id: str, data: dict) -> None:
         "custom_provider_name": connection.get("name", "Personal LLM provider"),
         "custom_provider_protocol": connection.get("protocol", "openai-chat"),
         "custom_provider_endpoint": connection.get("endpoint", ""),
+        "custom_provider_use_full_endpoint": bool(connection.get("use_full_endpoint", False)),
         "custom_provider_api_key": connection.get("api_key", ""),
         "custom_provider_models": {
             tier: (tiers.get(tier) or {}).get("model", "")
@@ -290,6 +295,21 @@ async def test_ai_connection(
 ):
     """Validate endpoint, credentials, and configured model IDs without generation."""
     endpoint = _effective_endpoint(request)
+    if request.use_full_endpoint:
+        headers = _model_headers(request)
+        started = perf_counter()
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(15.0), follow_redirects=True) as client:
+                response = await client.options(endpoint, headers=headers)
+        except httpx.TimeoutException:
+            return {"connected": False, "models_verified": False, "message": "Connection timed out", "endpoint": endpoint}
+        except httpx.HTTPError as error:
+            return {"connected": False, "models_verified": False, "message": f"Connection failed: {error.__class__.__name__}", "endpoint": endpoint}
+        latency_ms = round((perf_counter() - started) * 1000)
+        if response.status_code in {401, 403}:
+            return {"connected": False, "models_verified": False, "can_prompt_test": False, "status_code": response.status_code, "latency_ms": latency_ms, "endpoint": endpoint, "message": "Authentication was rejected by the model service"}
+        reachable = response.is_success or response.is_redirect or response.status_code == 405
+        return {"connected": reachable, "models_verified": False, "can_prompt_test": False, "status_code": response.status_code, "latency_ms": latency_ms, "endpoint": endpoint, "message": "Full inference Endpoint is reachable; add models manually" if reachable else "The full inference Endpoint did not accept a connectivity probe"}
     models_url = _protocol_models_url(endpoint, request.protocol)
     headers = _model_headers(request)
 
@@ -346,6 +366,8 @@ async def list_ai_models(
 ):
     """List models using the selected provider protocol without generating tokens."""
     endpoint = _effective_endpoint(request)
+    if request.use_full_endpoint:
+        return {"success": False, "models": [], "endpoint": endpoint, "message": "Automatic model discovery is unavailable for a full inference Endpoint; add the model manually"}
     url = _protocol_models_url(endpoint, request.protocol)
     started = perf_counter()
     try:
@@ -377,6 +399,8 @@ async def test_ai_prompt(
 ):
     """Verify a concrete model through metadata only; never generate or consume tokens."""
     endpoint = _effective_endpoint(request)
+    if request.use_full_endpoint:
+        return {"success": False, "models": [], "endpoint": endpoint, "message": "Automatic model discovery is unavailable for a full inference Endpoint; add the model manually"}
     model = request.model.removeprefix("models/")
     if request.protocol == "gemini": url = f"{endpoint}/models/{model}" if endpoint.endswith("/v1beta") else f"{endpoint}/v1beta/models/{model}"
     else: url = f"{_models_url(endpoint)}/{model}"

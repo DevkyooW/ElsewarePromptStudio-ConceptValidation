@@ -235,6 +235,7 @@ function ConfigEditor({ section, isModule, sectionData, onSave }: ConfigEditorPr
         mode: connection.mode === '9router' ? '9router' : 'custom',
         protocol: llmProtocol(connection.protocol),
         endpoint: String(connection.endpoint || ''),
+        use_full_endpoint: Boolean(connection.use_full_endpoint),
         api_key: String(connection.api_key || ''),
         models,
       }))
@@ -257,6 +258,7 @@ function ConfigEditor({ section, isModule, sectionData, onSave }: ConfigEditorPr
       mode: connection.mode === '9router' ? '9router' as const : 'custom' as const,
       protocol: llmProtocol(connection.protocol),
       endpoint: String(connection.endpoint || ''),
+      use_full_endpoint: Boolean(connection.use_full_endpoint),
       api_key: String(connection.api_key || ''),
       models: Object.fromEntries(['tier_1', 'tier_2', 'tier_3'].map((tier) => [tier, String(tiers[tier]?.model || '')])),
     }
@@ -290,6 +292,7 @@ function ConfigEditor({ section, isModule, sectionData, onSave }: ConfigEditorPr
         mode: connection.mode === '9router' ? '9router' : 'custom',
         protocol: llmProtocol(connection.protocol),
         endpoint: String(connection.endpoint || ''),
+        use_full_endpoint: Boolean(connection.use_full_endpoint),
         api_key: String(connection.api_key || ''),
         models,
         model,
@@ -481,7 +484,7 @@ function labelFor(fieldKey: string) {
     secret_key: 'Secret Key', access_token_expire_minutes: 'Access Token Expiry (Minutes)', refresh_token_expire_days: 'Refresh Token Expiry (Days)', origins: 'Allowed Origins', allow_credentials: 'Allow Credentials', allow_methods: 'Allowed Methods', allow_headers: 'Allowed Headers', expose_headers: 'Exposed Headers',
     rate_limiting: 'Rate Limiting', default: 'Default Limit', auth: 'Authentication Limit', ai: 'AI Limit', burst_api: 'API Burst', burst_auth: 'Authentication Burst', burst_ai: 'AI Burst', ssl: 'SSL', certfile: 'Certificate File', keyfile: 'Key File', headers: 'Security Headers', hsts_max_age: 'HSTS Max Age', csp_policy: 'Content Security Policy', trusted_hosts: 'Trusted Hosts',
     max_connections: 'Maximum Connections', socket_timeout: 'Socket Timeout', decode_responses: 'Decode Responses', batch: 'Batch', dialogue: 'Dialogue', camera: 'Camera', output: 'Output', validation: 'Validation', extraction: 'Extraction', chapters: 'Chapters', episode_scoping: 'Episode Scope', comparison: 'Comparison', scoring: 'Scoring', export: 'Export', storage: 'Storage', ui: 'Interface',
-    auto_trigger: 'Auto Trigger', auto_score: 'Auto Score', initial_criteria: 'Initial Criteria', include_original: 'Include Original', include_modified: 'Include Modified', include_comparison: 'Include Comparison', include_statistics: 'Include Statistics', auto_save: 'Auto Save', default_view: 'Default View', auto_extract_characters: 'Auto Extract Characters', auto_extract_relationships: 'Auto Extract Relationships', auto_extract_scenes: 'Auto Extract Scenes', auto_extract_worldview: 'Auto Extract Worldview', auto_extract_props: 'Auto Extract Props', auto_extract_abilities: 'Auto Extract Abilities', model_tiers: 'Model selection', preferred_engine: 'Preferred Agent Engine', conversation_retention_months: 'Agent conversation retention (months)', runner_url: 'Runner URL', request_timeout_seconds: 'Request Timeout (Seconds)',
+    auto_trigger: 'Auto Trigger', auto_score: 'Auto Score', initial_criteria: 'Initial Criteria', include_original: 'Include Original', include_modified: 'Include Modified', include_comparison: 'Include Comparison', include_statistics: 'Include Statistics', auto_save: 'Auto Save', default_view: 'Default View', auto_extract_characters: 'Auto Extract Characters', auto_extract_relationships: 'Auto Extract Relationships', auto_extract_scenes: 'Auto Extract Scenes', auto_extract_worldview: 'Auto Extract Worldview', auto_extract_props: 'Auto Extract Props', auto_extract_abilities: 'Auto Extract Abilities', model_tiers: 'Model selection', preferred_engine: 'Preferred Agent Engine', conversation_retention_months: 'Agent conversation retention (months)', runner_url: 'Runner URL', request_timeout_seconds: 'Request Timeout (Seconds)', use_full_endpoint: 'Use full Endpoint URL',
   }
   return labels[fieldKey] || fieldKey.replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())
 }
@@ -563,7 +566,7 @@ function ConfigField({ fieldKey, value, onChange }: ConfigFieldProps) {
       {longText ? (
         <Textarea value={String(value ?? '')} onChange={(event) => onChange(event.target.value)} rows={3} />
       ) : (
-        <Input type={sensitive ? 'password' : 'text'} value={String(value ?? '')} onChange={(event) => onChange(event.target.value)} />
+        <><Input type={sensitive ? 'password' : 'text'} value={String(value ?? '')} onChange={(event) => onChange(event.target.value)} />{fieldKey === 'endpoint' && <p className="text-xs font-normal text-muted-foreground">{t('By default, enter the service root and the protocol path is appended automatically, for example https://api.openai.com/v1. Enable full Endpoint URL only for a non-standard final path.')}</p>}</>
       )}
     </div>
   )

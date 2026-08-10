@@ -15,6 +15,7 @@ def default_preferences() -> dict:
         "ai_provider_mode": "9router",
         "custom_provider_protocol": "openai",
         "custom_provider_endpoint": "",
+        "custom_provider_use_full_endpoint": False,
         "custom_provider_api_key": "",
         "custom_provider_name": "Personal LLM provider",
         "custom_provider_models": {"tier_1": "", "tier_2": "", "tier_3": ""},

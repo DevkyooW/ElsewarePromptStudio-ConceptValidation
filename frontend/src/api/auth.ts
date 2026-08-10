@@ -26,6 +26,7 @@ export interface AccountPreferences {
   ai_provider_mode: '9router' | 'custom'
   custom_provider_protocol: 'openai' | 'openai-chat' | 'openai-responses' | 'anthropic' | 'gemini'
   custom_provider_endpoint: string
+  custom_provider_use_full_endpoint: boolean
   custom_provider_api_key: string
   custom_provider_name: string
   custom_provider_models: { tier_1: string; tier_2: string; tier_3: string }

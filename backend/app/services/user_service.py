@@ -283,6 +283,8 @@ class UserService:
         endpoint = preferences.get("custom_provider_endpoint")
         if isinstance(endpoint, str):
             result["custom_provider_endpoint"] = endpoint.strip()[:2048]
+        if isinstance(preferences.get("custom_provider_use_full_endpoint"), bool):
+            result["custom_provider_use_full_endpoint"] = preferences["custom_provider_use_full_endpoint"]
         imagegen_mode = preferences.get("imagegen_mode")
         if imagegen_mode in {"default", "custom"}:
             result["imagegen_mode"] = imagegen_mode

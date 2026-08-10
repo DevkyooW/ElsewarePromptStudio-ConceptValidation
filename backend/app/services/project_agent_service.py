@@ -235,14 +235,16 @@ class ProjectAgentService:
             for item in skill_runtime_service.list()
         ]
 
-    def _model_connection(self, user_id: str | None = None) -> dict[str, str]:
+    def _model_connection(self, user_id: str | None = None) -> dict[str, Any]:
         """Return the only model connection Agent engines are allowed to use."""
         ai = config_manager.load_section("ai")
         connection = ai.get("model_connection") or ai.get("router", {})
         account = user_service.get_by_id(user_id) if user_id else None
         preferences = account.preferences if account else {}
-        personal = bool(account and account.role != UserRole.ADMIN and preferences.get("ai_provider_mode") == "custom")
         personal_models = preferences.get("custom_provider_models") or {}
+        personal_model = str(personal_models.get("tier_2") or personal_models.get("tier_1") or personal_models.get("tier_3") or "")
+        personal_endpoint = str(preferences.get("custom_provider_endpoint") or "").rstrip("/")
+        personal = bool(account and account.role != UserRole.ADMIN and preferences.get("ai_provider_mode") == "custom" and personal_endpoint and personal_model)
         mode = str(connection.get("mode", "9router"))
         configured_endpoint = str(connection.get("endpoint", settings.ROUTER_ENDPOINT)).rstrip("/")
         # Settings may use localhost for host/browser access. Containers reach
@@ -251,9 +253,10 @@ class ProjectAgentService:
         return {
             "id": str(preferences.get("custom_provider_name") or "personal") if personal else mode,
             "protocol": str(preferences.get("custom_provider_protocol") or "openai-chat") if personal else str(connection.get("protocol", settings.ROUTER_PROTOCOL)),
-            "base_url": str(preferences.get("custom_provider_endpoint") or "").rstrip("/") if personal else runtime_endpoint or configured_endpoint,
+            "base_url": personal_endpoint if personal else runtime_endpoint or configured_endpoint,
+            "use_full_endpoint": bool(preferences.get("custom_provider_use_full_endpoint", False)) if personal else bool(connection.get("use_full_endpoint", False)),
             "api_key": str(preferences.get("custom_provider_api_key") or "") if personal else str(connection.get("api_key") or settings.ROUTER_API_KEY or ""),
-            "model": str(personal_models.get("tier_2") or personal_models.get("tier_1") or personal_models.get("tier_3") or "") if personal else str(ai.get("model_tiers", {}).get("tier_2", {}).get("model") or settings.TIER_2_MODEL),
+            "model": personal_model if personal else str(ai.get("model_tiers", {}).get("tier_2", {}).get("model") or settings.TIER_2_MODEL),
             "user_id": user_id or "",
         }
 
@@ -1012,8 +1015,20 @@ class ProjectAgentService:
             content = await self._complete(provider, system, prompt, {"model": provider["model"], "temperature": 0.2, "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}, lambda _chunk: None)
         return content, provider["model"]
 
-    async def _run_opencode(self, provider: dict[str, str], system: str, prompt: str, *, schema: dict[str, Any] | None = None, title: str | None = None, structured: bool = True, external_run_id: str | None = None) -> dict[str, Any] | str:
+    async def _run_opencode(self, provider: dict[str, Any], system: str, prompt: str, *, schema: dict[str, Any] | None = None, title: str | None = None, structured: bool = True, external_run_id: str | None = None) -> dict[str, Any] | str:
         """Execute a task through the isolated official OpenCode SDK Runner."""
+        if provider.get("use_full_endpoint"):
+            content = await self._complete(provider, system, prompt, {
+                "model": provider["model"], "temperature": 0.2,
+                "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+            }, lambda _chunk: None)
+            if not structured:
+                return content
+            cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip(), flags=re.IGNORECASE)
+            result = json.loads(cleaned)
+            if not isinstance(result, dict):
+                raise AgentProviderError("Full Endpoint returned non-object structured output")
+            return result
         agents = config_manager.load_section("agents")
         opencode = agents.get("opencode", {})
         if not opencode.get("enabled", False):
@@ -1070,7 +1085,7 @@ class ProjectAgentService:
             if provider["api_key"]:
                 headers["x-api-key"] = provider["api_key"]
             headers["anthropic-version"] = "2023-06-01"
-            url = f"{base}/messages" if base.endswith("/v1") else f"{base}/v1/messages"
+            url = base if provider.get("use_full_endpoint") else (f"{base}/messages" if base.endswith("/v1") else f"{base}/v1/messages")
             payload = {
                 "model": provider["model"],
                 "max_tokens": 4096,
@@ -1091,7 +1106,7 @@ class ProjectAgentService:
         if protocol == "gemini":
             if provider["api_key"]: headers["x-goog-api-key"] = provider["api_key"]
             model = provider["model"].removeprefix("models/")
-            url = f"{base}/models/{model}:generateContent" if base.endswith("/v1beta") else f"{base}/v1beta/models/{model}:generateContent"
+            url = base if provider.get("use_full_endpoint") else (f"{base}/models/{model}:generateContent" if base.endswith("/v1beta") else f"{base}/v1beta/models/{model}:generateContent")
             payload = {"systemInstruction": {"parts": [{"text": system}]}, "contents": [{"role": "user", "parts": [{"text": script}]}],
                        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 4096}}
             async with httpx.AsyncClient(timeout=90) as client: response = await client.post(url, json=payload, headers=headers)
@@ -1103,7 +1118,7 @@ class ProjectAgentService:
         if provider["api_key"]:
             headers["Authorization"] = f"Bearer {provider['api_key']}"
         if protocol == "openai-responses":
-            url = f"{base}/responses" if base.endswith("/v1") else f"{base}/v1/responses"
+            url = base if provider.get("use_full_endpoint") else (f"{base}/responses" if base.endswith("/v1") else f"{base}/v1/responses")
             payload = {"model": provider["model"], "instructions": system, "input": script, "max_output_tokens": 4096}
             async with httpx.AsyncClient(timeout=90) as client: response = await client.post(url, json=payload, headers=headers)
             if response.status_code >= 400: raise AgentProviderError(f"{provider['id']} returned HTTP {response.status_code}")
@@ -1117,7 +1132,7 @@ class ProjectAgentService:
         chunks: list[str] = []
         usage: dict[str, int] = {}
         async with httpx.AsyncClient(timeout=90) as client:
-            url = f"{base}/chat/completions" if base.endswith("/v1") else f"{base}/v1/chat/completions"
+            url = base if provider.get("use_full_endpoint") else (f"{base}/chat/completions" if base.endswith("/v1") else f"{base}/v1/chat/completions")
             async with client.stream("POST", url, json=payload, headers=headers) as response:
                 if response.status_code >= 400:
                     raise AgentProviderError(f"{provider['id']} returned HTTP {response.status_code}")

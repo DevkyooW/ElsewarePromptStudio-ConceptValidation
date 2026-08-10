@@ -201,7 +201,23 @@ function ConfigEditor({ section, isModule, sectionData, onSave }: ConfigEditorPr
   const [modelListError, setModelListError] = useState<string | null>(null)
 
   useEffect(() => {
-    setEditedData(sectionData as Record<string, unknown>)
+    if (section === 'ai' && !isModule) {
+      const connection = (sectionData.model_connection || {}) as Record<string, unknown>
+      const { mode, name, protocol, endpoint, use_full_endpoint, ...remainingConnection } = connection
+      setEditedData({
+        ...sectionData,
+        model_connection: {
+          mode,
+          name,
+          protocol,
+          endpoint,
+          use_full_endpoint: Boolean(use_full_endpoint),
+          ...remainingConnection,
+        },
+      })
+    } else {
+      setEditedData(sectionData as Record<string, unknown>)
+    }
     setAvailableModels([])
     setModelListError(null)
   }, [section, isModule, sectionData])

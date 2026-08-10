@@ -8,7 +8,7 @@ model_connection:
   protocol: "openai-chat"
   endpoint: "http://localhost:20128/v1"
   use_full_endpoint: false
-  api_key: ""  # 9router key, or the custom endpoint key
+  api_key: "sk-578b33e4a4e5524c-up6lyt-c93daf65"  # Server-side 9Router key; never exposed in the managed-mode UI
 
 model_tiers:
   tier_1:

@@ -1,6 +1,6 @@
-import { ChangeEvent, FormEvent, useEffect, useState, type ReactNode } from 'react'
+import { ChangeEvent, FormEvent, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { ArrowLeft, Bot, BookOpen, Clapperboard, Download, FileText, Flame, FolderOpen, ImagePlus, Info, Link2, MessageSquare, Monitor, Pencil, RotateCcw, Sparkles, Terminal, Trash2, Upload, Users, WandSparkles, X } from 'lucide-react'
+import { ArrowLeft, Bot, BookOpen, Clapperboard, Download, FileText, Flame, FolderOpen, ImagePlus, Info, Link2, Loader2, MessageSquare, Monitor, Pencil, RotateCcw, Sparkles, Terminal, Trash2, Upload, Users, WandSparkles, X } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { Badge } from '@/components/ui/Badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
@@ -108,6 +108,7 @@ export function ProjectWorkspacePage() {
   const [comparisonLeft, setComparisonLeft] = useState('')
   const [comparisonRight, setComparisonRight] = useState('')
   const [comparison, setComparison] = useState<ScriptVersionComparison | null>(null)
+  const [comparisonLoading, setComparisonLoading] = useState(false)
   const [scriptAgentPrompt, setScriptAgentPrompt] = useState('')
   const [scriptAgentOpen, setScriptAgentOpen] = useState(false)
 
@@ -176,10 +177,10 @@ export function ProjectWorkspacePage() {
 
   async function openVersionComparison() {
     if (!projectId || !comparisonLeft || !comparisonRight) return
-    setBusy(true); setError(null)
+    setBusy(true); setComparisonLoading(true); setError(null)
     try { setComparison(await compareScriptVersions(projectId, comparisonLeft, comparisonRight)); setComparisonOpen(true) }
     catch (err: any) { setError(err.response?.data?.detail || t('Unable to compare script versions')) }
-    finally { setBusy(false) }
+    finally { setBusy(false); setComparisonLoading(false) }
   }
 
   async function switchScriptVersion(revisionId: string) {
@@ -461,8 +462,7 @@ export function ProjectWorkspacePage() {
         <div className="flex flex-wrap items-center gap-2">{workspace.script_revisions.map((revision) => <Button key={revision.revision_id} size="sm" variant={revision.revision_id === workspace.active_script_revision_id ? 'default' : 'outline'} onClick={() => switchScriptVersion(revision.revision_id)} disabled={busy || Boolean(workspace.script_draft)}>v{revision.revision_number}</Button>)}{workspace.script_draft && <Badge variant="secondary">v{workspace.script_draft.revision_number} · {t('Draft')}</Badge>}<div className="ml-auto flex flex-wrap gap-2">{can('script:write') && workspace.script_revisions.length > 0 && !workspace.script_draft && <Button variant="outline" onClick={startNewScriptVersion} disabled={busy}><FileText />{t('Create new version')}</Button>}{workspace.script_revisions.length > 1 && <Button variant="outline" onClick={() => { setComparisonLeft(workspace.script_revisions[workspace.script_revisions.length - 2]?.revision_id || ''); setComparisonRight(workspace.script_revisions[workspace.script_revisions.length - 1]?.revision_id || '') }} disabled={busy}>{t('Version comparison')}</Button>}</div></div>
         {workspace.script_revisions.length > 1 && <div className="flex flex-wrap gap-2"><select className="h-10 rounded-xl border bg-background px-3 text-sm" value={comparisonLeft} onChange={(e) => setComparisonLeft(e.target.value)}><option value="">{t('Select left version')}</option>{workspace.script_revisions.map((item) => <option value={item.revision_id} key={item.revision_id}>v{item.revision_number}</option>)}</select><select className="h-10 rounded-xl border bg-background px-3 text-sm" value={comparisonRight} onChange={(e) => setComparisonRight(e.target.value)}><option value="">{t('Select right version')}</option>{workspace.script_revisions.map((item) => <option value={item.revision_id} key={item.revision_id}>v{item.revision_number}</option>)}</select><Button variant="outline" onClick={openVersionComparison} disabled={!comparisonLeft || !comparisonRight || comparisonLeft === comparisonRight}>{t('Compare')}</Button></div>}
         <Input placeholder={t('Script title')} value={title} onChange={(e) => setTitle(e.target.value)} disabled={!can('script:write') || !scriptEditable} />
-        <Textarea className="min-h-[360px]" placeholder={t('Paste or write the script. Separate scenes with blank lines.')} value={script} onChange={(e) => setScript(e.target.value)} disabled={!can('script:write') || !scriptEditable} />
-        {workspace.script_draft && script !== workspace.script.content && <div className="rounded-xl border p-3"><p className="mb-2 text-xs font-medium text-muted-foreground">{t('Modified text preview')}</p><LiveDiffText before={workspace.script.content} after={script} /></div>}
+        {workspace.script_draft && scriptEditable ? <InlineDiffEditor before={workspace.script.content} value={script} onChange={setScript} placeholder={t('Paste or write the script. Separate scenes with blank lines.')} /> : <Textarea className="min-h-[360px]" placeholder={t('Paste or write the script. Separate scenes with blank lines.')} value={script} onChange={(e) => setScript(e.target.value)} disabled={!can('script:write') || !scriptEditable} />}
         <div className="flex flex-wrap gap-3">{can('script:write') && scriptEditable && <label className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border px-3 text-sm font-medium"><Upload className="h-4 w-4" />{t('Import script')}<Input className="hidden" type="file" accept=".pdf,.txt,.doc,.docx,.md,.markdown" onChange={importScriptFile} /></label>}{can('script:read') && <Button variant="outline" onClick={() => projectId && runDownload(() => downloadScript(projectId))} disabled={busy}><Download />{t('Download script')}</Button>}{can('script:write') && scriptEditable && <Button onClick={saveCurrentScript} disabled={busy || !script.trim()}>{t('Save and lock version')}</Button>}{can('script:write') && !workspace.script_draft && workspace.active_script_revision_id && <Button variant="outline" onClick={runBreakdown} disabled={busy || !script.trim()}><WandSparkles />{t('Rule-based breakdown')}</Button>}{can('agent:run') && !workspace.script_draft && workspace.active_script_revision_id && <Button variant="secondary" onClick={runAgentAnalysis} disabled={busy || !script.trim()}><Bot />{t('Semantic analysis breakdown')}</Button>}{can('agent:run') && workspace.active_script_revision_id && <Button variant="outline" onClick={() => setScriptAgentOpen(true)} disabled={busy}><MessageSquare />{t('Revise script with Agent')}</Button>}</div>
       </CardContent></Card>}
 
@@ -510,22 +510,44 @@ export function ProjectWorkspacePage() {
       {scriptAgentOpen && <div className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4"><Card className="w-full max-w-2xl"><CardHeader><div className="flex items-center justify-between"><CardTitle>{t('Revise script with Agent')}</CardTitle><Button variant="ghost" size="icon" onClick={() => setScriptAgentOpen(false)}><X /></Button></div><p className="text-sm text-muted-foreground">{t('The Agent will create or update a draft version. You must review and save it manually unless YOLO mode is enabled.')}</p></CardHeader><CardContent className="space-y-3"><Textarea className="min-h-40" value={scriptAgentPrompt} onChange={(event) => setScriptAgentPrompt(event.target.value)} placeholder={t('Describe the script changes you want...')} /><div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setScriptAgentOpen(false)}>{t('Cancel')}</Button><Button onClick={runScriptRevisionAgent} disabled={busy || !scriptAgentPrompt.trim()}><Bot />{t('Create Agent revision')}</Button></div></CardContent></Card></div>}
       {manualScene && <div className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4"><Card className="w-full max-w-2xl"><CardHeader><div className="flex items-center justify-between"><CardTitle>{t('Refine scene {number} with Agent', { number: manualScene.scene_number })}</CardTitle><Button variant="ghost" size="icon" onClick={() => setManualScene(null)}><X /></Button></div><p className="text-sm text-muted-foreground">{t('The Agent can read the full script and this scene analysis. Source names, dialogue, and source wording remain protected.')}</p></CardHeader><CardContent className="space-y-3"><Textarea className="min-h-36" value={manualPrompt} onChange={(event) => setManualPrompt(event.target.value)} placeholder={t('Tell the Agent what should be improved...')} /><div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setManualScene(null)}>{t('Cancel')}</Button><Button onClick={startManualSceneConversation} disabled={busy || !manualPrompt.trim()}><Bot />{t('Create Agent conversation')}</Button></div></CardContent></Card></div>}
       {comparisonOpen && comparison && <ScriptComparisonDialog comparison={comparison} onClose={() => setComparisonOpen(false)} />}
+      {comparisonLoading && <div className="fixed inset-0 z-[60] grid place-items-center bg-black/35" role="status" aria-live="polite"><div className="flex items-center gap-3 rounded-xl border bg-background px-5 py-4 shadow-xl"><Loader2 className="h-5 w-5 animate-spin text-primary" /><span className="text-sm font-medium">{t('Comparing')}…</span></div></div>}
       {outputOpen && activeAgentRun && <AgentOutputDialog run={activeAgentRun} busy={busy} canApply={activeAgentRun.run_type === 'script_revision_edit' ? false : activeAgentRun.run_type === 'prompt_generation' ? can('prompts:write') : activeAgentRun.run_type === 'vfx_import' ? can('assets:write') : can('script:write')} onApply={applyActiveAgentRun} onMessage={continueActiveConversation} onClose={() => setOutputOpen(false)} />}
     </div>
   )
 }
 
-function LiveDiffText({ before, after }: { before: string; after: string }) {
+function changedTextParts(before: string, after: string) {
   let start = 0
   while (start < before.length && start < after.length && before[start] === after[start]) start += 1
   let beforeEnd = before.length
   let afterEnd = after.length
   while (beforeEnd > start && afterEnd > start && before[beforeEnd - 1] === after[afterEnd - 1]) { beforeEnd -= 1; afterEnd -= 1 }
-  return <pre className="max-h-64 overflow-auto whitespace-pre-wrap font-sans text-sm leading-6">{after.slice(0, start)}<mark className="rounded bg-primary/25 text-foreground">{after.slice(start, afterEnd) || '∅'}</mark>{after.slice(afterEnd)}</pre>
+  return { start: after.slice(0, start), changed: after.slice(start, afterEnd), end: after.slice(afterEnd) }
+}
+
+function InlineDiffEditor({ before, value, onChange, placeholder }: { before: string; value: string; onChange: (value: string) => void; placeholder: string }) {
+  const highlightRef = useRef<HTMLPreElement>(null)
+  const parts = changedTextParts(before, value)
+  return <div className="relative min-h-[360px] overflow-hidden rounded-xl border border-input bg-background shadow-sm focus-within:ring-2 focus-within:ring-ring">
+    <pre ref={highlightRef} aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words px-4 py-3 font-sans text-sm leading-6 text-foreground">{parts.start}<mark className="rounded bg-primary/25 text-foreground">{parts.changed}</mark>{parts.end}{value.endsWith('\n') ? '\n' : ''}</pre>
+    <textarea className="relative z-10 min-h-[360px] w-full resize-y overflow-auto bg-transparent px-4 py-3 font-sans text-sm leading-6 text-transparent caret-foreground outline-none selection:bg-primary/25" value={value} placeholder={placeholder} spellCheck={false} onChange={(event) => onChange(event.target.value)} onScroll={(event) => { if (highlightRef.current) { highlightRef.current.scrollTop = event.currentTarget.scrollTop; highlightRef.current.scrollLeft = event.currentTarget.scrollLeft } }} />
+  </div>
 }
 
 function ScriptComparisonDialog({ comparison, onClose }: { comparison: ScriptVersionComparison; onClose: () => void }) {
   const { t } = useLanguage()
+  const leftRef = useRef<HTMLPreElement>(null)
+  const rightRef = useRef<HTMLPreElement>(null)
+  const syncing = useRef(false)
+  const syncScroll = (source: HTMLPreElement, target: HTMLPreElement | null) => {
+    if (!target || syncing.current) return
+    syncing.current = true
+    const verticalRange = Math.max(1, source.scrollHeight - source.clientHeight)
+    const horizontalRange = Math.max(1, source.scrollWidth - source.clientWidth)
+    target.scrollTop = (source.scrollTop / verticalRange) * Math.max(0, target.scrollHeight - target.clientHeight)
+    target.scrollLeft = (source.scrollLeft / horizontalRange) * Math.max(0, target.scrollWidth - target.clientWidth)
+    requestAnimationFrame(() => { syncing.current = false })
+  }
   const render = (side: 'left' | 'right') => {
     const text = comparison[side].content
     const ranges = comparison.changes.map((change) => side === 'left' ? [change.left_start, change.left_end] : [change.right_start, change.right_end])
@@ -534,7 +556,7 @@ function ScriptComparisonDialog({ comparison, onClose }: { comparison: ScriptVer
     nodes.push(text.slice(cursor)); return nodes
   }
 
-  return <div className="fixed inset-0 z-50 bg-black/50 p-4" role="dialog" aria-modal="true"><div className="mx-auto flex h-full max-w-7xl flex-col rounded-xl border bg-background shadow-xl"><div className="flex items-center justify-between border-b p-4"><div><p className="font-semibold">{t('Script version comparison')}</p><p className="text-xs text-muted-foreground">v{comparison.left.revision_number} ↔ v{comparison.right.revision_number}</p></div><Button size="icon" variant="ghost" onClick={onClose}><X /></Button></div><div className="grid min-h-0 flex-1 md:grid-cols-2"><pre className="overflow-auto whitespace-pre-wrap border-r p-4 font-sans text-sm leading-6">{render('left')}</pre><pre className="overflow-auto whitespace-pre-wrap p-4 font-sans text-sm leading-6">{render('right')}</pre></div></div></div>
+  return <div className="fixed inset-0 z-50 bg-black/50 p-4" role="dialog" aria-modal="true"><div className="mx-auto flex h-full max-w-7xl flex-col rounded-xl border bg-background shadow-xl"><div className="flex items-center justify-between border-b p-4"><div><p className="font-semibold">{t('Script version comparison')}</p><p className="text-xs text-muted-foreground">v{comparison.left.revision_number} ↔ v{comparison.right.revision_number} · {t('Synchronized scrolling')}</p></div><Button size="icon" variant="ghost" onClick={onClose}><X /></Button></div><div className="grid min-h-0 flex-1 md:grid-cols-2"><pre ref={leftRef} onScroll={(event) => syncScroll(event.currentTarget, rightRef.current)} className="overflow-auto whitespace-pre-wrap border-r p-4 font-sans text-sm leading-6">{render('left')}</pre><pre ref={rightRef} onScroll={(event) => syncScroll(event.currentTarget, leftRef.current)} className="overflow-auto whitespace-pre-wrap p-4 font-sans text-sm leading-6">{render('right')}</pre></div></div></div>
 }
 
 function ProjectDetails({ project }: { project: Project }) {

@@ -287,6 +287,7 @@ export interface ScriptVersionComparison {
   left: Workspace['script_revisions'][number] & { content: string }
   right: Workspace['script_revisions'][number] & { content: string }
   changes: Array<{ tag: 'replace' | 'delete' | 'insert'; left_start: number; left_end: number; right_start: number; right_end: number }>
+  algorithm?: string
 }
 
 export async function compareScriptVersions(projectId: string, left: string, right: string): Promise<ScriptVersionComparison> {

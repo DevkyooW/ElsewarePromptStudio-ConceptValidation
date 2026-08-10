@@ -67,6 +67,17 @@ class SourceRevisionTests(unittest.TestCase):
         self.assertEqual(workspace["active_script_revision_id"], first_id)
         self.assertEqual(workspace["scenes"], [])
 
+    def test_long_repetitive_script_diff_uses_bounded_line_comparison(self) -> None:
+        lines = [f"EP1 Sc{index}\n重复对白：保持不变\n" for index in range(1, 5001)]
+        before = "".join(lines)
+        lines[2499] = "EP1 Sc2500\n修改后的对白：现在离开\n"
+        after = "".join(lines)
+
+        changes = self.service._fast_script_diff(before, after)
+
+        self.assertLessEqual(len(changes), 2)
+        self.assertTrue(any("修改后的对白" in after[item["right_start"]:item["right_end"]] for item in changes))
+
     def test_changed_scene_can_be_ignored_and_aligned_to_active_version(self) -> None:
         self.service.update_script("project-1", "剧本", "场景1 客厅\n旧内容")
         workspace = self.service.analyze_script("project-1")

@@ -172,10 +172,55 @@ class WorkspaceService:
         if left_id not in versions or right_id not in versions:
             raise ValueError("Script version not found")
         left, right = versions[left_id], versions[right_id]
-        matcher = SequenceMatcher(None, left.get("content", ""), right.get("content", ""), autojunk=False)
-        changes = [{"tag": tag, "left_start": a, "left_end": b, "right_start": c, "right_end": d}
-                   for tag, a, b, c, d in matcher.get_opcodes() if tag != "equal"]
-        return {"left": left, "right": right, "changes": changes}
+        left_text = str(left.get("content", ""))
+        right_text = str(right.get("content", ""))
+        changes = self._fast_script_diff(left_text, right_text)
+        return {"left": left, "right": right, "changes": changes, "algorithm": "line-linear-refine-v1"}
+
+    @staticmethod
+    def _fast_script_diff(left_text: str, right_text: str) -> list[dict]:
+        """Diff scripts by lines, then tighten changed blocks in linear time.
+
+        Character-level SequenceMatcher has pathological memory/time behavior
+        on long, repetitive scripts. Line matching dramatically reduces the
+        sequence size; common-prefix/suffix refinement keeps highlights useful
+        without another quadratic pass.
+        """
+        if left_text == right_text:
+            return []
+        left_lines = left_text.splitlines(keepends=True)
+        right_lines = right_text.splitlines(keepends=True)
+        left_offsets = [0]
+        right_offsets = [0]
+        for line in left_lines:
+            left_offsets.append(left_offsets[-1] + len(line))
+        for line in right_lines:
+            right_offsets.append(right_offsets[-1] + len(line))
+
+        matcher = SequenceMatcher(None, left_lines, right_lines, autojunk=True)
+        changes: list[dict] = []
+        for tag, left_start_line, left_end_line, right_start_line, right_end_line in matcher.get_opcodes():
+            if tag == "equal":
+                continue
+            left_start, left_end = left_offsets[left_start_line], left_offsets[left_end_line]
+            right_start, right_end = right_offsets[right_start_line], right_offsets[right_end_line]
+            if tag == "replace":
+                left_block = left_text[left_start:left_end]
+                right_block = right_text[right_start:right_end]
+                prefix = 0
+                shared = min(len(left_block), len(right_block))
+                while prefix < shared and left_block[prefix] == right_block[prefix]:
+                    prefix += 1
+                suffix = 0
+                while suffix < shared - prefix and left_block[-1 - suffix] == right_block[-1 - suffix]:
+                    suffix += 1
+                left_start += prefix
+                right_start += prefix
+                left_end -= suffix
+                right_end -= suffix
+            changes.append({"tag": tag, "left_start": left_start, "left_end": left_end,
+                            "right_start": right_start, "right_end": right_end})
+        return changes
 
     def activate_script_revision(self, project_id: str, revision_id: str, *, rollback_downstream: bool = False) -> dict:
         workspace = self.load(project_id)

@@ -741,6 +741,7 @@ const zhCN: Record<string, string> = {
   'Save and lock version': '保存并锁定版本',
   'Modified text preview': '修改内容高亮预览',
   'Script version comparison': '剧本版本对比',
+  'Synchronized scrolling': '同步滚动',
   'Unable to create script version': '无法创建剧本新版本',
   'Unable to compare script versions': '无法对比剧本版本',
   'Unable to switch script version': '无法切换剧本版本',

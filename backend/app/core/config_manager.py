@@ -18,6 +18,7 @@ from .config_schemas import (
     SCHEMA_REGISTRY,
     BaseModel,
 )
+from .file_operation_queue import atomic_replace, file_operation_queue
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +63,10 @@ class ConfigManager:
         Load all config files and return merged result.
         Returns dict keyed by section name.
         """
+        with file_operation_queue.acquire(self.config_dir):
+            return self._load_all_unlocked()
+
+    def _load_all_unlocked(self) -> dict[str, dict]:
         result = {}
 
         # Load top-level configs
@@ -91,9 +96,13 @@ class ConfigManager:
         Load a single config section.
         If module is specified, load from modules/ subdirectory.
         """
+        file_path = self._get_file_path(section, module)
+        with file_operation_queue.acquire(file_path):
+            return self._load_section_unlocked(section, module, file_path)
+
+    def _load_section_unlocked(self, section: str, module: Optional[str], file_path: Path) -> dict:
         cache_key = f"module:{module}" if module else section
 
-        file_path = self._get_file_path(section, module)
         if not file_path.exists():
             logger.warning(f"Config file not found: {file_path}")
             return {}
@@ -144,13 +153,16 @@ class ConfigManager:
         Returns:
             List of validation errors (empty if valid)
         """
+        file_path = self._get_file_path(section, module)
+        with file_operation_queue.acquire(file_path):
+            return self._save_unlocked(section, data, module, validate, file_path)
+
+    def _save_unlocked(self, section: str, data: dict, module: Optional[str], validate: bool, file_path: Path) -> list[str]:
         errors = []
         if validate:
             errors = self.validate(section, data, module)
             if errors:
                 return errors
-
-        file_path = self._get_file_path(section, module)
 
         # Backup existing file
         if file_path.exists():
@@ -305,7 +317,7 @@ class ConfigManager:
                     sort_keys=False,
                 )
             # Atomic rename
-            shutil.move(temp_path, file_path)
+            atomic_replace(temp_path, file_path)
         except Exception:
             # Clean up temp file on error
             try:

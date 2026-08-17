@@ -3,10 +3,12 @@
 # Choose exactly one mode: 9router or custom. Agent configuration belongs in
 # agents.yaml and must not contain any model endpoint or credential.
 model_connection:
+  name: "9Router"
   mode: "9router"
-  protocol: "openai"
+  protocol: "openai-chat"
   endpoint: "http://localhost:20128/v1"
-  api_key: ""  # 9router key, or the custom endpoint key
+  use_full_endpoint: false
+  api_key: "sk-578b33e4a4e5524c-up6lyt-c93daf65"  # Server-side 9Router key; never exposed in the managed-mode UI
 
 model_tiers:
   tier_1:

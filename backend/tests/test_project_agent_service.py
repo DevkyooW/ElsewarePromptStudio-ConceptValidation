@@ -7,6 +7,7 @@ from unittest.mock import patch
 import httpx
 
 from backend.app.services.project_agent_service import AgentProviderError, ProjectAgentService
+from backend.app.models.user import UserRole
 
 
 class ProjectAgentServiceTests(unittest.IsolatedAsyncioTestCase):
@@ -39,6 +40,50 @@ class ProjectAgentServiceTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(connection["base_url"], "http://9router:20128/v1")
         self.assertEqual(connection["api_key"], "settings-key")
+
+    def test_personal_llm_connection_is_resolved_only_for_its_account(self) -> None:
+        global_ai = {"model_connection": {"mode": "9router", "protocol": "openai-chat", "endpoint": "http://global/v1", "api_key": "global"}, "model_tiers": {"tier_2": {"model": "global-model"}}}
+        accounts = {
+            "user-a": SimpleNamespace(role=UserRole.MEMBER, preferences={"ai_provider_mode": "custom", "custom_provider_name": "A", "custom_provider_protocol": "gemini", "custom_provider_endpoint": "https://a.example", "custom_provider_api_key": "secret-a", "custom_provider_models": {"tier_2": "model-a"}}),
+            "user-b": SimpleNamespace(role=UserRole.MEMBER, preferences={"ai_provider_mode": "custom", "custom_provider_name": "B", "custom_provider_protocol": "anthropic", "custom_provider_endpoint": "https://b.example", "custom_provider_api_key": "secret-b", "custom_provider_models": {"tier_2": "model-b"}}),
+        }
+        with (patch("backend.app.services.project_agent_service.config_manager.load_section", return_value=global_ai),
+              patch("backend.app.services.project_agent_service.user_service.get_by_id", side_effect=lambda user_id: accounts.get(user_id))):
+            a = self.service._model_connection("user-a")
+            b = self.service._model_connection("user-b")
+        self.assertEqual((a["api_key"], a["model"]), ("secret-a", "model-a"))
+        self.assertEqual((b["api_key"], b["model"]), ("secret-b", "model-b"))
+        self.assertNotEqual(a["api_key"], b["api_key"])
+
+    def test_incomplete_personal_provider_falls_back_to_managed_router(self) -> None:
+        global_ai = {"model_connection": {"mode": "9router", "protocol": "openai-chat", "endpoint": "http://global/v1", "api_key": "global"}, "model_tiers": {"tier_2": {"model": "global-model"}}}
+        account = SimpleNamespace(role=UserRole.MEMBER, preferences={"ai_provider_mode": "custom", "custom_provider_endpoint": "", "custom_provider_models": {}})
+        with (patch("backend.app.services.project_agent_service.config_manager.load_section", return_value=global_ai),
+              patch("backend.app.services.project_agent_service.user_service.get_by_id", return_value=account),
+              patch.dict(os.environ, {"ROUTER_ENDPOINT": "http://9router:20128/v1"})):
+            connection = self.service._model_connection("user-a")
+
+        self.assertEqual(connection["id"], "9router")
+        self.assertEqual(connection["base_url"], "http://9router:20128/v1")
+        self.assertEqual(connection["model"], "global-model")
+
+    async def test_full_endpoint_is_used_without_protocol_suffix(self) -> None:
+        requested_urls = []
+        real_client = httpx.AsyncClient
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            requested_urls.append(str(request.url))
+            return httpx.Response(200, json={"output_text": "ok", "usage": {}})
+
+        def client_factory(*args, **kwargs):
+            return real_client(transport=httpx.MockTransport(handler), timeout=kwargs.get("timeout"))
+
+        provider = {"id": "personal", "protocol": "openai-responses", "base_url": "https://example.com/nonstandard/generate", "api_key": "key", "model": "model", "user_id": "user-a", "use_full_endpoint": True}
+        with patch("backend.app.services.project_agent_service.httpx.AsyncClient", side_effect=client_factory):
+            result = await self.service._complete(provider, "system", "prompt", {}, lambda _chunk: None)
+
+        self.assertEqual(result, "ok")
+        self.assertEqual(requested_urls, ["https://example.com/nonstandard/generate"])
 
     async def test_opencode_adapter_sends_runtime_connection_to_runner(self) -> None:
         captured = {}

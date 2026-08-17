@@ -25,6 +25,7 @@ from .skill_runtime_service import skill_runtime_service
 from .vfx_library_service import vfx_library_service
 from .user_service import user_service
 from .workspace_service import workspace_service
+from .llm_usage_service import llm_usage_service
 
 logger = logging.getLogger(__name__)
 
@@ -234,21 +235,29 @@ class ProjectAgentService:
             for item in skill_runtime_service.list()
         ]
 
-    def _model_connection(self) -> dict[str, str]:
+    def _model_connection(self, user_id: str | None = None) -> dict[str, Any]:
         """Return the only model connection Agent engines are allowed to use."""
         ai = config_manager.load_section("ai")
         connection = ai.get("model_connection") or ai.get("router", {})
+        account = user_service.get_by_id(user_id) if user_id else None
+        preferences = account.preferences if account else {}
+        personal_models = preferences.get("custom_provider_models") or {}
+        personal_model = str(personal_models.get("tier_2") or personal_models.get("tier_1") or personal_models.get("tier_3") or "")
+        personal_endpoint = str(preferences.get("custom_provider_endpoint") or "").rstrip("/")
+        personal = bool(account and account.role != UserRole.ADMIN and preferences.get("ai_provider_mode") == "custom" and personal_endpoint and personal_model)
         mode = str(connection.get("mode", "9router"))
         configured_endpoint = str(connection.get("endpoint", settings.ROUTER_ENDPOINT)).rstrip("/")
         # Settings may use localhost for host/browser access. Containers reach
         # the same managed 9router through the deployment-only service address.
         runtime_endpoint = os.getenv("ROUTER_ENDPOINT", "").rstrip("/") if mode == "9router" else ""
         return {
-            "id": mode,
-            "protocol": str(connection.get("protocol", settings.ROUTER_PROTOCOL)),
-            "base_url": runtime_endpoint or configured_endpoint,
-            "api_key": str(connection.get("api_key") or settings.ROUTER_API_KEY or ""),
-            "model": str(ai.get("model_tiers", {}).get("tier_2", {}).get("model") or settings.TIER_2_MODEL),
+            "id": str(preferences.get("custom_provider_name") or "personal") if personal else mode,
+            "protocol": str(preferences.get("custom_provider_protocol") or "openai-chat") if personal else str(connection.get("protocol", settings.ROUTER_PROTOCOL)),
+            "base_url": personal_endpoint if personal else runtime_endpoint or configured_endpoint,
+            "use_full_endpoint": bool(preferences.get("custom_provider_use_full_endpoint", False)) if personal else bool(connection.get("use_full_endpoint", False)),
+            "api_key": str(preferences.get("custom_provider_api_key") or "") if personal else str(connection.get("api_key") or settings.ROUTER_API_KEY or ""),
+            "model": personal_model if personal else str(ai.get("model_tiers", {}).get("tier_2", {}).get("model") or settings.TIER_2_MODEL),
+            "user_id": user_id or "",
         }
 
     def available_engines(self) -> list[dict[str, str]]:
@@ -261,6 +270,10 @@ class ProjectAgentService:
             if agents.get(key, {}).get("enabled", False):
                 engines.append({"id": engine_id, "label": label})
         return engines
+
+    def _model_connection_for_run(self, project_id: str, run_id: str | None) -> dict[str, str]:
+        run = self.get_run(project_id, run_id) if run_id else None
+        return self._model_connection(run.get("created_by") if run else None)
 
     def selected_engine(self) -> str:
         """Return the single system-selected engine; never silently fall back."""
@@ -287,7 +300,7 @@ class ProjectAgentService:
         prompt: str = "",
     ) -> dict[str, Any]:
         engine = self.selected_engine()
-        provider = self._model_connection()
+        provider = self._model_connection(created_by)
         if not provider["base_url"] or not provider["model"]:
             raise AgentProviderError("Configure the system model connection and tier 2 model first")
         language, contract_text, contract = project_contract_service.render(project_id)
@@ -310,6 +323,8 @@ class ProjectAgentService:
             "scene_ids": sorted(set(scene_ids or [])),
             "conversation_messages": ([{"role": "user", "content": prompt.strip(), "at": datetime.now(timezone.utc).isoformat()}] if prompt.strip() else []),
             "status": "running",
+            "progress": 5,
+            "progress_message": "Agent task created",
             "created_at": datetime.now(timezone.utc).isoformat(),
             "output": [
                 {"at": datetime.now(timezone.utc).isoformat(), "content": "[system] 正在等待 Agent 引擎…" if language == "zh-CN" else "[system] Waiting for Agent engine..."},
@@ -322,20 +337,23 @@ class ProjectAgentService:
     def register_task(self, project_id: str, run_id: str, task: asyncio.Task) -> None:
         key = (project_id, run_id)
         self._tasks[key] = task
+        agent_run_store.update(project_id, run_id, lambda run: run.update({"progress": max(10, int(run.get("progress", 0))), "progress_message": "Agent is running"}))
         task.add_done_callback(lambda _task: self._tasks.pop(key, None))
 
     def continue_conversation(self, project_id: str, run_id: str, prompt: str) -> dict[str, Any]:
         run = self.get_run(project_id, run_id)
         if not run:
             raise ValueError("Agent run not found")
-        if run.get("run_type") != "manual_scene_refinement":
-            raise ValueError("Only a manual refinement conversation accepts messages")
+        if run.get("run_type") not in {"manual_scene_refinement", "script_revision_edit"}:
+            raise ValueError("This Agent run does not accept conversation messages")
         if run.get("status") == "running":
             raise ValueError("Wait for the current Agent turn to finish")
         now = datetime.now(timezone.utc).isoformat()
         run.setdefault("conversation_messages", []).append({"role": "user", "content": prompt.strip(), "at": now})
         run.setdefault("output", []).append({"at": now, "content": f"\n[user]\n{prompt.strip()}\n"})
         run["status"] = "running"
+        run["progress"] = 5
+        run["progress_message"] = "Agent follow-up created"
         run.pop("finished_at", None)
         run.pop("error", None)
         agent_run_store.save(project_id, run)
@@ -356,6 +374,8 @@ class ProjectAgentService:
         if run.get("status") == "running":
             now = datetime.now(timezone.utc).isoformat()
             run["status"] = "cancelled"
+            run["progress"] = 100
+            run["progress_message"] = "Agent task cancelled"
             run["finished_at"] = now
             run.setdefault("output", []).append({"at": now, "content": "[system] Agent run terminated."})
             agent_run_store.save(project_id, run)
@@ -485,6 +505,8 @@ class ProjectAgentService:
             return
         output = run.setdefault("output", [])
         output.append({"at": datetime.now(timezone.utc).isoformat(), "content": content})
+        run["progress"] = min(90, max(10, 10 + len(output) * 2))
+        run["progress_message"] = "Receiving Agent output"
         # Keep stored terminal output useful without allowing an unbounded file.
         if len(output) > 2000:
             del output[:-2000]
@@ -497,6 +519,8 @@ class ProjectAgentService:
         if run.get("status") == "cancelled":
             return
         run["status"] = "failed" if error else "completed"
+        run["progress"] = 100
+        run["progress_message"] = "Agent task failed" if error else "Agent task completed"
         run["finished_at"] = datetime.now(timezone.utc).isoformat()
         if result is not None:
             run["result"] = result
@@ -537,6 +561,8 @@ class ProjectAgentService:
                 if run.get("status") != "running":
                     continue
                 run["status"] = "failed"
+                run["progress"] = 100
+                run["progress_message"] = "Agent task interrupted"
                 run["finished_at"] = datetime.now(timezone.utc).isoformat()
                 run["error"] = "Agent process was interrupted by a service restart. The persisted conversation is available; start a new run to retry."
                 run.setdefault("output", []).append({"at": run["finished_at"], "content": f"[error] {run['error']}"})
@@ -558,6 +584,8 @@ class ProjectAgentService:
         user_instruction: str = "",
         conversation_history: list[dict[str, Any]] | None = None,
         run_id: str | None = None,
+        semantic_breakdown: bool = False,
+        script_revision_edit: bool = False,
     ) -> dict[str, Any]:
         engine = engine or self.selected_engine()
         emit = on_output or (lambda _content: None)
@@ -573,7 +601,7 @@ class ProjectAgentService:
         script = (revision or workspace["script"]).get("content", "").strip()
         if not script:
             raise ValueError("Save a script before starting the Script Analysis skill")
-        provider = self._model_connection()
+        provider = self._model_connection_for_run(project_id, run_id)
         if not provider["base_url"] or not provider["model"]:
             raise AgentProviderError("Configure the system model connection and tier 2 model first")
         selected_engine = self.selected_engine()
@@ -605,7 +633,22 @@ class ProjectAgentService:
             f"PROJECT KNOWLEDGE BASE:\n{knowledge_context or 'No knowledge entries.'}\n\n"
             f"KB-LINKED ASSETS: {asset_context or 'None'}\n\n{project_contract}\n\n{resolved_skill_context}"
         )
-        source_scenes = workspace_service._build_scenes(script) if revision else workspace.get("scenes", [])
+        if script_revision_edit:
+            system = (
+                "You are Elseware's script revision editor. Follow the user's requested edits while preserving all unrelated source wording exactly. "
+                "Return JSON only with revised_title, revised_script, and change_summary. revised_script must contain the complete script, not a patch. "
+                "Never claim to save, activate, publish, or delete a script version; you only propose draft text.\n\n" + project_contract + "\n\n" + resolved_skill_context
+            )
+        elif semantic_breakdown:
+            system = (
+                "You are Elseware's semantic script-breakdown agent. Read the complete authoritative script and split it into episodes and scenes "
+                "using headings plus narrative transitions. Return JSON only with keys scenes, knowledge, and entity_mapping_proposals. Every scene "
+                "must contain source_scene_number, episode, scene_number, title, source_text, summary, narrative_goal, conflict, emotional_shift, continuity_notes, characters, "
+                "props, and special_terms. source_text must be copied verbatim and contiguously from the script; never paraphrase dialogue or source wording. "
+                "Do not design shots. Repair duplicate headings and incorrect numbering in episode/scene_number while retaining the exact original title. "
+                "Number source_scene_number globally from 1, and number each episode's scene_number from 1.\n\n" + project_contract + "\n\n" + resolved_skill_context
+            )
+        source_scenes = [] if semantic_breakdown else (workspace_service._build_scenes(script) if revision else workspace.get("scenes", []))
         target_numbers = {int(item) for item in (scene_numbers or []) if int(item) > 0}
         source_map = "\n\n".join(
             f"SOURCE SCENE {index}\n{scene.get('source_text', '')}"
@@ -615,7 +658,7 @@ class ProjectAgentService:
         source_registry = workspace_service._build_source_registry(script_revision_id, source_scenes) if revision else workspace.get("source_registry", {})
         source_registry_text = json.dumps(source_registry, ensure_ascii=False, indent=2)
         user_prompt = (
-            f"Project script:\n{script}\n\nAUTHORITATIVE SOURCE SCENE MAP:\n{source_map}\n\n"
+            f"Project script:\n{script}\n\nAUTHORITATIVE SOURCE SCENE MAP:\n{source_map or 'Infer scene boundaries semantically from the complete script.'}\n\n"
             f"SOURCE FIDELITY REGISTRY (exact anchors and variant-preserving mentions):\n{source_registry_text}"
         )
         if target_numbers:
@@ -685,7 +728,7 @@ class ProjectAgentService:
         ]
         if not scenes:
             raise ValueError("Run scene analysis before starting the Shot Design skill")
-        provider = self._model_connection()
+        provider = self._model_connection_for_run(project_id, run_id)
         if not provider["base_url"] or not provider["model"]:
             raise AgentProviderError("Configure the system model connection and tier 2 model first")
         selected_engine = self.selected_engine()
@@ -805,7 +848,7 @@ class ProjectAgentService:
         ]
         if not scenes:
             raise ValueError("Run shot design before starting the Prompt Generation skill")
-        provider = self._model_connection()
+        provider = self._model_connection_for_run(project_id, run_id)
         if not provider["base_url"] or not provider["model"]:
             raise AgentProviderError("Configure the system model connection and tier 2 model first")
         selected_engine = self.selected_engine()
@@ -909,7 +952,7 @@ class ProjectAgentService:
         emit = on_output or (lambda _content: None)
         current_language, _contract_text, _contract = project_contract_service.render(project_id)
         language = working_language or current_language
-        provider = self._model_connection()
+        provider = self._model_connection_for_run(project_id, run_id)
         if not provider["base_url"] or not provider["model"]:
             raise AgentProviderError("Configure the system model connection and tier 2 model first")
         selected_engine = self.selected_engine()
@@ -965,7 +1008,7 @@ class ProjectAgentService:
         }
 
     async def refine_prompt(self, project_id: str, prompt: str) -> tuple[str, str]:
-        provider = self._model_connection()
+        provider = self._model_connection_for_run(project_id, run_id)
         if not provider["base_url"] or not provider["model"]:
             raise AgentProviderError("Configure the system model connection and tier 2 model first")
         _language, project_contract = self._project_contract(project_id)
@@ -985,8 +1028,20 @@ class ProjectAgentService:
             content = await self._complete(provider, system, prompt, {"model": provider["model"], "temperature": 0.2, "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}, lambda _chunk: None)
         return content, provider["model"]
 
-    async def _run_opencode(self, provider: dict[str, str], system: str, prompt: str, *, schema: dict[str, Any] | None = None, title: str | None = None, structured: bool = True, external_run_id: str | None = None) -> dict[str, Any] | str:
+    async def _run_opencode(self, provider: dict[str, Any], system: str, prompt: str, *, schema: dict[str, Any] | None = None, title: str | None = None, structured: bool = True, external_run_id: str | None = None) -> dict[str, Any] | str:
         """Execute a task through the isolated official OpenCode SDK Runner."""
+        if provider.get("use_full_endpoint"):
+            content = await self._complete(provider, system, prompt, {
+                "model": provider["model"], "temperature": 0.2,
+                "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+            }, lambda _chunk: None)
+            if not structured:
+                return content
+            cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip(), flags=re.IGNORECASE)
+            result = json.loads(cleaned)
+            if not isinstance(result, dict):
+                raise AgentProviderError("Full Endpoint returned non-object structured output")
+            return result
         agents = config_manager.load_section("agents")
         opencode = agents.get("opencode", {})
         if not opencode.get("enabled", False):
@@ -1011,11 +1066,19 @@ class ProjectAgentService:
         if response.status_code >= 400:
             detail = response.json().get("error", "OpenCode Runner request failed") if response.headers.get("content-type", "").startswith("application/json") else response.text
             raise AgentProviderError(f"OpenCode Runner returned HTTP {response.status_code}: {detail}")
-        result = response.json().get("result")
+        response_body = response.json()
+        result = response_body.get("result")
         if structured and not isinstance(result, dict):
             raise AgentProviderError("OpenCode did not return validated structured output")
         if not structured and not isinstance(result, str):
             raise AgentProviderError("OpenCode did not return text output")
+        usage = response_body.get("usage") or {}
+        llm_usage_service.record(
+            provider.get("user_id", ""),
+            provider["model"],
+            usage.get("input_tokens", usage.get("prompt_tokens", 0)),
+            usage.get("output_tokens", usage.get("completion_tokens", 0)),
+        )
         return result
 
     async def _cancel_opencode_run(self, run_id: str) -> None:
@@ -1029,12 +1092,13 @@ class ProjectAgentService:
 
     async def _complete(self, provider: dict[str, str], system: str, script: str, openai_payload: dict[str, Any], on_chunk: Callable[[str], None]) -> str:
         headers = {"Content-Type": "application/json"}
-        if provider["protocol"] == "anthropic":
+        protocol = provider["protocol"]
+        base = provider["base_url"].rstrip("/")
+        if protocol == "anthropic":
             if provider["api_key"]:
                 headers["x-api-key"] = provider["api_key"]
             headers["anthropic-version"] = "2023-06-01"
-            base = provider["base_url"].rstrip("/")
-            url = f"{base}/messages" if base.endswith("/v1") else f"{base}/v1/messages"
+            url = base if provider.get("use_full_endpoint") else (f"{base}/messages" if base.endswith("/v1") else f"{base}/v1/messages")
             payload = {
                 "model": provider["model"],
                 "max_tokens": 4096,
@@ -1046,15 +1110,43 @@ class ProjectAgentService:
                 response = await client.post(url, json=payload, headers=headers)
             if response.status_code >= 400:
                 raise AgentProviderError(f"{provider['id']} returned HTTP {response.status_code}")
-            content = "".join(block.get("text", "") for block in response.json().get("content", []) if block.get("type") == "text")
+            body = response.json()
+            content = "".join(block.get("text", "") for block in body.get("content", []) if block.get("type") == "text")
+            usage = body.get("usage", {})
+            llm_usage_service.record(provider.get("user_id", ""), provider["model"], usage.get("input_tokens", 0), usage.get("output_tokens", 0))
             on_chunk(content)
             return content
+        if protocol == "gemini":
+            if provider["api_key"]: headers["x-goog-api-key"] = provider["api_key"]
+            model = provider["model"].removeprefix("models/")
+            url = base if provider.get("use_full_endpoint") else (f"{base}/models/{model}:generateContent" if base.endswith("/v1beta") else f"{base}/v1beta/models/{model}:generateContent")
+            payload = {"systemInstruction": {"parts": [{"text": system}]}, "contents": [{"role": "user", "parts": [{"text": script}]}],
+                       "generationConfig": {"temperature": 0.2, "maxOutputTokens": 4096}}
+            async with httpx.AsyncClient(timeout=90) as client: response = await client.post(url, json=payload, headers=headers)
+            if response.status_code >= 400: raise AgentProviderError(f"{provider['id']} returned HTTP {response.status_code}")
+            body = response.json(); content = "".join(part.get("text", "") for candidate in body.get("candidates", []) for part in candidate.get("content", {}).get("parts", []))
+            usage = body.get("usageMetadata", {})
+            llm_usage_service.record(provider.get("user_id", ""), provider["model"], usage.get("promptTokenCount", 0), usage.get("candidatesTokenCount", 0))
+            on_chunk(content); return content
         if provider["api_key"]:
             headers["Authorization"] = f"Bearer {provider['api_key']}"
+        if protocol == "openai-responses":
+            url = base if provider.get("use_full_endpoint") else (f"{base}/responses" if base.endswith("/v1") else f"{base}/v1/responses")
+            payload = {"model": provider["model"], "instructions": system, "input": script, "max_output_tokens": 4096}
+            async with httpx.AsyncClient(timeout=90) as client: response = await client.post(url, json=payload, headers=headers)
+            if response.status_code >= 400: raise AgentProviderError(f"{provider['id']} returned HTTP {response.status_code}")
+            body = response.json(); content = str(body.get("output_text") or "")
+            if not content: content = "".join(item.get("text", "") for output in body.get("output", []) for item in output.get("content", []) if item.get("type") in {"output_text", "text"})
+            usage = body.get("usage", {})
+            llm_usage_service.record(provider.get("user_id", ""), provider["model"], usage.get("input_tokens", 0), usage.get("output_tokens", 0))
+            on_chunk(content); return content
         payload = {**openai_payload, "stream": True}
+        payload["stream_options"] = {"include_usage": True}
         chunks: list[str] = []
+        usage: dict[str, int] = {}
         async with httpx.AsyncClient(timeout=90) as client:
-            async with client.stream("POST", f"{provider['base_url']}/chat/completions", json=payload, headers=headers) as response:
+            url = base if provider.get("use_full_endpoint") else (f"{base}/chat/completions" if base.endswith("/v1") else f"{base}/v1/chat/completions")
+            async with client.stream("POST", url, json=payload, headers=headers) as response:
                 if response.status_code >= 400:
                     raise AgentProviderError(f"{provider['id']} returned HTTP {response.status_code}")
                 async for line in response.aiter_lines():
@@ -1064,12 +1156,15 @@ class ProjectAgentService:
                     if data == "[DONE]":
                         break
                     try:
-                        delta = json.loads(data)["choices"][0].get("delta", {}).get("content", "")
+                        event = json.loads(data)
+                        if event.get("usage"): usage = event["usage"]
+                        delta = (event.get("choices") or [{}])[0].get("delta", {}).get("content", "")
                     except (json.JSONDecodeError, KeyError, IndexError):
                         continue
                     if delta:
                         chunks.append(delta)
                         on_chunk(delta)
+        llm_usage_service.record(provider.get("user_id", ""), provider["model"], usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0))
         return "".join(chunks)
 
     @staticmethod

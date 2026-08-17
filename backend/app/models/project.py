@@ -106,16 +106,25 @@ class Project:
 
     @classmethod
     def from_dict(cls, data: dict) -> "Project":
+        members: dict[str, ProjectMember] = {}
+        member_aliases: dict[str, str] = {}
+        for stored_key, raw_member in data.get("members", {}).items():
+            member = ProjectMember.from_dict(raw_member)
+            # Some legacy project files keyed members by email or another
+            # mutable display value while keeping the account UUID inside the
+            # member. The immutable UUID is authoritative.
+            account_id = member.user_id or stored_key
+            member.user_id = account_id
+            members[account_id] = member
+            member_aliases[stored_key] = account_id
+        owner_id = member_aliases.get(data.get("owner_id", ""), data.get("owner_id", ""))
         return cls(
             project_id=data.get("project_id") or str(uuid.uuid4()),
             name=data.get("name", ""),
             project_type=data.get("project_type", "vertical_drama"),
             description=data.get("description", ""),
-            owner_id=data.get("owner_id", ""),
-            members={
-                uid: ProjectMember.from_dict(member)
-                for uid, member in data.get("members", {}).items()
-            },
+            owner_id=owner_id,
+            members=members,
             config=project_config_with_defaults(data.get("config"), data.get("project_type", "vertical_drama")),
             created_at=datetime.fromisoformat(data["created_at"])
             if data.get("created_at")

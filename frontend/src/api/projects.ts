@@ -20,7 +20,7 @@ export interface Project {
   description: string
   owner_id: string
   members: Record<string, ProjectMember>
-  member_profiles: Record<string, { username: string; nickname: string; email: string }>
+  member_profiles: Record<string, { user_id: string; username: string; nickname: string; email: string }>
   config: ProjectConfig
   created_at: string
   start_date: string | null
@@ -117,6 +117,7 @@ export interface Workspace {
     immutable: boolean
   }>
   active_script_revision_id: string | null
+  script_draft: null | { draft_id: string; base_revision_id: string; revision_number: number; title: string; content: string; created_at: string; source_filename?: string | null }
   source_registry: {
     registry_version: string
     active_revision_id?: string
@@ -129,12 +130,17 @@ export interface Workspace {
     scene_id: string
     episode: number
     scene_number: number
+    display_label?: string
     title: string
     source_title?: string
     resolved_title?: string
     location_resolution_status?: string
     continuation_of_source_scene_number?: number | null
     summary: string
+    script_revision_id?: string | null
+    target_script_revision_id?: string | null
+    script_change_affected?: boolean
+    revision_alignment_status?: 'current' | 'needs_review' | 'ignored'
     narrative_goal?: string
     conflict?: string
     emotional_shift?: string
@@ -188,7 +194,9 @@ export interface AgentRun {
   engine: string
   model: string
   status: 'running' | 'completed' | 'failed' | 'cancelled'
-  run_type?: 'scene_analysis' | 'manual_scene_refinement' | 'shot_design' | 'prompt_generation' | 'vfx_import'
+  progress?: number
+  progress_message?: string
+  run_type?: 'scene_analysis' | 'semantic_breakdown' | 'manual_scene_refinement' | 'script_revision_edit' | 'shot_design' | 'prompt_generation' | 'vfx_import'
   scene_numbers?: number[]
   scene_ids?: string[]
   conversation_messages?: Array<{ role: 'user' | 'assistant'; content: string; at: string }>
@@ -272,13 +280,45 @@ export async function importScript(projectId: string, file: File): Promise<Works
   return response.data.workspace
 }
 
-export async function analyzeScript(projectId: string, useAi = true): Promise<Workspace> {
-  const response = await api.post(`/api/projects/${projectId}/script/analyze`, { use_ai: useAi })
+export async function createScriptVersion(projectId: string): Promise<Workspace> {
+  const response = await api.post(`/api/projects/${projectId}/script/versions`)
+  return response.data.workspace
+}
+
+export interface ScriptVersionComparison {
+  left: Workspace['script_revisions'][number] & { content: string }
+  right: Workspace['script_revisions'][number] & { content: string }
+  changes: Array<{ tag: 'replace' | 'delete' | 'insert'; left_start: number; left_end: number; right_start: number; right_end: number }>
+  algorithm?: string
+}
+
+export async function compareScriptVersions(projectId: string, left: string, right: string): Promise<ScriptVersionComparison> {
+  const response = await api.get(`/api/projects/${projectId}/script/versions/compare`, { params: { left, right } })
+  return response.data
+}
+
+export async function activateScriptVersion(projectId: string, revisionId: string, rollbackDownstream: boolean): Promise<Workspace> {
+  const response = await api.post(`/api/projects/${projectId}/script/versions/${revisionId}/activate`, { rollback_downstream: rollbackDownstream })
+  return response.data.workspace
+}
+
+export async function analyzeScript(projectId: string, useAi = true, confirmLargeRepairs = false): Promise<Workspace> {
+  const response = await api.post(`/api/projects/${projectId}/script/analyze`, { use_ai: useAi, confirm_large_repairs: confirmLargeRepairs })
   return response.data.workspace
 }
 
 export async function clearSceneAnalysis(projectId: string): Promise<Workspace> {
   const response = await api.delete(`/api/projects/${projectId}/script/analysis`)
+  return response.data.workspace
+}
+
+export async function clearSceneSummaries(projectId: string): Promise<Workspace> {
+  const response = await api.delete(`/api/projects/${projectId}/script/scene-summaries`)
+  return response.data.workspace
+}
+
+export async function deleteAllScenes(projectId: string): Promise<Workspace> {
+  const response = await api.delete(`/api/projects/${projectId}/script/scenes`)
   return response.data.workspace
 }
 
@@ -443,6 +483,11 @@ export async function runSceneAnalysisAgent(projectId: string, sceneNumbers: num
   return response.data.run
 }
 
+export async function runScriptRevisionEditAgent(projectId: string, prompt: string): Promise<AgentRun> {
+  const response = await api.post(`/api/projects/${projectId}/agents/script-revision-edit`, { prompt })
+  return response.data.run
+}
+
 export async function runShotDesignAgent(projectId: string, sceneIds: string[] = []): Promise<AgentRun> {
   const response = await api.post(`/api/projects/${projectId}/agents/shot-design`, { scene_ids: sceneIds })
   return response.data.run
@@ -463,7 +508,7 @@ export async function getAgentRun(projectId: string, runId: string): Promise<Age
   return response.data.run
 }
 
-export async function applyAgentRun(projectId: string, runId: string): Promise<{ workspace: Workspace; run: AgentRun }> {
-  const response = await api.post(`/api/projects/${projectId}/agents/runs/${runId}/apply`)
+export async function applyAgentRun(projectId: string, runId: string, confirmLargeRepairs = false): Promise<{ workspace: Workspace; run: AgentRun }> {
+  const response = await api.post(`/api/projects/${projectId}/agents/runs/${runId}/apply`, { confirm_large_repairs: confirmLargeRepairs })
   return response.data
 }

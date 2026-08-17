@@ -28,3 +28,14 @@ export async function getSystemResourceStatus(): Promise<SystemResourceStatus> {
   const response = await api.get('/api/system/resources')
   return response.data
 }
+
+export async function getSystemInfo(): Promise<{ name: string; version: string }> {
+  const response = await api.get('/api/system/info')
+  return response.data
+}
+
+export interface LlmUsageSummary { period: 'total' | 'day' | 'week' | 'month'; calls: number; input_tokens: number; output_tokens: number; models: Array<{ model: string; calls: number }> }
+export async function getMyLlmUsage(period: LlmUsageSummary['period']): Promise<LlmUsageSummary> {
+  const response = await api.get('/api/system/usage/llm', { params: { period } })
+  return response.data
+}

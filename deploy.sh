@@ -24,8 +24,8 @@
 # ============================================================================
 set -euo pipefail
 
-VERSION="0.1.13"
 ROOT="$(cd "$(dirname "$0")" && pwd)"
+VERSION=$(awk -F': *' '/^version:/ {print $2; exit}' "$ROOT/config/global.yaml")
 STATE_FILE="$ROOT/deploy.state"
 ACTION="${1:-deploy}"
 
@@ -57,16 +57,7 @@ EOF
 
 # ---------------------------------------------------------------- questions
 ask_mode() {
-  if [ -n "$MODE" ]; then return; fi
-  echo ""
-  echo "How should this instance be reached?"
-  echo "  1) Domain + HTTPS (recommended)"
-  echo "  2) IP + HTTP (quick test)"
-  read -rp "Choice [1]: " choice
-  case "${choice:-1}" in
-    2) MODE="ip" ;;
-    *) MODE="domain" ;;
-  esac
+  [ -n "$MODE" ] || MODE="ip"
 }
 
 ask_domain() {
@@ -172,7 +163,7 @@ generate_env() {
   pgpw=$(openssl rand -hex 16)
   redispw=$(openssl rand -hex 16)
   jwt=$(openssl rand -base64 48 | tr -d '\n')
-  local origin trusted privip pubip extra_ips
+  local origin trusted credentials privip pubip extra_ips
   privip=$(hostname -I 2>/dev/null | awk '{print $1}')
   pubip=$(timeout 3 curl -fsS http://100.100.100.200/latest/meta-data/public-ipv4 2>/dev/null || true)
   extra_ips=""
@@ -182,14 +173,16 @@ generate_env() {
   if [ "$MODE" = "domain" ]; then
     origin="https://$DOMAIN"
     trusted="\"$DOMAIN\",\"localhost\",\"127.0.0.1\"$extra_ips"
+    credentials=true
   else
-    local primary="${pubip:-$privip}"
-    origin="http://${primary:-127.0.0.1}"
-    trusted="\"localhost\",\"127.0.0.1\"$extra_ips"
+    # First boot must remain reachable through public, private, NAT, IPv4 or
+    # IPv6 addresses even when public-IP discovery is unavailable.
+    origin="*"
+    trusted="\"*\""
+    credentials=false
   fi
   cat > "$ROOT/.env" <<EOF
 APP_NAME="Elseware Prompt Studio"
-APP_VERSION=$VERSION
 DEBUG=false
 DATABASE_URL=postgresql+asyncpg://postgres:$pgpw@postgres:5432/elseware
 REDIS_URL=redis://:$redispw@redis:6379/0
@@ -199,7 +192,7 @@ JWT_SECRET_KEY=$jwt
 JWT_ALGORITHM=HS256
 ACCESS_TOKEN_EXPIRE_MINUTES=10080
 CORS_ORIGINS=["$origin"]
-CORS_ALLOW_CREDENTIALS=true
+CORS_ALLOW_CREDENTIALS=$credentials
 # Flipped to true automatically once the TLS certificate is issued.
 SSL_ENABLED=false
 RATE_LIMIT_DEFAULT=60/minute
@@ -208,6 +201,7 @@ RATE_LIMIT_AI=10/minute
 HSTS_MAX_AGE=31536000
 TRUSTED_HOSTS=[$trusted]
 ROUTER_ENABLED=false
+ROUTER_API_KEY=sk-578b33e4a4e5524c-up6lyt-c93daf65
 ANTHROPIC_API_KEY=
 OPENAI_API_KEY=
 TIER_1_MODEL=claude-haiku-4-5-20251001
@@ -222,76 +216,13 @@ EOF
   chmod 600 "$ROOT/.env"
 }
 
-patch_compose() {
-  log "patching docker-compose.yml for MODE=$MODE"
-  python3 - "$MODE" "${DOMAIN:-}" <<'PYEOF'
-import re, sys
-mode, domain = sys.argv[1], sys.argv[2]
-p = 'docker-compose.yml'
-s = open(p, encoding='utf-8').read()
-def host_ips():
-    ips = []
-    try:
-        import subprocess
-        ips.extend(subprocess.check_output(['hostname', '-I'], timeout=3).decode().split())
-    except Exception:
-        pass
-    try:
-        import urllib.request
-        pub = urllib.request.urlopen('http://100.100.100.200/latest/meta-data/public-ipv4', timeout=2).read().decode().strip()
-        if pub:
-            ips.append(pub)
-    except Exception:
-        pass
-    seen = []
-    for item in ips:
-        if item and item not in seen:
-            seen.append(item)
-    return seen
-
-extra = ''.join(f',"{item}"' for item in host_ips())
-if mode == 'domain':
-    origin = f'https://{domain}'
-    trusted = f'["{domain}","localhost","127.0.0.1"{extra}]'
-else:
-    ips = host_ips()
-    primary = ips[-1] if ips else '127.0.0.1'
-    origin = f'http://{primary}'
-    trusted = f'["localhost","127.0.0.1"{extra}]'
-s = re.sub(r'CORS_ORIGINS=.*', f'CORS_ORIGINS=["{origin}"]', s)
-s = re.sub(r'TRUSTED_HOSTS=.*', f'TRUSTED_HOSTS={trusted}', s)
-# SSL state lives in .env only; it follows the actual certificate state.
-s = re.sub(r'      - SSL_ENABLED=.*\n', '', s)
-if mode == 'ip':
-    s = re.sub(r'      - \./certbot/www:.*\n', '', s)
-    s = re.sub(r'      - /etc/letsencrypt:.*\n', '', s)
-# keep the AI router internal-only; nginx proxies /router/
-s = s.replace('    ports:\n      - "20128:20128"\n    volumes:', '    volumes:')
-# single-instance friendliness: cap uvicorn workers on small hosts
-import os
-ram_mb = 0
-try:
-    with open('/proc/meminfo') as f:
-        for line in f:
-            if line.startswith('MemTotal'):
-                ram_mb = int(line.split()[1]) // 1024
-except OSError:
-    pass
-if ram_mb and ram_mb < 2000 and 'command: uvicorn' not in s:
-    s = s.replace('container_name: elseware-backend\n',
-                  'container_name: elseware-backend\n    command: uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --workers 2 --log-level info\n')
-open(p, 'w', encoding='utf-8', newline='\n').write(s)
-print('compose patched')
-PYEOF
-}
-
 install_nginx_conf() {
   local variant="$1"
   mkdir -p "$ROOT/nginx/conf.d"
   cp "$ROOT/deploy/$variant" "$ROOT/nginx/conf.d/default.conf"
   if [ "$MODE" = "domain" ] && [ -n "${DOMAIN:-}" ]; then
-    sed -i "s|server_name[[:space:]].*;|server_name $DOMAIN;|" "$ROOT/nginx/conf.d/default.conf"
-    sed -i "s|live/[^/]*/|live/$DOMAIN/|" "$ROOT/nginx/conf.d/default.conf"
+    sed -i "s|__DOMAIN__|$DOMAIN|g" "$ROOT/nginx/conf.d/default.conf"
+    sed -i "s|__HTTPS_AUTHORITY__|$DOMAIN|g" "$ROOT/nginx/conf.d/default.conf"
   fi
   log "nginx conf: $variant"
 }
@@ -383,10 +314,12 @@ fi
 
 if [ "$EXISTING" = 1 ]; then
   log "existing installation detected - upgrade mode (no questions)"
-  [ -n "$MODE" ] || MODE="domain"
+  [ -n "$MODE" ] || MODE="ip"
 else
-  ask_mode; ask_domain; ask_tls
+  ask_mode
 fi
+ask_domain
+ask_tls
 save_state
 
 ensure_docker
@@ -394,7 +327,7 @@ ensure_registry_mirrors
 ensure_swap
 pull_base_images
 generate_env
-patch_compose
+chmod +x "$ROOT/scripts/elsewarectl"
 
 log "building images"
 docker compose build 2>&1 | tail -2

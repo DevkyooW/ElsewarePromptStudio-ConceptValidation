@@ -137,6 +137,8 @@ class AgentTaskFlowTests(unittest.TestCase):
             headers=headers,
         )
         self.assertEqual(response.status_code, 200, response.text)
+        response = self.client.post(f"/api/projects/{project_id}/script/analyze", json={"use_ai": False}, headers=headers)
+        self.assertEqual(response.status_code, 200, response.text)
         return project_id, headers
 
     def _poll_run(self, project_id: str, run_id: str, headers: dict, timeout: float = 10.0) -> dict:
@@ -175,6 +177,7 @@ class AgentTaskFlowTests(unittest.TestCase):
 
         run = self._poll_run(project_id, run["run_id"], headers)
         self.assertEqual(run["status"], "completed", run.get("error"))
+        self.assertEqual(run["progress"], 100)
         self.assertEqual(len(run["result"]["shots"]), 2)
         self.assertEqual(len(run["result"]["batches"]), 1)
 
@@ -304,6 +307,7 @@ class AgentTaskFlowTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200, response.text)
             cancelled = response.json()["run"]
             self.assertEqual(cancelled["status"], "cancelled")
+            self.assertEqual(cancelled["progress"], 100)
             self.assertTrue(cancelled.get("finished_at"))
 
         run = self._poll_run(project_id, run["run_id"], headers)

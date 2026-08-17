@@ -2,13 +2,25 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import tempfile
 import uuid
 from datetime import datetime, timezone
+from functools import wraps
 from pathlib import Path
 from typing import Any
 
 from ..core.config import settings
+from ..core.file_operation_queue import atomic_replace, file_operation_queue, read_text_with_retry
+
+
+def queued_image_tasks(operation):
+    @wraps(operation)
+    def wrapped(self, *args, **kwargs):
+        with file_operation_queue.acquire(self.index):
+            return operation(self, *args, **kwargs)
+    return wrapped
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -22,17 +34,26 @@ class ImageTaskService:
 
     def _load(self) -> list[dict[str, Any]]:
         try:
-            value = json.loads(self.index.read_text(encoding="utf-8"))
+            value = json.loads(read_text_with_retry(self.index))
             return value if isinstance(value, list) else []
-        except (OSError, ValueError):
+        except FileNotFoundError:
+            return []
+        except ValueError:
             return []
 
     def _save(self, tasks: list[dict[str, Any]]) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
-        temporary = self.index.with_suffix(".tmp")
-        temporary.write_text(json.dumps(tasks, ensure_ascii=False, indent=2), encoding="utf-8")
-        temporary.replace(self.index)
+        descriptor, temporary_name = tempfile.mkstemp(dir=self.root, prefix="tasks-", suffix=".tmp")
+        temporary = Path(temporary_name)
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+                json.dump(tasks, file, ensure_ascii=False, indent=2)
+            atomic_replace(temporary, self.index)
+        except Exception:
+            temporary.unlink(missing_ok=True)
+            raise
 
+    @queued_image_tasks
     def create(self, user_id: str, *, source: str, prompt: str, reference_paths: list[Path] | None = None, settings_data: dict[str, Any] | None = None, prune: bool = True) -> dict[str, Any]:
         tasks = self._load()
         task_id = str(uuid.uuid4())
@@ -52,6 +73,7 @@ class ImageTaskService:
             self._prune(user_id)
         return task
 
+    @queued_image_tasks
     def create_group(self, user_id: str, child_ids: list[str], *, prompt: str) -> dict[str, Any]:
         tasks = self._load()
         children = [task for task in tasks if task.get("task_id") in child_ids and task.get("user_id") == user_id and task.get("task_type") != "group"]
@@ -68,6 +90,7 @@ class ImageTaskService:
         self._prune(user_id)
         return self.get_by_id(group_id) or group
 
+    @queued_image_tasks
     def update(self, task_id: str, **changes: Any) -> dict[str, Any] | None:
         tasks = self._load()
         for task in tasks:
@@ -104,6 +127,7 @@ class ImageTaskService:
         group.update(status=status, progress=round(sum(int(child.get("progress", 0)) for child in children) / len(children)), error=None if status != "failed" else "All child tasks failed", updated_at=_now())
         self._save(tasks)
 
+    @queued_image_tasks
     def complete(self, task_id: str, outputs: list[dict[str, Any]]) -> dict[str, Any] | None:
         stored = []
         directory = self.root / task_id / "outputs"
@@ -117,20 +141,25 @@ class ImageTaskService:
             stored.append({**output, "name": output.get("name") or source.name, "path": str(target)})
         return self.update(task_id, status="completed", progress=100, outputs=stored)
 
+    @queued_image_tasks
     def list_for_user(self, user_id: str, is_admin: bool = False) -> list[dict[str, Any]]:
         tasks = self._load()
         visible = tasks if is_admin else [task for task in tasks if task.get("user_id") == user_id]
         return sorted(visible, key=lambda task: task.get("created_at", ""), reverse=True)
 
+    @queued_image_tasks
     def get(self, task_id: str, user_id: str, is_admin: bool = False) -> dict[str, Any] | None:
         return next((task for task in self._load() if task.get("task_id") == task_id and (is_admin or task.get("user_id") == user_id)), None)
 
+    @queued_image_tasks
     def get_by_id(self, task_id: str) -> dict[str, Any] | None:
         return next((task for task in self._load() if task.get("task_id") == task_id), None)
 
+    @queued_image_tasks
     def pending(self) -> list[dict[str, Any]]:
         return [task for task in self._load() if task.get("source") == "imagegen-hub" and task.get("status") in {"queued", "running"}]
 
+    @queued_image_tasks
     def file(self, task_id: str, kind: str, index: int, user_id: str, is_admin: bool = False) -> Path | None:
         task = self.get(task_id, user_id, is_admin)
         items = task.get("references" if kind == "reference" else "outputs", []) if task else []

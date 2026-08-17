@@ -6,7 +6,7 @@ import { AccentColorPicker } from '@/components/theme/AccentColorPicker'
 import { LanguageToggle } from '@/components/i18n/LanguageToggle'
 import { useTheme } from '@/components/theme/ThemeProvider'
 import { useLanguage } from '@/i18n/LanguageProvider'
-import { getSystemResourceStatus, type SystemResourceStatus } from '@/api/system'
+import { getSystemInfo, getSystemResourceStatus, type SystemResourceStatus } from '@/api/system'
 import { Bell, LogOut, Sparkles, UserRound } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { useAgentCenter } from '@/components/agents/AgentCenter'
@@ -19,14 +19,15 @@ export function Header() {
   const navigate = useNavigate()
   const { notificationCount, openNotifications } = useAgentCenter()
   const [resourceStatus, setResourceStatus] = useState<SystemResourceStatus | null>(null)
+  const [appVersion, setAppVersion] = useState('')
 
   useEffect(() => {
     if (!user) return
     let active = true
     const refresh = async () => {
       try {
-        const status = await getSystemResourceStatus()
-        if (active) setResourceStatus(status)
+        const [status, info] = await Promise.all([getSystemResourceStatus(), getSystemInfo()])
+        if (active) { setResourceStatus(status); setAppVersion(info.version) }
       } catch {
         // Keep the last known status when a transient monitoring request fails.
       }
@@ -58,7 +59,7 @@ export function Header() {
               Elseware Prompt Studio
             </span>
             <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-              v0.1.27
+              {appVersion ? `v${appVersion}` : ''}
             </span>
           </div>
         </div>

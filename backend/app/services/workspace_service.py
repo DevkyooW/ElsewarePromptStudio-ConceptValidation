@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import math
 import hashlib
 import re
 import mimetypes
 import shutil
 import uuid
 import zipfile
+from difflib import SequenceMatcher
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -18,6 +20,12 @@ from pypdf import PdfReader
 from ..core.config import settings
 from ..core.project_presets import project_working_language
 from .project_service import project_service
+
+
+class BreakdownConfirmationRequired(ValueError):
+    def __init__(self, diagnostics: dict):
+        super().__init__("Large script-breakdown repairs require confirmation")
+        self.diagnostics = diagnostics
 
 
 class WorkspaceService:
@@ -38,6 +46,7 @@ class WorkspaceService:
             "script": {"title": "", "content": "", "updated_at": now},
             "script_revisions": [],
             "active_script_revision_id": None,
+            "script_draft": None,
             "source_registry": {
                 "registry_version": "1.0",
                 "strict_anchors": [],
@@ -95,6 +104,7 @@ class WorkspaceService:
             result["script"] = {"title": "", "content": "", "updated_at": ""}
             result["script_revisions"] = []
             result["active_script_revision_id"] = None
+            result["script_draft"] = None
             result["source_registry"] = {
                 "registry_version": "1.0", "strict_anchors": [],
                 "scene_mentions": [], "special_term_mentions": [], "entity_mapping_proposals": [],
@@ -112,6 +122,8 @@ class WorkspaceService:
 
     def update_script(self, project_id: str, title: str, content: str) -> dict:
         workspace = self.load(project_id)
+        if workspace.get("script_revisions") and not workspace.get("script_draft"):
+            raise ValueError("Create a new script version before editing the locked script")
         self._activate_script_revision(
             workspace,
             title=title.strip(),
@@ -119,6 +131,113 @@ class WorkspaceService:
             source_type="editor",
             script_format="markdown",
         )
+        return self.save(project_id, workspace)
+
+    def create_script_draft(self, project_id: str) -> dict:
+        workspace = self.load(project_id)
+        if not workspace.get("active_script_revision_id"):
+            raise ValueError("Upload or save the first script version before creating a new version")
+        if workspace.get("script_draft"):
+            return self.save(project_id, workspace)
+        active = next(item for item in workspace["script_revisions"] if item["revision_id"] == workspace["active_script_revision_id"])
+        workspace["script_draft"] = {
+            "draft_id": f"draft_{uuid.uuid4().hex}", "base_revision_id": active["revision_id"],
+            "revision_number": len(workspace["script_revisions"]) + 1, "title": active.get("title", ""),
+            "content": active.get("content", ""), "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        return self.save(project_id, workspace)
+
+    def apply_agent_script_draft(self, project_id: str, result: dict, *, auto_activate: bool = False) -> dict:
+        content = str(result.get("revised_script") or "").strip()
+        if not content:
+            raise ValueError("Agent returned no revised script")
+        workspace = self.load(project_id)
+        if not workspace.get("script_draft"):
+            self.create_script_draft(project_id)
+            workspace = self.load(project_id)
+        workspace["script_draft"]["content"] = self._to_markdown(content)
+        workspace["script_draft"]["title"] = str(result.get("revised_title") or workspace["script_draft"].get("title") or "")[:180]
+        workspace["script_draft"]["updated_by_agent"] = True
+        workspace["script_draft"]["change_summary"] = str(result.get("change_summary") or "")
+        self.save(project_id, workspace)
+        if auto_activate:
+            return self.update_script(project_id, workspace["script_draft"]["title"], workspace["script_draft"]["content"])
+        return workspace
+
+    def compare_script_revisions(self, project_id: str, left_id: str, right_id: str) -> dict:
+        workspace = self.load(project_id)
+        versions = {item["revision_id"]: item for item in workspace.get("script_revisions", [])}
+        if workspace.get("script_draft"):
+            versions[workspace["script_draft"]["draft_id"]] = workspace["script_draft"]
+        if left_id not in versions or right_id not in versions:
+            raise ValueError("Script version not found")
+        left, right = versions[left_id], versions[right_id]
+        left_text = str(left.get("content", ""))
+        right_text = str(right.get("content", ""))
+        changes = self._fast_script_diff(left_text, right_text)
+        return {"left": left, "right": right, "changes": changes, "algorithm": "line-linear-refine-v1"}
+
+    @staticmethod
+    def _fast_script_diff(left_text: str, right_text: str) -> list[dict]:
+        """Diff scripts by lines, then tighten changed blocks in linear time.
+
+        Character-level SequenceMatcher has pathological memory/time behavior
+        on long, repetitive scripts. Line matching dramatically reduces the
+        sequence size; common-prefix/suffix refinement keeps highlights useful
+        without another quadratic pass.
+        """
+        if left_text == right_text:
+            return []
+        left_lines = left_text.splitlines(keepends=True)
+        right_lines = right_text.splitlines(keepends=True)
+        left_offsets = [0]
+        right_offsets = [0]
+        for line in left_lines:
+            left_offsets.append(left_offsets[-1] + len(line))
+        for line in right_lines:
+            right_offsets.append(right_offsets[-1] + len(line))
+
+        matcher = SequenceMatcher(None, left_lines, right_lines, autojunk=True)
+        changes: list[dict] = []
+        for tag, left_start_line, left_end_line, right_start_line, right_end_line in matcher.get_opcodes():
+            if tag == "equal":
+                continue
+            left_start, left_end = left_offsets[left_start_line], left_offsets[left_end_line]
+            right_start, right_end = right_offsets[right_start_line], right_offsets[right_end_line]
+            if tag == "replace":
+                left_block = left_text[left_start:left_end]
+                right_block = right_text[right_start:right_end]
+                prefix = 0
+                shared = min(len(left_block), len(right_block))
+                while prefix < shared and left_block[prefix] == right_block[prefix]:
+                    prefix += 1
+                suffix = 0
+                while suffix < shared - prefix and left_block[-1 - suffix] == right_block[-1 - suffix]:
+                    suffix += 1
+                left_start += prefix
+                right_start += prefix
+                left_end -= suffix
+                right_end -= suffix
+            changes.append({"tag": tag, "left_start": left_start, "left_end": left_end,
+                            "right_start": right_start, "right_end": right_end})
+        return changes
+
+    def activate_script_revision(self, project_id: str, revision_id: str, *, rollback_downstream: bool = False) -> dict:
+        workspace = self.load(project_id)
+        revision = next((item for item in workspace.get("script_revisions", []) if item["revision_id"] == revision_id), None)
+        if not revision:
+            raise ValueError("Script version not found")
+        previous_id = workspace.get("active_script_revision_id")
+        workspace["active_script_revision_id"] = revision_id
+        workspace["script"] = {**workspace.get("script", {}), "title": revision.get("title", ""), "content": revision["content"],
+                               "revision_id": revision_id, "sha256": revision["sha256"], "updated_at": datetime.now(timezone.utc).isoformat()}
+        workspace["script_draft"] = None
+        if rollback_downstream:
+            workspace["scenes"] = []
+            workspace["analysis_history"] = []
+            workspace["generated_prompts"] = []
+        else:
+            self._mark_scenes_for_revision(workspace, previous_id, revision_id, revision["content"])
         return self.save(project_id, workspace)
 
     def import_script(self, project_id: str, source_path: Path, filename: str) -> dict:
@@ -130,11 +249,18 @@ class WorkspaceService:
         if not content.strip():
             raise ValueError("No readable text was found in the script file")
         title = Path(filename).stem
+        workspace = self.load(project_id)
+        if workspace.get("script_revisions") and not workspace.get("script_draft"):
+            raise ValueError("Create a new script version before importing a replacement file")
         source_dir = self._project_dir(project_id) / "scripts"
         source_dir.mkdir(parents=True, exist_ok=True)
         stored_name = f"{uuid.uuid4()}{extension}"
         shutil.copyfile(source_path, source_dir / stored_name)
-        workspace = self.load(project_id)
+        if workspace.get("script_revisions"):
+            draft = workspace.get("script_draft")
+            draft.update({"title": title, "content": self._to_markdown(content), "source_type": "import",
+                          "source_filename": filename, "source_path": stored_name})
+            return self.save(project_id, workspace)
         self._activate_script_revision(
             workspace,
             title=title,
@@ -145,6 +271,15 @@ class WorkspaceService:
             source_path=stored_name,
         )
         return self.save(project_id, workspace)
+
+    def _mark_scenes_for_revision(self, workspace: dict, previous_id: str | None, revision_id: str, content: str) -> None:
+        for scene in workspace.get("scenes", []):
+            source = str(scene.get("source_text") or "").strip()
+            affected = bool(source and source not in content)
+            scene["script_revision_id"] = scene.get("script_revision_id") or previous_id
+            scene["target_script_revision_id"] = revision_id
+            scene["script_change_affected"] = affected
+            scene["revision_alignment_status"] = "needs_review" if affected else "current"
 
     @staticmethod
     def _script_digest(content: str) -> str:
@@ -201,7 +336,7 @@ class WorkspaceService:
     ) -> dict:
         self._ensure_source_revision(workspace)
         digest = self._script_digest(content)
-        existing = next((item for item in workspace["script_revisions"] if item.get("sha256") == digest), None)
+        existing = None if workspace.get("script_draft") else next((item for item in workspace["script_revisions"] if item.get("sha256") == digest), None)
         now = datetime.now(timezone.utc).isoformat()
         if existing:
             revision = existing
@@ -221,6 +356,7 @@ class WorkspaceService:
             }
             workspace["script_revisions"].append(revision)
         workspace["active_script_revision_id"] = revision["revision_id"]
+        previous_revision_id = workspace.get("script", {}).get("revision_id")
         workspace["script"] = {
             "title": title,
             "content": content,
@@ -231,10 +367,16 @@ class WorkspaceService:
             "sha256": digest,
             "updated_at": now,
         }
-        scenes = self._build_scenes(content)
-        workspace["scenes"] = scenes
+        workspace["script_draft"] = None
+        # Saving/importing establishes the immutable source revision only. The user
+        # explicitly chooses rule-based or semantic breakdown afterwards.
+        source_scenes = self._build_scenes(content)
+        if workspace.get("scenes"):
+            self._mark_scenes_for_revision(workspace, previous_revision_id, revision["revision_id"], content)
+        else:
+            workspace["scenes"] = []
         workspace["source_registry"] = self._build_source_registry(
-            revision["revision_id"], scenes, workspace.get("source_registry")
+            revision["revision_id"], source_scenes, workspace.get("source_registry")
         )
         return revision
 
@@ -382,11 +524,12 @@ class WorkspaceService:
                 "source_text": block,
                 "dialogue_lines": dialogue,
                 "shots": [],
+                "display_label": f"EP{episode:02d} Sc{scene_number:02d}",
             })
             current = []
 
-        episode_pattern = re.compile(r"^\s*(?:#\s*)?(?:第\s*\d+\s*集|EP(?:ISODE)?\s*\d+)\b", re.IGNORECASE)
-        scene_pattern = re.compile(r"^\s*(?:#{1,6}\s*)?(?:(?:场景|第\s*\d+\s*场|INT\.?|EXT\.?|内景|外景)|\d+[.、])", re.IGNORECASE)
+        episode_pattern = re.compile(r"^\s*(?:#\s*)?(?:第\s*\d+\s*集|EP(?:ISODE)?\s*\d+)(?:\s|$)", re.IGNORECASE)
+        scene_pattern = re.compile(r"^\s*(?:#{1,6}\s*)?(?:(?:场景\s*\d*|第\s*\d+\s*场|SC(?:ENE)?\s*\d+|INT\.?|EXT\.?|内景|外景)|\d+(?:[-.、]\d*)?)", re.IGNORECASE)
         for line in content.replace("\r\n", "\n").split("\n"):
             if episode_pattern.match(line):
                 flush()
@@ -403,13 +546,115 @@ class WorkspaceService:
             flush()
         return scenes
 
-    def analyze_script(self, project_id: str) -> dict:
+    @staticmethod
+    def _scene_number_from_title(title: str) -> int | None:
+        patterns = [r"(?:第\s*|场景\s*|SC(?:ENE)?\s*)(\d+)\s*场?", r"^\s*(\d+)[.、]\s*"]
+        for pattern in patterns:
+            match = re.search(pattern, title, re.IGNORECASE)
+            if match:
+                return int(match.group(1))
+        return None
+
+    def _normalize_breakdown(self, scenes: list[dict]) -> tuple[list[dict], dict]:
+        normalized: list[dict] = []
+        seen_blocks: set[str] = set()
+        duplicate_blocks = 0
+        repaired_numbers = 0
+        for scene in scenes:
+            block_key = re.sub(r"\s+", " ", str(scene.get("source_text", "")).strip()).casefold()
+            if block_key and block_key in seen_blocks:
+                duplicate_blocks += 1
+                continue
+            seen_blocks.add(block_key)
+            episode = max(1, int(scene.get("episode") or 1))
+            expected = 1 + sum(1 for item in normalized if int(item.get("episode", 1)) == episode)
+            explicit = self._scene_number_from_title(str(scene.get("source_title") or scene.get("title") or ""))
+            if explicit is not None and explicit != expected:
+                repaired_numbers += 1
+            scene["episode"] = episode
+            scene["scene_number"] = expected
+            scene["display_label"] = f"EP{episode:02d} Sc{expected:02d}"
+            source_title = str(scene.get("source_title") or scene.get("title") or f"Scene {expected}")
+            scene["title"] = f"{scene['display_label']} · {source_title}"
+            normalized.append(scene)
+        repair_count = duplicate_blocks + repaired_numbers
+        threshold = max(3, math.ceil(max(1, len(normalized)) * 0.25))
+        diagnostics = {
+            "scene_count": len(normalized), "duplicate_blocks_removed": duplicate_blocks,
+            "scene_numbers_repaired": repaired_numbers, "repair_count": repair_count,
+            "requires_confirmation": repair_count >= threshold,
+        }
+        return normalized, diagnostics
+
+    def preview_rule_breakdown(self, project_id: str) -> dict:
+        workspace = self.load(project_id)
+        content = workspace["script"].get("content", "").strip()
+        if not content:
+            raise ValueError("Save a script before running a breakdown")
+        scenes, diagnostics = self._normalize_breakdown(self._build_scenes(content))
+        return {"scenes": scenes, "diagnostics": diagnostics}
+
+    def analyze_script(self, project_id: str, *, confirm_large_repairs: bool = False) -> dict:
         workspace = self.load(project_id)
         content = workspace["script"].get("content", "").strip()
         if not content:
             raise ValueError("Save a script before running a breakdown")
 
-        workspace["scenes"] = self._build_scenes(content)
+        preview = self.preview_rule_breakdown(project_id)
+        if preview["diagnostics"]["requires_confirmation"] and not confirm_large_repairs:
+            raise BreakdownConfirmationRequired(preview["diagnostics"])
+        workspace["scenes"] = preview["scenes"]
+        for scene in workspace["scenes"]:
+            scene.update({"script_revision_id": workspace.get("active_script_revision_id"), "target_script_revision_id": workspace.get("active_script_revision_id"),
+                          "script_change_affected": False, "revision_alignment_status": "current"})
+        workspace["source_registry"] = self._build_source_registry(workspace.get("active_script_revision_id", ""), workspace["scenes"], workspace.get("source_registry"))
+        return self.save(project_id, workspace)
+
+    def preview_semantic_breakdown(self, project_id: str, result: dict) -> dict:
+        candidate = []
+        for index, item in enumerate(result.get("scenes", []), start=1):
+            if not isinstance(item, dict):
+                continue
+            episode = max(1, int(item.get("episode") or 1))
+            source_text = str(item.get("source_text") or "").strip()
+            title = str(item.get("title") or f"Scene {index}").strip()
+            candidate.append({
+                "scene_id": str(uuid.uuid4()), "episode": episode, "scene_number": int(item.get("scene_number") or index),
+                "title": title, "source_title": title, "resolved_title": str(item.get("resolved_scene_title") or title),
+                "location_resolution_status": "explicit", "continuation_of_scene_id": None, "continuation_of_source_scene_number": None,
+                "summary": str(item.get("summary") or ""), "narrative_goal": str(item.get("narrative_goal") or ""),
+                "conflict": str(item.get("conflict") or ""), "emotional_shift": str(item.get("emotional_shift") or ""),
+                "continuity_notes": str(item.get("continuity_notes") or ""), "characters": item.get("characters") or [],
+                "props": item.get("props") or [], "special_terms": item.get("special_terms") or [], "source_text": source_text,
+                "dialogue_lines": self._dialogue_lines(source_text), "shots": [],
+            })
+        scenes, diagnostics = self._normalize_breakdown(candidate)
+        script_content = self.load(project_id)["script"].get("content", "")
+        if not scenes:
+            raise ValueError("The semantic breakdown returned no scenes")
+        rule_count = len(self._normalize_breakdown(self._build_scenes(script_content))[0])
+        diagnostics["rule_scene_count"] = rule_count
+        diagnostics["scene_count_difference"] = abs(len(scenes) - rule_count)
+        source_chars = sum(len(re.sub(r"\s+", "", str(scene.get("source_text", "")))) for scene in scenes)
+        script_chars = max(1, len(re.sub(r"\s+", "", script_content)))
+        diagnostics["source_coverage"] = round(min(1.0, source_chars / script_chars), 3)
+        if diagnostics["source_coverage"] < 0.6:
+            diagnostics["requires_confirmation"] = True
+        if rule_count and diagnostics["scene_count_difference"] >= max(3, math.ceil(rule_count * 0.3)):
+            diagnostics["requires_confirmation"] = True
+        return {"scenes": scenes, "diagnostics": diagnostics}
+
+    def apply_semantic_breakdown(self, project_id: str, result: dict, *, source_run_id: str, confirm_large_repairs: bool = False) -> dict:
+        workspace = self.load(project_id)
+        preview = self.preview_semantic_breakdown(project_id, result)
+        if preview["diagnostics"]["requires_confirmation"] and not confirm_large_repairs:
+            raise BreakdownConfirmationRequired(preview["diagnostics"])
+        workspace["scenes"] = preview["scenes"]
+        for scene in workspace["scenes"]:
+            scene.update({"script_revision_id": workspace.get("active_script_revision_id"), "target_script_revision_id": workspace.get("active_script_revision_id"),
+                          "script_change_affected": False, "revision_alignment_status": "current"})
+        workspace["source_registry"] = self._build_source_registry(workspace.get("active_script_revision_id", ""), workspace["scenes"], workspace.get("source_registry"))
+        workspace.setdefault("analysis_history", []).append({"analysis_id": f"analysis_{uuid.uuid4().hex}", "source_run_id": source_run_id, "script_revision_id": workspace.get("active_script_revision_id"), "applied_at": datetime.now(timezone.utc).isoformat(), "kind": "semantic_breakdown", "diagnostics": preview["diagnostics"]})
         return self.save(project_id, workspace)
 
     def clear_scene_analysis(self, project_id: str) -> dict:
@@ -424,6 +669,34 @@ class WorkspaceService:
         workspace.setdefault("source_registry", {})["entity_mapping_proposals"] = []
         return self.save(project_id, workspace)
 
+    def clear_scene_summaries(self, project_id: str) -> dict:
+        """Clear only scene content summaries, preserving segmentation and other analysis."""
+        workspace = self.load(project_id)
+        for scene in workspace.get("scenes", []):
+            scene["summary"] = ""
+            scene["analysis_updated_at"] = datetime.now(timezone.utc).isoformat()
+        return self.save(project_id, workspace)
+
+    def delete_all_scenes(self, project_id: str) -> dict:
+        """Delete scene records and scene-scoped derived data without changing the script revision."""
+        workspace = self.load(project_id)
+        scene_ids = {scene.get("scene_id") for scene in workspace.get("scenes", [])}
+        workspace["scenes"] = []
+        workspace["analysis_history"] = []
+        workspace["generated_prompts"] = [
+            prompt for prompt in workspace.get("generated_prompts", [])
+            if prompt.get("scene_id") not in scene_ids
+        ]
+        for asset in workspace.get("assets", []):
+            asset["associations"] = [
+                association for association in asset.get("associations", [])
+                if association.get("scene_id") not in scene_ids
+            ]
+        registry = workspace.setdefault("source_registry", {})
+        registry["scene_mentions"] = []
+        registry["entity_mapping_proposals"] = []
+        return self.save(project_id, workspace)
+
     def update_scene_analysis(self, project_id: str, scene_id: str, changes: dict) -> dict:
         workspace = self.load(project_id)
         scene = next((item for item in workspace.get("scenes", []) if item.get("scene_id") == scene_id), None)
@@ -431,11 +704,16 @@ class WorkspaceService:
             raise ValueError("Scene not found")
         allowed = {
             "resolved_title", "summary", "narrative_goal", "conflict", "emotional_shift",
-            "continuity_notes", "characters", "props", "special_terms",
+            "continuity_notes", "characters", "props", "special_terms", "revision_alignment_status",
         }
         for key in allowed:
             if key in changes:
                 scene[key] = changes[key]
+        if scene.get("revision_alignment_status") == "needs_review" or "revision_alignment_status" in changes:
+            scene["script_revision_id"] = workspace.get("active_script_revision_id")
+            scene["target_script_revision_id"] = workspace.get("active_script_revision_id")
+            scene["script_change_affected"] = False
+            scene["revision_alignment_status"] = changes.get("revision_alignment_status", "current")
         scene["analysis_updated_at"] = datetime.now(timezone.utc).isoformat()
         return self.save(project_id, workspace)
 
@@ -483,6 +761,10 @@ class WorkspaceService:
                 "continuation_of_scene_id": continuation_scene_id,
                 "continuation_of_source_scene_number": continuation_number,
                 "summary": source.get("summary", ""),
+                "script_revision_id": workspace.get("active_script_revision_id"),
+                "target_script_revision_id": workspace.get("active_script_revision_id"),
+                "script_change_affected": False,
+                "revision_alignment_status": "current",
                 "narrative_goal": source.get("narrative_goal", ""),
                 "conflict": source.get("conflict", ""),
                 "emotional_shift": source.get("emotional_shift", ""),

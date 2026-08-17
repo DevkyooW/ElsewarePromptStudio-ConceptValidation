@@ -57,6 +57,7 @@ function AgentTaskCenterPage() {
   const { t } = useLanguage()
   const [filter, setFilter] = useState<StatusFilter>('all')
   const [query, setQuery] = useState('')
+  const [creatorFilter, setCreatorFilter] = useState('all')
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [detail, setDetail] = useState<GlobalAgentRun | null>(null)
@@ -70,13 +71,16 @@ function AgentTaskCenterPage() {
     const needle = query.trim().toLowerCase()
     return runs.filter((run) => {
       if (filter !== 'all' && run.status !== filter) return false
+      if (creatorFilter !== 'all' && run.creator?.user_id !== creatorFilter) return false
       if (!needle) return true
-      return [run.project_name, run.skill_id, run.run_type || '', run.run_id, run.model]
+      return [run.project_name, run.skill_id, run.run_type || '', run.run_id, run.model, run.creator?.nickname, run.creator?.username, run.creator?.email]
         .join(' ')
         .toLowerCase()
         .includes(needle)
     })
-  }, [runs, filter, query])
+  }, [runs, filter, query, creatorFilter])
+
+  const creators = useMemo(() => Array.from(new Map(runs.flatMap((run) => run.creator ? [[run.creator.user_id, run.creator] as const] : [])).values()), [runs])
 
   const counts = useMemo(() => {
     const base: Record<StatusFilter, number> = { all: runs.length, running: 0, completed: 0, failed: 0, cancelled: 0 }
@@ -178,7 +182,15 @@ function AgentTaskCenterPage() {
     if (!detail) return
     setBusy(true)
     try {
-      await applyAgentRun(detail.project_id, detail.run_id)
+      try {
+        await applyAgentRun(detail.project_id, detail.run_id)
+      } catch (error: any) {
+        const responseDetail = error.response?.data?.detail
+        if (responseDetail?.code !== 'breakdown_confirmation_required') throw error
+        const diagnostics = responseDetail.diagnostics || {}
+        if (!window.confirm(t('The semantic breakdown requires substantial repairs or differs greatly from rule detection ({scenes} scenes, {coverage}% source coverage). Continue?', { scenes: diagnostics.scene_count || 0, coverage: Math.round(Number(diagnostics.source_coverage || 0) * 100) }))) return
+        await applyAgentRun(detail.project_id, detail.run_id, true)
+      }
       setDetail({ ...detail, applied_at: new Date().toISOString() })
       setNotice({ kind: 'ok', text: t('Draft applied to project') })
     } catch (error) {
@@ -239,6 +251,7 @@ function AgentTaskCenterPage() {
             {t(status === 'all' ? 'All' : status)} · {counts[status]}
           </button>
         ))}
+        {user?.role === 'admin' && <select value={creatorFilter} onChange={(event) => setCreatorFilter(event.target.value)} className="h-9 rounded-full border bg-card/60 px-3 text-xs outline-none focus:border-primary"><option value="all">{t('All users')}</option>{creators.map((creator) => <option key={creator.user_id} value={creator.user_id}>{creator.nickname || creator.username || creator.email}</option>)}</select>}
         <label className="relative ml-auto flex items-center">
           <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground" />
           <input
@@ -300,6 +313,7 @@ function AgentTaskCenterPage() {
                   <p className="mt-1 text-xs text-muted-foreground">
                     {t(runTypeLabel(detail))} · {detail.skill_id} · {detail.engine} · {detail.model}
                   </p>
+                  <div className="mt-2 flex items-center gap-2"><div className="h-1.5 w-48 max-w-full overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-primary transition-all" style={{ width: `${Math.max(0, Math.min(100, detail.progress ?? (detail.status === 'running' ? 10 : 100)))}%` }} /></div><span className="text-xs text-muted-foreground">{detail.progress ?? (detail.status === 'running' ? 10 : 100)}%</span></div>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {detail.status === 'running' && (
@@ -462,6 +476,7 @@ function TaskRow({
           </span>
         </div>
         {admin && creator && <p className="mt-1 truncate text-xs text-primary">{t('Created by')}: {creator}</p>}
+        <div className="mt-2 flex items-center gap-2"><div className="h-1 flex-1 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-primary" style={{ width: `${Math.max(0, Math.min(100, run.progress ?? (run.status === 'running' ? 10 : 100)))}%` }} /></div><span className="text-[10px] text-muted-foreground">{run.progress ?? (run.status === 'running' ? 10 : 100)}%</span></div>
         {run.error && <p className="mt-1 truncate text-xs text-destructive">{run.error}</p>}
       </button>
       {expanded && (

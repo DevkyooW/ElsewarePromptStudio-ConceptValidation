@@ -26,6 +26,9 @@ const MODULE_SECTIONS = [
   { id: 'annotation', label: 'Annotation', icon: '🏷️' },
 ]
 
+type LlmProtocol = 'openai' | 'openai-chat' | 'openai-responses' | 'anthropic' | 'gemini'
+const llmProtocol = (value: unknown): LlmProtocol => ['openai', 'openai-chat', 'openai-responses', 'anthropic', 'gemini'].includes(String(value)) ? String(value) as LlmProtocol : 'openai-chat'
+
 export function ConfigPanel() {
   const { t } = useLanguage()
   const user = useAuthStore((state) => state.user)
@@ -51,7 +54,11 @@ export function ConfigPanel() {
     try {
       const config = await getAllConfig()
       setSections(config.sections)
-      setActiveSection('global')
+      const current = useConfigStore.getState()
+      const currentKey = current.activeModule ? `module:${current.activeSection}` : current.activeSection
+      if (!current.activeSection || !currentKey || !(currentKey in config.sections)) {
+        setActiveSection('global')
+      }
     } catch (err) {
       console.error('Failed to load configuration:', err)
     } finally {
@@ -198,13 +205,25 @@ function ConfigEditor({ section, isModule, sectionData, onSave }: ConfigEditorPr
   const [modelListError, setModelListError] = useState<string | null>(null)
 
   useEffect(() => {
-    setEditedData(sectionData as Record<string, unknown>)
+    if (section === 'ai' && !isModule) {
+      const connection = (sectionData.model_connection || {}) as Record<string, unknown>
+      const { mode, name, protocol, endpoint, use_full_endpoint, ...remainingConnection } = connection
+      setEditedData({
+        ...sectionData,
+        model_connection: {
+          mode,
+          name,
+          protocol,
+          endpoint,
+          use_full_endpoint: Boolean(use_full_endpoint),
+          ...remainingConnection,
+        },
+      })
+    } else {
+      setEditedData(sectionData as Record<string, unknown>)
+    }
     setAvailableModels([])
     setModelListError(null)
-  }, [section, isModule, sectionData])
-
-  useEffect(() => {
-    if (section === 'ai' && !isModule && Object.keys(sectionData).length > 0) loadModelOptions(sectionData)
   }, [section, isModule, sectionData])
 
   async function handleSave() {
@@ -234,8 +253,9 @@ function ConfigEditor({ section, isModule, sectionData, onSave }: ConfigEditorPr
     try {
       setConnectionResult(await testModelConnection({
         mode: connection.mode === '9router' ? '9router' : 'custom',
-        protocol: connection.protocol === 'anthropic' ? 'anthropic' : 'openai',
+        protocol: llmProtocol(connection.protocol),
         endpoint: String(connection.endpoint || ''),
+        use_full_endpoint: Boolean(connection.use_full_endpoint),
         api_key: String(connection.api_key || ''),
         models,
       }))
@@ -256,8 +276,9 @@ function ConfigEditor({ section, isModule, sectionData, onSave }: ConfigEditorPr
     const tiers = (data.model_tiers || {}) as Record<string, Record<string, unknown>>
     return {
       mode: connection.mode === '9router' ? '9router' as const : 'custom' as const,
-      protocol: connection.protocol === 'anthropic' ? 'anthropic' as const : 'openai' as const,
+      protocol: llmProtocol(connection.protocol),
       endpoint: String(connection.endpoint || ''),
+      use_full_endpoint: Boolean(connection.use_full_endpoint),
       api_key: String(connection.api_key || ''),
       models: Object.fromEntries(['tier_1', 'tier_2', 'tier_3'].map((tier) => [tier, String(tiers[tier]?.model || '')])),
     }
@@ -283,20 +304,21 @@ function ConfigEditor({ section, isModule, sectionData, onSave }: ConfigEditorPr
     const tiers = (editedData.model_tiers || {}) as Record<string, Record<string, unknown>>
     const models = Object.fromEntries(['tier_1', 'tier_2', 'tier_3'].map((tier) => [tier, String(tiers[tier]?.model || '')]))
     const model = models.tier_2 || models.tier_1 || models.tier_3
-    if (!model || !window.confirm(t('Zero-token verification could not confirm this model. Send one minimal hello request with a one-token response limit?'))) return
+    if (!model) return
     setIsTestingPrompt(true)
     setPromptResult(null)
     try {
       setPromptResult(await testModelPrompt({
         mode: connection.mode === '9router' ? '9router' : 'custom',
-        protocol: connection.protocol === 'anthropic' ? 'anthropic' : 'openai',
+        protocol: llmProtocol(connection.protocol),
         endpoint: String(connection.endpoint || ''),
+        use_full_endpoint: Boolean(connection.use_full_endpoint),
         api_key: String(connection.api_key || ''),
         models,
         model,
       }))
     } catch (err: any) {
-      setPromptResult({ responded: false, endpoint: String(connection.endpoint || ''), message: connectionTestError(err, t('Unable to run hello test')) })
+      setPromptResult({ responded: false, endpoint: String(connection.endpoint || ''), message: connectionTestError(err, t('Unable to run zero-token model test')) })
     } finally {
       setIsTestingPrompt(false)
     }
@@ -370,12 +392,12 @@ function ConfigEditor({ section, isModule, sectionData, onSave }: ConfigEditorPr
         <p className="mt-1 text-muted-foreground">{t(connectionResult.message)}</p>
         <p className="mt-2 break-all font-mono text-xs text-muted-foreground">{connectionResult.endpoint}{connectionResult.latency_ms !== undefined ? ` · ${connectionResult.latency_ms} ms` : ''}</p>
         {connectionResult.models && <div className="mt-3 flex flex-wrap gap-2">{connectionResult.models.map((item) => <span key={item.tier} className={cn('rounded-full border px-2 py-1 text-xs', item.available ? 'border-[hsl(var(--success)/0.3)]' : 'border-destructive/30')}><b>{item.tier}</b>: {item.model || t('Not configured')} · {item.available ? t('Available') : t('Not found')}</span>)}</div>}
-        {connectionResult.can_prompt_test && <Button className="mt-3" variant="outline" onClick={handlePromptTest} disabled={isTestingPrompt}>{isTestingPrompt ? <Loader2 className="h-4 w-4 animate-spin" /> : <PlugZap className="h-4 w-4" />}{isTestingPrompt ? t('Testing hello…') : t('Run one-token hello test')}</Button>}
+        {connectionResult.can_prompt_test && <Button className="mt-3" variant="outline" onClick={handlePromptTest} disabled={isTestingPrompt}>{isTestingPrompt ? <Loader2 className="h-4 w-4 animate-spin" /> : <PlugZap className="h-4 w-4" />}{isTestingPrompt ? t('Testing model…') : t('Run zero-token model test')}</Button>}
         <p className="mt-3 text-xs text-muted-foreground">{t('This check only calls the model-list endpoint and does not generate text or consume generation tokens.')}</p>
       </div>}
 
       {promptResult && <div className={cn('rounded-2xl border p-4 text-sm', promptResult.responded ? 'border-[hsl(var(--success)/0.3)] bg-[hsl(var(--success)/0.08)]' : 'border-destructive/30 bg-destructive/10')}>
-        <p className="font-medium">{promptResult.responded ? t('Hello test succeeded') : t('Hello test failed')}</p>
+        <p className="font-medium">{promptResult.responded ? t('Model test succeeded') : t('Model test failed')}</p>
         <p className="mt-1 text-muted-foreground">{t(promptResult.message)}</p>
         {promptResult.preview && <pre className="mt-3 whitespace-pre-wrap rounded-lg border bg-background p-3 text-xs">{promptResult.preview}</pre>}
         <p className="mt-2 break-all font-mono text-xs text-muted-foreground">{promptResult.endpoint}{promptResult.latency_ms !== undefined ? ` · ${promptResult.latency_ms} ms` : ''}</p>
@@ -393,6 +415,8 @@ function ConfigEditor({ section, isModule, sectionData, onSave }: ConfigEditorPr
           ) : (
             Object.entries(editedData).map(([key, value]) => key === 'model_tiers' && section === 'ai' && !isModule ? (
               <ModelSelectionEditor key={key} value={value as Record<string, Record<string, unknown>>} models={availableModels} loading={isLoadingModels} error={modelListError} onRefresh={loadModelOptions} onChange={(next) => updateField(key, next)} />
+            ) : key === 'model_connection' && section === 'ai' && !isModule ? (
+              <LlmConnectionEditor key={key} value={value as Record<string, unknown>} onChange={(next) => updateField(key, next)} />
             ) : (
               <ConfigField
                 key={key}
@@ -406,6 +430,36 @@ function ConfigEditor({ section, isModule, sectionData, onSave }: ConfigEditorPr
       </Card>
     </div>
   )
+}
+
+function LlmConnectionEditor({ value, onChange }: { value: Record<string, unknown>; onChange: (value: Record<string, unknown>) => void }) {
+  const { t } = useLanguage()
+  const managed = value.mode === '9router'
+  const update = (key: string, next: unknown) => onChange({ ...value, [key]: next })
+
+  return <div className="space-y-4 rounded-xl border bg-muted/20 p-4">
+    <div>
+      <h3 className="text-sm font-semibold">{t('LLM connection')}</h3>
+      <p className="mt-1 text-xs text-muted-foreground">{t('9Router uses the server-managed internal address. Custom connection settings are only shown in custom mode.')}</p>
+    </div>
+    <div className="space-y-1.5">
+      <label className="text-sm font-medium">{t('Mode')}</label>
+      <select className="h-10 w-full rounded-xl border bg-background px-3 text-sm" value={managed ? '9router' : 'custom'} onChange={(event) => update('mode', event.target.value)}>
+        <option value="9router">9Router</option>
+        <option value="custom">{t('Custom provider')}</option>
+      </select>
+    </div>
+    {managed ? (
+      <div className="rounded-xl border border-[hsl(var(--success)/0.3)] bg-[hsl(var(--success)/0.08)] p-3 text-sm text-[hsl(var(--success))]">
+        {t('The internal 9Router Endpoint is configured by the server; no Endpoint or API key is required here.')}
+      </div>
+    ) : <div className="space-y-4 border-t pt-4">
+      <ConfigField fieldKey="protocol" value={value.protocol ?? 'openai-chat'} onChange={(next) => update('protocol', next)} />
+      <ConfigField fieldKey="endpoint" value={value.endpoint ?? ''} onChange={(next) => update('endpoint', next)} />
+      <ConfigField fieldKey="use_full_endpoint" value={Boolean(value.use_full_endpoint)} onChange={(next) => update('use_full_endpoint', next)} />
+      <ConfigField fieldKey="api_key" value={value.api_key ?? ''} onChange={(next) => update('api_key', next)} />
+    </div>}
+  </div>
 }
 
 function connectionTestError(error: any, fallback: string) {
@@ -432,7 +486,7 @@ const ENUM_OPTIONS: Record<string, string[]> = {
   model_tier: ['tier_1', 'tier_2', 'tier_3'],
   score_model_tier: ['tier_1', 'tier_2', 'tier_3'],
   mode: ['9router', 'custom'],
-  protocol: ['openai', 'anthropic'],
+  protocol: ['openai-chat', 'openai-responses', 'anthropic', 'gemini'],
 }
 
 function ModelSelectionEditor({ value, models, loading, error, onRefresh, onChange }: { value: Record<string, Record<string, unknown>>; models: string[]; loading: boolean; error: string | null; onRefresh: () => void; onChange: (value: Record<string, Record<string, unknown>>) => void }) {
@@ -482,7 +536,7 @@ function labelFor(fieldKey: string) {
     secret_key: 'Secret Key', access_token_expire_minutes: 'Access Token Expiry (Minutes)', refresh_token_expire_days: 'Refresh Token Expiry (Days)', origins: 'Allowed Origins', allow_credentials: 'Allow Credentials', allow_methods: 'Allowed Methods', allow_headers: 'Allowed Headers', expose_headers: 'Exposed Headers',
     rate_limiting: 'Rate Limiting', default: 'Default Limit', auth: 'Authentication Limit', ai: 'AI Limit', burst_api: 'API Burst', burst_auth: 'Authentication Burst', burst_ai: 'AI Burst', ssl: 'SSL', certfile: 'Certificate File', keyfile: 'Key File', headers: 'Security Headers', hsts_max_age: 'HSTS Max Age', csp_policy: 'Content Security Policy', trusted_hosts: 'Trusted Hosts',
     max_connections: 'Maximum Connections', socket_timeout: 'Socket Timeout', decode_responses: 'Decode Responses', batch: 'Batch', dialogue: 'Dialogue', camera: 'Camera', output: 'Output', validation: 'Validation', extraction: 'Extraction', chapters: 'Chapters', episode_scoping: 'Episode Scope', comparison: 'Comparison', scoring: 'Scoring', export: 'Export', storage: 'Storage', ui: 'Interface',
-    auto_trigger: 'Auto Trigger', auto_score: 'Auto Score', initial_criteria: 'Initial Criteria', include_original: 'Include Original', include_modified: 'Include Modified', include_comparison: 'Include Comparison', include_statistics: 'Include Statistics', auto_save: 'Auto Save', default_view: 'Default View', auto_extract_characters: 'Auto Extract Characters', auto_extract_relationships: 'Auto Extract Relationships', auto_extract_scenes: 'Auto Extract Scenes', auto_extract_worldview: 'Auto Extract Worldview', auto_extract_props: 'Auto Extract Props', auto_extract_abilities: 'Auto Extract Abilities', model_tiers: 'Model selection', preferred_engine: 'Preferred Agent Engine', conversation_retention_months: 'Agent conversation retention (months)', runner_url: 'Runner URL', request_timeout_seconds: 'Request Timeout (Seconds)',
+    auto_trigger: 'Auto Trigger', auto_score: 'Auto Score', initial_criteria: 'Initial Criteria', include_original: 'Include Original', include_modified: 'Include Modified', include_comparison: 'Include Comparison', include_statistics: 'Include Statistics', auto_save: 'Auto Save', default_view: 'Default View', auto_extract_characters: 'Auto Extract Characters', auto_extract_relationships: 'Auto Extract Relationships', auto_extract_scenes: 'Auto Extract Scenes', auto_extract_worldview: 'Auto Extract Worldview', auto_extract_props: 'Auto Extract Props', auto_extract_abilities: 'Auto Extract Abilities', model_tiers: 'Model selection', preferred_engine: 'Preferred Agent Engine', conversation_retention_months: 'Agent conversation retention (months)', runner_url: 'Runner URL', request_timeout_seconds: 'Request Timeout (Seconds)', use_full_endpoint: 'Use full Endpoint URL',
   }
   return labels[fieldKey] || fieldKey.replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())
 }
@@ -564,7 +618,7 @@ function ConfigField({ fieldKey, value, onChange }: ConfigFieldProps) {
       {longText ? (
         <Textarea value={String(value ?? '')} onChange={(event) => onChange(event.target.value)} rows={3} />
       ) : (
-        <Input type={sensitive ? 'password' : 'text'} value={String(value ?? '')} onChange={(event) => onChange(event.target.value)} />
+        <><Input type={sensitive ? 'password' : 'text'} value={String(value ?? '')} onChange={(event) => onChange(event.target.value)} />{fieldKey === 'endpoint' && <p className="text-xs font-normal text-muted-foreground">{t('By default, enter the service root and the protocol path is appended automatically, for example https://api.openai.com/v1. Enable full Endpoint URL only for a non-standard final path.')}</p>}</>
       )}
     </div>
   )

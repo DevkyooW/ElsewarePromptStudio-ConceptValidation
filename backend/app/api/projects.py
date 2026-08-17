@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 from pathlib import Path
 import tempfile
+from uuid import UUID
 
 from ..core.auth import CurrentUser, get_current_user
 from ..models.project import ProjectCapability, ProjectMemberRole
@@ -21,6 +22,8 @@ from ..schemas.project import (
     ProjectMemberUpdateRequest,
     ScriptUpdateRequest,
     ScriptAnalysisRequest,
+    ScriptRevisionActivateRequest,
+    AgentRunApplyRequest,
     SceneAnalysisUpdateRequest,
     AgentSceneRunRequest,
     AgentShotDesignRequest,
@@ -34,7 +37,7 @@ from ..schemas.project import (
 )
 from ..services.project_service import project_service
 from ..services.user_service import user_service
-from ..services.workspace_service import workspace_service
+from ..services.workspace_service import BreakdownConfirmationRequired, workspace_service
 from ..services.annotation_service import annotation_service
 from ..services.project_agent_service import AgentProviderError, project_agent_service
 
@@ -98,6 +101,7 @@ def _serialize_project(project):
     data["storage_bytes"] = project_service.storage_bytes(project.project_id)
     data["member_profiles"] = {
         user_id: {
+            "user_id": account.user_id,
             "username": account.username,
             "nickname": account.nickname,
             "email": account.email,
@@ -225,14 +229,14 @@ async def add_member(
 @router.put("/{project_id}/members/{user_id}")
 async def update_member(
     project_id: str,
-    user_id: str,
+    user_id: UUID,
     request: ProjectMemberUpdateRequest,
     current_user: CurrentUser = Depends(get_current_user),
 ):
     project = _get_visible_project(project_id, current_user)
     if not project_service.can_manage_members(project, current_user.user_id, _role(current_user)):
         raise HTTPException(status_code=403, detail="Only project owners can manage members")
-    updated = project_service.update_member(project_id, user_id=user_id, role=request.role, capabilities=request.capabilities)
+    updated = project_service.update_member(project_id, user_id=str(user_id), role=request.role, capabilities=request.capabilities)
     if not updated:
         raise HTTPException(status_code=404, detail="Member not found")
     return {"status": "member_updated", "project": _serialize_project(updated)}
@@ -241,14 +245,14 @@ async def update_member(
 @router.delete("/{project_id}/members/{user_id}")
 async def remove_member(
     project_id: str,
-    user_id: str,
+    user_id: UUID,
     current_user: CurrentUser = Depends(get_current_user),
 ):
     project = _get_visible_project(project_id, current_user)
     if not project_service.can_manage_members(project, current_user.user_id, _role(current_user)):
         raise HTTPException(status_code=403, detail="Only project owners can manage members")
     try:
-        updated = project_service.remove_member(project_id, user_id)
+        updated = project_service.remove_member(project_id, str(user_id))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     if not updated:
@@ -278,7 +282,37 @@ async def get_project_contract(project_id: str, current_user: CurrentUser = Depe
 @router.put("/{project_id}/script")
 async def save_script(project_id: str, request: ScriptUpdateRequest, current_user: CurrentUser = Depends(get_current_user)):
     _require_capability(project_id, current_user, ProjectCapability.SCRIPT_WRITE)
-    return {"workspace": workspace_service.update_script(project_id, request.title, request.content)}
+    try:
+        return {"workspace": workspace_service.update_script(project_id, request.title, request.content)}
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+
+
+@router.post("/{project_id}/script/versions")
+async def create_script_version(project_id: str, current_user: CurrentUser = Depends(get_current_user)):
+    _require_capability(project_id, current_user, ProjectCapability.SCRIPT_WRITE)
+    try:
+        return {"workspace": workspace_service.create_script_draft(project_id)}
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@router.get("/{project_id}/script/versions/compare")
+async def compare_script_versions(project_id: str, left: str, right: str, current_user: CurrentUser = Depends(get_current_user)):
+    _require_capability(project_id, current_user, ProjectCapability.SCRIPT_READ)
+    try:
+        return workspace_service.compare_script_revisions(project_id, left, right)
+    except ValueError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+
+@router.post("/{project_id}/script/versions/{revision_id}/activate")
+async def activate_script_version(project_id: str, revision_id: str, request: ScriptRevisionActivateRequest, current_user: CurrentUser = Depends(get_current_user)):
+    _require_capability(project_id, current_user, ProjectCapability.SCRIPT_WRITE)
+    try:
+        return {"workspace": workspace_service.activate_script_revision(project_id, revision_id, rollback_downstream=request.rollback_downstream)}
+    except ValueError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
 
 
 @router.post("/{project_id}/script/import")
@@ -319,7 +353,9 @@ async def analyze_script(project_id: str, request: ScriptAnalysisRequest, curren
     try:
         if request.use_ai:
             raise ValueError("AI analysis now creates a reviewable Agent draft. Use the Script Analysis Agent workflow.")
-        return {"workspace": workspace_service.analyze_script(project_id), "model_used": "local-rules"}
+        return {"workspace": workspace_service.analyze_script(project_id, confirm_large_repairs=request.confirm_large_repairs), "model_used": "local-rules"}
+    except BreakdownConfirmationRequired as error:
+        raise HTTPException(status_code=409, detail={"code": "breakdown_confirmation_required", "diagnostics": error.diagnostics}) from error
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error))
     except AgentProviderError as error:
@@ -330,6 +366,18 @@ async def analyze_script(project_id: str, request: ScriptAnalysisRequest, curren
 async def clear_script_analysis(project_id: str, current_user: CurrentUser = Depends(get_current_user)):
     _require_capability(project_id, current_user, ProjectCapability.SCRIPT_WRITE)
     return {"workspace": workspace_service.clear_scene_analysis(project_id)}
+
+
+@router.delete("/{project_id}/script/scene-summaries")
+async def clear_script_scene_summaries(project_id: str, current_user: CurrentUser = Depends(get_current_user)):
+    _require_capability(project_id, current_user, ProjectCapability.SCRIPT_WRITE)
+    return {"workspace": workspace_service.clear_scene_summaries(project_id)}
+
+
+@router.delete("/{project_id}/script/scenes")
+async def delete_script_scenes(project_id: str, current_user: CurrentUser = Depends(get_current_user)):
+    _require_capability(project_id, current_user, ProjectCapability.SCRIPT_WRITE)
+    return {"workspace": workspace_service.delete_all_scenes(project_id)}
 
 
 @router.put("/{project_id}/scenes/{scene_id}/analysis")
@@ -630,7 +678,7 @@ async def run_script_analysis_agent(project_id: str, current_user: CurrentUser =
     _require_capability(project_id, current_user, ProjectCapability.AGENT_RUN)
     _require_capability(project_id, current_user, ProjectCapability.SCRIPT_READ)
     try:
-        run = project_agent_service.start_run(project_id, current_user.user_id)
+        run = project_agent_service.start_run(project_id, current_user.user_id, run_type="semantic_breakdown")
     except AgentProviderError as error:
         raise HTTPException(status_code=503, detail=str(error))
 
@@ -644,6 +692,7 @@ async def run_script_analysis_agent(project_id: str, current_user: CurrentUser =
                 contract_text=run.get("contract_text_snapshot"),
                 working_language=run.get("contract_snapshot", {}).get("working_language"),
                 run_id=run["run_id"],
+                semantic_breakdown=True,
             )
             project_agent_service.finish_run(project_id, run["run_id"], result=result["result"])
         except asyncio.CancelledError:
@@ -688,6 +737,31 @@ async def run_scene_analysis_agent(
                 user_instruction=request.prompt,
                 run_id=run["run_id"],
             )
+            project_agent_service.finish_run(project_id, run["run_id"], result=result["result"])
+        except asyncio.CancelledError:
+            return
+        except (ValueError, AgentProviderError, httpx.HTTPError) as error:
+            project_agent_service.finish_run(project_id, run["run_id"], error=str(error))
+
+    task = asyncio.create_task(execute())
+    project_agent_service.register_task(project_id, run["run_id"], task)
+    return {"run": run}
+
+
+@router.post("/{project_id}/agents/script-revision-edit")
+async def run_script_revision_edit_agent(project_id: str, request: AgentMessageRequest, current_user: CurrentUser = Depends(get_current_user)):
+    _require_capability(project_id, current_user, ProjectCapability.AGENT_RUN)
+    _require_capability(project_id, current_user, ProjectCapability.SCRIPT_WRITE)
+    run = project_agent_service.start_run(project_id, current_user.user_id, run_type="script_revision_edit", manual_conversation=True, prompt=request.prompt)
+
+    async def execute() -> None:
+        try:
+            result = await project_agent_service.run_script_analysis(
+                project_id, on_output=lambda content: project_agent_service.append_output(project_id, run["run_id"], content),
+                script_revision_id=run.get("script_revision_id"), user_instruction=request.prompt, run_id=run["run_id"], script_revision_edit=True,
+            )
+            account = user_service.get_by_id(current_user.user_id)
+            workspace_service.apply_agent_script_draft(project_id, result["result"], auto_activate=bool(account and account.preferences.get("agent_yolo_mode")))
             project_agent_service.finish_run(project_id, run["run_id"], result=result["result"])
         except asyncio.CancelledError:
             return
@@ -813,7 +887,11 @@ async def continue_agent_conversation(
                 user_instruction=request.prompt,
                 conversation_history=history,
                 run_id=run_id,
+                script_revision_edit=run.get("run_type") == "script_revision_edit",
             )
+            if run.get("run_type") == "script_revision_edit":
+                account = user_service.get_by_id(current_user.user_id)
+                workspace_service.apply_agent_script_draft(project_id, result["result"], auto_activate=bool(account and account.preferences.get("agent_yolo_mode")))
             project_agent_service.finish_run(project_id, run_id, result=result["result"])
         except asyncio.CancelledError:
             return
@@ -840,7 +918,7 @@ async def get_agent_run(project_id: str, run_id: str, current_user: CurrentUser 
 
 
 @router.post("/{project_id}/agents/runs/{run_id}/apply")
-async def apply_agent_run(project_id: str, run_id: str, current_user: CurrentUser = Depends(get_current_user)):
+async def apply_agent_run(project_id: str, run_id: str, request: AgentRunApplyRequest = AgentRunApplyRequest(), current_user: CurrentUser = Depends(get_current_user)):
     _require_capability(project_id, current_user, ProjectCapability.AGENT_RUN)
     run = project_agent_service.get_run_for_user(
         project_id, run_id, current_user.user_id, current_user.is_admin()
@@ -863,6 +941,15 @@ async def apply_agent_run(project_id: str, run_id: str, current_user: CurrentUse
     elif run_type == "vfx_import":
         _require_capability(project_id, current_user, ProjectCapability.ASSETS_WRITE)
         workspace = workspace_service.apply_vfx_import(project_id, run["result"], source_run_id=run_id)
+    elif run_type == "semantic_breakdown":
+        _require_capability(project_id, current_user, ProjectCapability.SCRIPT_WRITE)
+        workspace = workspace_service.load(project_id)
+        if run.get("script_revision_id") and run["script_revision_id"] != workspace.get("active_script_revision_id"):
+            raise HTTPException(status_code=409, detail="The active script changed after this draft was created. Start a new breakdown run.")
+        try:
+            workspace = workspace_service.apply_semantic_breakdown(project_id, run["result"], source_run_id=run_id, confirm_large_repairs=request.confirm_large_repairs)
+        except BreakdownConfirmationRequired as error:
+            raise HTTPException(status_code=409, detail={"code": "breakdown_confirmation_required", "diagnostics": error.diagnostics}) from error
     else:
         _require_capability(project_id, current_user, ProjectCapability.SCRIPT_WRITE)
         workspace = workspace_service.load(project_id)

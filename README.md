@@ -1,5 +1,6 @@
 # Elseware Prompt Studio
-
+## 当前仓库仅用作概念梳理和验证，并不能应用于生产或测试环境。
+## This project is currently under a very early concept validation. Not guaranteed for any of its function.
 > AI 镜头提示词生成、标注、质量追踪与导出工具 — 为短剧/影视工业化场景设计。
 
 [![Status](https://img.shields.io/badge/status-MVP-yellow)]()
